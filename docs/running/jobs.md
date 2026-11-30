@@ -168,6 +168,15 @@ runs there as it would locally, in a folder of the sandbox's own: nothing depend
 your machine's paths. Its Environments must use the `local` Runtime, which then runs
 inside the sandbox.
 
+Inside the sandbox the App host still runs apart from the Agent, as it does on a Daytona
+Runtime: the App host and the Agent each run as an OS user of their own, and the Agent
+can't read the App host's folder. The sandbox starts from Plural's pinned image, and
+unless an Environment asks for the public internet, it reaches only the hosted Plural,
+the package index, and the hosts its Environments allow. Each Trial's
+[trust tier](../project/runtimes.md#trust-tiers) is assessed for that sandbox, against the
+conformance report your machine holds for the Runtime that started it, so a detached
+Trial can come out `verified`.
+
 Detaching needs only a Plural key: no Daytona key or SDK on your machine. The hosted
 project starts the sandbox for one of its Daytona Runtimes (`--runtime` picks one
 when it has several) and relays every command and file. A Runtime on Plural's account

@@ -133,6 +133,11 @@ steps timed outside the episode. On a recorded run, `model_calls_differ` means t
 trace reports a different number of model calls than the gateway counted on the
 Trial's own key.
 
+On a recorded run, a Trial's cost, tokens and turns are what the gateway metered on
+the Trial's own key, whatever the Harness says. A vendor Harness (Claude Code, Codex)
+also reports its own usage, which is kept only as a cross-check: `usage_differs` means
+its token total is more than 1% away from the gateway's.
+
 Findings appear on the Trial, in `plural trial show`, and in the Trial table, which
 can filter to flagged Trials. A Benchmark release decides what a `critical` finding
 does to its attempt with

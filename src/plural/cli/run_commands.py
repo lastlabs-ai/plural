@@ -354,11 +354,15 @@ def run(
     if recorded_as:
         # A detached run's sandbox: the hosted Job exists, and its inputs were pushed.
         from plural.project import detach as detaching
+        from plural.sandbox import detached as detached_sandbox
 
         studio, _ = project_studio(space, current)
         hosted_job_id, hosted_agents = detaching.read_recording(root)
         if hosted_job_id != recorded_as:
             raise ProjectError(f"This project was packaged to record Job {hosted_job_id}.")
+        sandbox = detached_sandbox.read_sandbox(root)
+        if sandbox is not None:
+            detached_sandbox.install(sandbox, environ)
         tracking = Tracking(
             studio, client=ClientJob(record={"id": hosted_job_id}, agents=hosted_agents)
         )

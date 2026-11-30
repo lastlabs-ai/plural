@@ -134,9 +134,14 @@ def run_vendor(
         raise SystemExit(f"{vendor} exited with code {completed.returncode}: {detail[-1500:]}")
     response = _response(vendor, completed.stdout)
     usage = _hermes_usage() if vendor == "hermes" else None
+    reported = _reported_usage(vendor, completed.stdout)
     return HarnessResult(
         response=response,
-        metadata={"vendor": vendor, "model": model},
+        metadata={
+            "vendor": vendor,
+            "model": model,
+            **({"usage": reported} if reported is not None else {}),
+        },
         trajectory=(
             {
                 "vendor": vendor,
@@ -797,6 +802,61 @@ def _map_credentials(vendor: str, deadline: float) -> None:
     os.environ["CUSTOM_BASE_URL"] = _start_responses_bridge(deadline)
     for name in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"):
         os.environ.pop(name, None)
+
+
+def _reported_usage(vendor: str, stdout: str) -> dict[str, Any] | None:
+    """The usage the CLI reported about itself, kept only to cross-check the gateway's.
+
+    ``input_tokens`` includes cached tokens, as the gateway counts them.
+
+    Returns:
+        ``input_tokens``, ``output_tokens``, and ``cost_usd`` when the CLI priced
+        its calls; None when it reported nothing.
+    """
+    events = []
+    for line in stdout.splitlines():
+        with contextlib.suppress(json.JSONDecodeError):
+            event = json.loads(line)
+            if isinstance(event, dict):
+                events.append(event)
+    if vendor == "claude-code":
+        result = next((item for item in reversed(events) if item.get("type") == "result"), None)
+        if result is None:
+            return None
+        cost = result.get("total_cost_usd")
+        priced = {"cost_usd": float(cost)} if isinstance(cost, (int, float)) else {}
+        # modelUsage counts every model the CLI called, its side calls included.
+        models = result.get("modelUsage")
+        if isinstance(models, dict) and models:
+            rows = [row for row in models.values() if isinstance(row, dict)]
+            inputs = ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+            return {
+                "input_tokens": sum(int(row.get(key) or 0) for row in rows for key in inputs),
+                "output_tokens": sum(int(row.get("outputTokens") or 0) for row in rows),
+                **priced,
+            }
+        usage = result.get("usage")
+        if not isinstance(usage, dict):
+            return None
+        keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        return {
+            "input_tokens": sum(int(usage.get(key) or 0) for key in keys),
+            "output_tokens": int(usage.get("output_tokens") or 0),
+            **priced,
+        }
+    if vendor == "codex":
+        turns = [
+            item["usage"]
+            for item in events
+            if item.get("type") == "turn.completed" and isinstance(item.get("usage"), dict)
+        ]
+        if not turns:
+            return None
+        return {
+            "input_tokens": sum(int(usage.get("input_tokens") or 0) for usage in turns),
+            "output_tokens": sum(int(usage.get("output_tokens") or 0) for usage in turns),
+        }
+    return None
 
 
 def _response(vendor: str, stdout: str) -> str:

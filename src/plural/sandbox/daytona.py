@@ -772,7 +772,14 @@ class DaytonaProvider(SandboxProvider):
             await closer()
 
     async def version(self) -> str:
-        """The installed Daytona SDK's version, which keys the conformance report."""
+        """The installed Daytona SDK's version, which keys the conformance report.
+
+        A client that starts sandboxes some other way, such as through Plural's
+        relay, names its own version.
+        """
+        named = getattr(self._adapter, "version", None)
+        if named is not None:
+            return str(await named())
         try:
             return f"daytona-sdk-{importlib.metadata.version('daytona')}"
         except importlib.metadata.PackageNotFoundError:

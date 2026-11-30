@@ -177,7 +177,7 @@ you run anything.
 | --- | --- |
 | `verified` | A sandbox kept the Agent away from the App host and Verifiers, the network was enforced, the image was pinned, the provider passed conformance, and the App host signed its report |
 | `standard` | Isolated, but at least one of those is missing: an open network, an unpinned image, no conformance report, or an unsigned report |
-| `unverified` | The `local` Runtime, or a sandbox that could not isolate the App host |
+| `unverified` | The `local` Runtime on your machine, or a sandbox that could not isolate the App host |
 
 A Trial lists the reasons it is not `verified`. A Trial that failed before its
 episode started has no tier. pluralintel.com recomputes the tier from the facts a Job
@@ -226,6 +226,16 @@ The report is cached for that provider version, and when you are signed in it is
 shared to the account's **Runtimes** page. A Trial is `verified` only while its
 provider's cached report passes. Run the suite again after the provider's SDK or
 Docker version changes.
+
+A project Runtime on Plural's Daytona account starts its sandboxes through Plural,
+so it has a report of its own. Run the suite through Plural, from the project:
+
+```bash
+plural runtime doctor --conformance --runtime plural-daytona
+```
+
+Its report is cached for that Runtime, so its Trials, and those of a detached run
+it starts, are `verified` while it passes.
 
 ### Sandboxes left behind
 

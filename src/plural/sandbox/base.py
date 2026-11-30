@@ -55,6 +55,11 @@ class SandboxProvider(ABC):
 
     name: str
 
+    @property
+    def sandbox_provider(self) -> str:
+        """The provider a Trial's trust tier and conformance report are for."""
+        return self.name
+
     @abstractmethod
     async def capabilities(self) -> ProviderCapabilities:
         """Declare controls available in the current installation."""
