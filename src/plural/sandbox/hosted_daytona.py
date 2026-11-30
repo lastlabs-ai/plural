@@ -21,7 +21,7 @@ from urllib.parse import quote
 
 from plural.errors import PluralError
 from plural.harness.native_runner import CREDIT_PAUSE_VARIABLE, DEFAULT_CREDIT_PAUSE_SECONDS
-from plural.sandbox.models import SandboxRequirements
+from plural.sandbox.models import SandboxLifetime, SandboxRequirements, SandboxSummary
 
 if TYPE_CHECKING:
     from plural.sandbox.daytona import DaytonaSandboxAdapter
@@ -38,6 +38,15 @@ class _HostedSandbox:
         self._studio = studio
         self._id = str(record["id"])
         self._image = record.get("image_identity")
+        stop = record.get("stop_after_seconds")
+        self._lifetime = (
+            SandboxLifetime(
+                stop_after_seconds=float(stop),
+                delete_after_stop=bool(record.get("delete_after_stop")),
+            )
+            if stop
+            else None
+        )
 
     @property
     def sandbox_id(self) -> str:
@@ -50,6 +59,10 @@ class _HostedSandbox:
     @property
     def path(self) -> str:
         return f"/compute/sandboxes/{quote(self._id)}"
+
+    async def lifetime(self) -> SandboxLifetime | None:
+        """What Daytona will do to this sandbox if nobody ends it, as Plural read it back."""
+        return self._lifetime
 
     async def upload_file(self, data: bytes, path: str) -> None:
         await asyncio.to_thread(
@@ -122,6 +135,29 @@ class HostedDaytonaAdapter:
         self._studio = studio
         self._runtime = runtime
         self._detached_job_id = detached_job_id
+
+    async def version(self) -> str:
+        """The Runtime this relay starts sandboxes for, which keys its conformance report."""
+        return f"hosted-{self._runtime}"
+
+    async def list(self, labels: Mapping[str, str]) -> tuple[SandboxSummary, ...]:
+        """Your running sandboxes in this project that carry every label given."""
+        records = await asyncio.to_thread(
+            self._studio.request,
+            "GET",
+            "/compute/sandboxes",
+            params={"label": [f"{key}={value}" for key, value in labels.items()]},
+        )
+        return tuple(
+            SandboxSummary(
+                sandbox_id=str(item["id"]),
+                provider="daytona",
+                labels=dict(item.get("labels") or {}),
+                state=str(item.get("status") or ""),
+                created_at=item.get("created_at"),
+            )
+            for item in records
+        )
 
     async def create(self, requirements: SandboxRequirements) -> DaytonaSandboxAdapter:
         """Start a sandbox, waiting while the account has no credits for one."""

@@ -227,6 +227,16 @@ shared to the account's **Runtimes** page. A Trial is `verified` only while its
 provider's cached report passes. Run the suite again after the provider's SDK or
 Docker version changes.
 
+A project Runtime on Plural's Daytona account starts its sandboxes through Plural,
+so it has a report of its own. Run the suite through Plural, from the project:
+
+```bash
+plural runtime doctor --conformance --runtime plural-daytona
+```
+
+Its report is cached for that Runtime, so its Trials, and those of a detached run
+it starts, are `verified` while it passes.
+
 ### Sandboxes left behind
 
 Every sandbox a Trial starts is labeled with its Job, Trial, and owner, and is given a

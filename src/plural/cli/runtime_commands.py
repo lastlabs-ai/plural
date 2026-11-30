@@ -1134,6 +1134,15 @@ def _local_provider(name: str) -> Any:
         fail(f"Unknown provider {name!r}.", [f"Known: {', '.join(DOCTOR_PROVIDERS)}"])
 
 
+def _relayed_daytona(ref: str) -> Any:
+    """Daytona through Plural's relay, for project Runtime ``ref``."""
+    from plural.sandbox.daytona import DaytonaProvider
+    from plural.sandbox.hosted_daytona import HostedDaytonaAdapter
+
+    studio, _ = _project_studio()
+    return DaytonaProvider(adapter=HostedDaytonaAdapter(studio, runtime=ref))
+
+
 def _expected_tier(name: str, report: Any) -> tuple[str, str]:
     """The tier a recorded Trial gets on this provider by default, and why not higher."""
     if name == "local":
@@ -1166,12 +1175,18 @@ def doctor_command(
     allowed_host: str = typer.Option(
         "pypi.org", "--allowed-host", help="A public host the allowlist check may reach."
     ),
+    runtime: str | None = typer.Option(
+        None,
+        "--runtime",
+        help="Check this project's Daytona Runtime on Plural's account, through Plural.",
+    ),
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Check each sandbox provider, and the trust tier its Trials get.
 
     With --conformance, run the suite and cache the report; the engine reads it
-    to give each Trial its tier.
+    to give each Trial its tier. With --runtime, check the project Runtime whose
+    sandboxes Plural starts on its own Daytona account: its report is its own.
     """
     import asyncio
 
@@ -1183,9 +1198,13 @@ def doctor_command(
     )
 
     names = list(provider or DOCTOR_PROVIDERS)
+    if runtime is not None:
+        if provider and provider != ["daytona"]:
+            fail("--runtime checks a Daytona Runtime.", ["Leave out --provider."])
+        names = ["daytona"]
     items: list[dict[str, Any]] = []
     for name in names:
-        selected = _local_provider(name)
+        selected = _relayed_daytona(runtime) if runtime is not None else _local_provider(name)
         doctor = asyncio.run(selected.doctor())
         version = asyncio.run(selected.version()) if doctor.available else None
         report = load_report(name, version) if version else None
@@ -1210,6 +1229,7 @@ def doctor_command(
         items.append(
             {
                 "provider": name,
+                "runtime": runtime,
                 "available": doctor.available,
                 "healthy": doctor.healthy,
                 "reason": doctor.reason,
@@ -1232,7 +1252,8 @@ def doctor_command(
             else:
                 mark = "✓" if report["passed"] else "✗"
                 status = f"conformance {report['conformance_version']}  {mark} {report['summary']}"
-            typer.echo(f"Runtime  {item['provider']:<8} {status:<40} tier: {item['tier']}")
+            label = item["runtime"] or item["provider"]
+            typer.echo(f"Runtime  {label:<8} {status:<40} tier: {item['tier']}")
             if item["tier_reason"]:
                 typer.echo(f"           {muted(item['tier_reason'])}")
         unrun = [
