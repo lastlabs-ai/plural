@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `plural runtime doctor --conformance --runtime REF` runs the conformance suite against a project Runtime on Plural's Daytona account, through Plural. Its report is keyed to that Runtime, so its Trials can be `verified`.
+- A vendor Harness's `result.json` carries the usage the vendor CLI reported (tokens and cost), as the cross-check below.
+
+### Changed
+
+- A recorded Trial's tokens, cost, and turns come from what the gateway metered on the Trial's own key. A Harness-reported token count more than 1% off is a `usage_differs` integrity finding.
+- A detached run keeps App-host isolation: inside the sandbox the App host and the Agent run as separate OS users, the sandbox starts from Plural's pinned image with an allowlisted network, and each Trial's trust tier is assessed for that sandbox and the launcher's conformance report for its Runtime.
+- `SandboxProvider.sandbox_provider` names the provider a trust tier and conformance report are for; `DaytonaProvider.version` defers to an adapter that names its own.
+
 ## [0.28.0] - 2026-11-25
 
 ### Added
