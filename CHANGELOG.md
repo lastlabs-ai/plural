@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-30
+
 ### Added
 
 - `plural runtime doctor --conformance --runtime REF` runs the conformance suite against a project Runtime on Plural's Daytona account, through Plural. Its report is keyed to that Runtime, so its Trials can be `verified`.
