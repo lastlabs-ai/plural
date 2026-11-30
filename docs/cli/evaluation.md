@@ -2260,7 +2260,8 @@ This section is generated from the Typer application. Run `uv run python scripts
  Check each sandbox provider, and the trust tier its Trials get.
 
  With --conformance, run the suite and cache the report; the engine reads it
- to give each Trial its tier.
+ to give each Trial its tier. With --runtime, check the project Runtime whose
+ sandboxes Plural starts on its own Daytona account: its report is its own.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --provider            <str>  Check only this provider. Repeat for more.                          │
@@ -2268,6 +2269,8 @@ This section is generated from the Typer application. Run `uv run python scripts
 │                              minute or two per provider and creates a few short-lived sandboxes. │
 │ --image               <str>  Image the conformance sandboxes start from.                         │
 │ --allowed-host        <str>  A public host the allowlist check may reach. [default: pypi.org]    │
+│ --runtime             <str>  Check this project's Daytona Runtime on Plural's account, through   │
+│                              Plural.                                                             │
 │ --json                       Print machine-readable JSON.                                        │
 │ --help                       Show this message and exit.                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

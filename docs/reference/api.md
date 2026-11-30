@@ -3218,6 +3218,11 @@ version(self) -> 'str'
 
 The installed Daytona SDK's version, which keys the conformance report.
 
+```text
+A client that starts sandboxes some other way, such as through Plural's
+relay, names its own version.
+```
+
 ### plural.sandbox.DaytonaProvider.lifetime
 
 ```python
