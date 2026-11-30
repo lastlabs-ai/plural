@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h3 align="center">The task is the unit of intelligence. Find which model is best at yours.</h3>
+<h3 align="center">Turning intelligence into measurable outcomes</h3>
 
 <p align="center">
   <a href="https://pypi.org/project/plural/"><img alt="PyPI" src="https://img.shields.io/pypi/v/plural?color=6a30a8"></a>
