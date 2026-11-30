@@ -12,9 +12,13 @@ Job-scoped key minted for it serves that Job alone. ``plural job show`` copies
 the Job's files back while it runs, and once it has finished, revokes the key
 and deletes the sandbox.
 
-Every Environment must use the local Runtime, which then runs inside the sandbox.
-A sandbox never reaches back into this machine: a platform URL on it, or on its
-network, is refused rather than tunneled to.
+Every Environment must use the local Runtime, which then runs inside the sandbox
+as on Daytona: the App host as its own OS user, apart from the Agent's. The
+sandbox starts from Plural's pinned image, on an allowlist of the platform's
+hosts, the package index, and every host the Job's Environments declare, so a
+detached Trial is as trustworthy as any sandboxed one. A sandbox never reaches
+back into this machine: a platform URL on it, or on its network, is refused
+rather than tunneled to.
 """
 
 from __future__ import annotations
@@ -32,13 +36,16 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import plural
 from plural.config import is_local_url
 from plural.project.layout import BINDING_FILE, ProjectError
 from plural.project.resources import Workspace
 from plural.project.runs import RunPlan, planned_job_id
-from plural.sandbox import ExecRequest, FileUpload, SandboxHandle, SandboxProvider
+from plural.sandbox import ExecRequest, FileUpload, NetworkMode, SandboxHandle, SandboxProvider
+from plural.sandbox.conformance import load_report
+from plural.sandbox.detached import SANDBOX_FILE, DetachedSandbox, sandbox_json
 from plural.sandbox.models import SandboxRequirements
 
 DETACHED_FILE = "detached.json"
@@ -47,16 +54,28 @@ RECORDING_FILE = ".plural/detached-recording.json"
 REMOTE = "/workspace/detached"
 LABEL = "plural.dev/detached-job"
 _SKIPPED = {".git", ".venv", "venv", "__pycache__", "node_modules", ".pytest_cache"}
+IMAGE = (
+    "ghcr.io/lastlabs-ai/plural-sandbox"
+    "@sha256:1df79f00e5acca90595e6f957554ea5160e4f58b66d1179bcaecf86341d2a41e"
+)
+"""Plural's sandbox image with the vendor CLIs, by digest: sudo and useradd for the
+App host's user, and Claude Code and Codex at the versions Plural pins."""
 PROJECT_FOLDER = "plural-project"
-"""The project's folder in the sandbox user's home; the same for every Job and machine."""
+"""The project's folder in the sandbox user's home; the same for every Job and machine.
+The home is closed to every other user, so the Agent never reads the project."""
 _SETUP = (
-    "set -e; cd {remote}; mkdir -p config; mkdir -p {project}; "
+    'set -e; chmod 700 "$HOME"; cd {remote}; mkdir -p config; mkdir -p {project}; '
     "tar xzf project.tgz -C {project}; "
-    "uv venv -q {venv}; uv pip install -q --python {venv}/bin/python {wheel}"
+    "mkdir -p {venv} 2>/dev/null || sudo -n mkdir -p {venv}; "
+    '[ -w {venv} ] || sudo -n chown "$(id -u):$(id -g)" {venv}; chmod 755 {venv}; '
+    "if command -v uv >/dev/null 2>&1; then "
+    "uv venv -q --allow-existing {venv} && uv pip install -q --python {venv}/bin/python {wheel}; "
+    "else python3 -m venv {venv} && {venv}/bin/pip install -q {wheel}; fi"
 )
 # The local Runtime runs Apps and Harnesses with the python on PATH, and maps any PATH
-# entry under /workspace into its own folder, so this Plural lives outside it.
-_VENV = '"$HOME/plural-detached"'
+# entry under /workspace into its own folder, so this Plural lives outside it, where the
+# App host's and the Agent's users can run it and never read the project.
+_VENV = "/opt/plural-detached"
 _LAUNCH = (
     'export PATH={venv}/bin:"$PATH"; cd {project} && '
     "setsid nohup plural run {args} > {remote}/run.log 2>&1 < /dev/null & echo $!"
@@ -133,6 +152,32 @@ def refuse_runtimes(plan: RunPlan) -> None:
             f"there, and these Environments name another: {', '.join(other)}. Give them "
             "runtime: local, or run without --detach."
         )
+
+
+def sandbox_network(plan: RunPlan, env: Mapping[str, str]) -> tuple[NetworkMode, tuple[str, ...]]:
+    """The network the sandbox is created with: what every Environment needs, and no more.
+
+    An Environment that asks for the open internet gets it; otherwise the
+    sandbox may reach the platform, the package index, and every host an
+    Environment declares.
+
+    Returns:
+        The mode and, with ``allowlist``, its hosts.
+    """
+    from plural.execution.engine import default_allowlist
+
+    runtimes = [task.environment.runtime for task in plan.spec.tasks]
+    if any(runtime.network is NetworkMode.PUBLIC for runtime in runtimes):
+        return NetworkMode.PUBLIC, ()
+    declared = [host for runtime in runtimes for host in runtime.allowed_hosts]
+    platform = [
+        host
+        for name in ("PLURAL_API_URL", "PLURAL_GATEWAY_URL")
+        if (host := urlsplit(env.get(name) or "").hostname)
+    ]
+    return NetworkMode.ALLOWLIST, tuple(
+        dict.fromkeys((*platform, *default_allowlist(env, declared)))
+    )
 
 
 def lifetime_seconds(plan: RunPlan) -> float:
@@ -279,15 +324,33 @@ async def launch(
         ProjectError: When the sandbox can't be set up, or the Job doesn't start.
     """
     job_id = planned_job_id(workspace, plan)
+    network, hosts = sandbox_network(plan, env)
     handle = await provider.create(
-        SandboxRequirements(labels={LABEL: job_id}, lifetime_seconds=lifetime_seconds(plan))
+        SandboxRequirements(
+            labels={LABEL: job_id},
+            lifetime_seconds=lifetime_seconds(plan),
+            image=IMAGE,
+            network=network,
+            network_allowlist=hosts,
+        )
     )
     try:
+        version = await provider.version()
+        report = load_report(provider.sandbox_provider, version)
+        sandbox = DetachedSandbox(
+            provider=provider.sandbox_provider,
+            provider_version=version,
+            image_identity=handle.image_identity,
+            network=network,
+            network_allowlist=hosts,
+            conformance=report.model_dump(mode="json") if report is not None else None,
+        )
         with tempfile.TemporaryDirectory() as scratch:
             wheel = sdk_wheel(Path(scratch))
+            archived = {**(extra or {}), SANDBOX_FILE: sandbox_json(sandbox)}
             files = [
                 FileUpload(
-                    path="detached/project.tgz", data=project_archive(_root(workspace), extra)
+                    path="detached/project.tgz", data=project_archive(_root(workspace), archived)
                 )
             ]
             if wheel is not None:

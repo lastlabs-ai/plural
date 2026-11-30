@@ -238,7 +238,7 @@ async def conformance_status(
         version = await provider.version()
     except Exception:  # noqa: BLE001 - an unknown version has no report
         return "missing", ()
-    report = load_report(provider.name, version, environ)
+    report = load_report(provider.sandbox_provider, version, environ)
     if report is None:
         return "missing", ()
     if report.passed:

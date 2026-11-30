@@ -1949,7 +1949,7 @@ class TrialRunner:
                 seed=seed,
                 integrity=integrity,
                 trust=_trust(
-                    provider.name,
+                    provider.sandbox_provider,
                     sandbox,
                     sandbox_requirements,
                     app_isolation,
@@ -2011,7 +2011,7 @@ class TrialRunner:
                 seat_isolation=seat_isolation,
                 seed=seed,
                 trust=_trust(
-                    provider.name,
+                    provider.sandbox_provider,
                     sandbox,
                     sandbox_requirements,
                     app_isolation,

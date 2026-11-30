@@ -7,6 +7,7 @@ import io
 import json
 import os
 import tarfile
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -212,16 +213,24 @@ class _Launch:
     """A sandbox whose runner starts the Job at once."""
 
     name = "daytona"
+    sandbox_provider = "daytona"
 
     def __init__(self) -> None:
         self.commands: list[str] = []
         self.uploads: list[str] = []
+        self.created: list[Any] = []
+        self.files: dict[str, bytes] = {}
 
     async def create(self, requirements: Any) -> Any:
-        return SimpleNamespace(sandbox_id="sbx")
+        self.created.append(requirements)
+        return SimpleNamespace(sandbox_id="sbx", image_identity=requirements.image)
+
+    async def version(self) -> str:
+        return "hosted-plural-daytona"
 
     async def upload_files(self, handle: Any, files: Any, *, root: str) -> None:
         self.uploads.extend(item.path for item in files)
+        self.files.update({item.path: item.data for item in files})
 
     async def exec(self, handle: Any, request: Any) -> Any:
         command = request.command[-1]
@@ -254,6 +263,52 @@ def test_a_detached_project_never_names_this_machines_folder(
     assert any(
         "tar xzf project.tgz -C /home/daytona/plural-project" in c for c in provider.commands
     )
+
+
+def test_a_detached_sandbox_is_pinned_and_allowlisted_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plural.sandbox import NetworkMode
+    from plural.sandbox.conformance import CHECKS, CheckResult, ConformanceReport, save_report
+    from plural.sandbox.detached import SANDBOX_FILE, DetachedSandbox
+
+    monkeypatch.setenv("PLURAL_CONFIG_HOME", str(tmp_path / "config"))
+    save_report(
+        ConformanceReport(
+            provider="daytona",
+            provider_version="hosted-plural-daytona",
+            checked_at=datetime.now(timezone.utc),
+            checks=tuple(CheckResult(id=item, title=t, passed=True) for item, t in CHECKS.items()),
+        )
+    )
+    workspace = _quoting(tmp_path / "quoting")
+    monkeypatch.setattr(detach, "sdk_wheel", lambda _directory: None)
+    provider = _Launch()
+    env = {
+        "PLURAL_API_URL": "https://api.pluralintel.com",
+        "PLURAL_GATEWAY_URL": "https://gateway.pluralintel.com/v1",
+    }
+    asyncio.run(
+        detach.launch(workspace, _plan(workspace), provider=provider, args=["-t", "x"], env=env)
+    )
+
+    (requirements,) = provider.created
+    assert requirements.image == detach.IMAGE and "@sha256:" in detach.IMAGE
+    assert requirements.network is NetworkMode.ALLOWLIST
+    assert {"api.pluralintel.com", "gateway.pluralintel.com", "pypi.org"} <= set(
+        requirements.network_allowlist
+    )
+    with tarfile.open(fileobj=io.BytesIO(provider.files["detached/project.tgz"])) as archive:
+        member = archive.extractfile(SANDBOX_FILE)
+        assert member is not None
+        sandbox = DetachedSandbox.model_validate_json(member.read())
+    assert sandbox.provider == "daytona"
+    assert sandbox.image_identity == detach.IMAGE
+    assert sandbox.network_allowlist == requirements.network_allowlist
+    assert sandbox.conformance is not None
+    assert ConformanceReport.model_validate(sandbox.conformance).passed
+    setup = next(command for command in provider.commands if "tar xzf" in command)
+    assert 'chmod 700 "$HOME"' in setup and "/opt/plural-detached" in setup
 
 
 class _Relay:

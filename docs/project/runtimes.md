@@ -177,7 +177,7 @@ you run anything.
 | --- | --- |
 | `verified` | A sandbox kept the Agent away from the App host and Verifiers, the network was enforced, the image was pinned, the provider passed conformance, and the App host signed its report |
 | `standard` | Isolated, but at least one of those is missing: an open network, an unpinned image, no conformance report, or an unsigned report |
-| `unverified` | The `local` Runtime, or a sandbox that could not isolate the App host |
+| `unverified` | The `local` Runtime on your machine, or a sandbox that could not isolate the App host |
 
 A Trial lists the reasons it is not `verified`. A Trial that failed before its
 episode started has no tier. pluralintel.com recomputes the tier from the facts a Job
