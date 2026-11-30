@@ -22,6 +22,7 @@ from plural.execution.engine import (
     default_allowlist,
     sandbox_lifetime,
 )
+from plural.execution.metering import GatewayUsage
 from plural.jobs import JobSpec, TaskJobSource
 from plural.sandbox import NetworkMode, SandboxHandle, SandboxRequirements
 from plural.sandbox.conformance import CHECKS, CheckResult, ConformanceReport, save_report
@@ -255,6 +256,46 @@ async def test_a_recorded_trial_on_a_conforming_provider_is_verified(tmp_path: P
     assert "data.example.test" in requirements.network_allowlist
     assert set(PACKAGE_INDEX_HOSTS) <= set(requirements.network_allowlist)
     assert minted and minted[0] >= sandbox_lifetime(_task())
+
+
+async def test_a_recorded_trials_usage_and_cost_come_from_the_gateway(tmp_path: Path) -> None:
+    metered = GatewayUsage(calls=4, prompt_tokens=1_200, completion_tokens=300, cost_usd=0.0042)
+    asked: list[tuple[str, int]] = []
+
+    def gateway_usage(trial_id: str, execution_id: int) -> GatewayUsage:
+        asked.append((trial_id, execution_id))
+        return metered
+
+    result = await JobRunner(
+        _spec(_task()),
+        provider=FakeProvider("docker"),
+        store=JobStore(tmp_path / "j"),
+        environ={**os.environ, "PLURAL_API_KEY": "plural_the-users-own-key"},
+        gateway_keys=lambda *_: "plural_trial-execution-key",
+        gateway_usage=gateway_usage,
+    ).run()
+
+    (trial,) = result.trials
+    assert trial.status == "succeeded", trial.error_message
+    assert [execution for _, execution in asked] == [0]
+    assert trial.receipt.cost_usd == 0.0042
+    assert trial.metrics["cost_usd"] == 0.0042
+    assert trial.metrics["total_tokens"] == 1_500
+    assert trial.integrity == ()
+
+
+async def test_an_unrecorded_trial_keeps_the_harness_usage(tmp_path: Path) -> None:
+    result = await JobRunner(
+        _spec(_task()),
+        provider=FakeProvider("docker"),
+        store=JobStore(tmp_path / "j"),
+        environ=dict(os.environ),
+        gateway_usage=lambda *_: pytest.fail("an unrecorded Trial has no gateway key"),
+    ).run()
+
+    (trial,) = result.trials
+    assert trial.receipt.cost_usd == 0.01
+    assert trial.metrics["total_tokens"] == 12
 
 
 async def test_every_sandbox_is_labeled_and_cannot_outlive_its_trial(tmp_path: Path) -> None:

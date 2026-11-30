@@ -73,6 +73,7 @@ from plural.execution.external import ExternalAgentRunner, ExternalRun
 from plural.execution.inputs import ResourceResolver, resource_uploads, runtime_values
 from plural.execution.integrity import audit_external
 from plural.execution.journal import RunJournal
+from plural.execution.metering import GatewayUsage, reported_usage, usage_findings
 from plural.execution.policy import (
     ProjectPolicy,
     resolve_effective_policy,
@@ -486,8 +487,8 @@ _JOB_ARTIFACTS = frozenset(
 RESULT_FILES = ("result.json", "final-result.json", "output.json")
 GatewayKeys = Callable[[str, int, int], "str | None"]
 """Mints a gateway key for a local Trial's execution, given its time to live in seconds."""
-GatewayCalls = Callable[[str, int], "int | None"]
-"""Counts the model calls the gateway saw on a local Trial execution's key, or None."""
+GatewayUsageReader = Callable[[str, int], "GatewayUsage | None"]
+"""What the gateway metered on a local Trial execution's key, or None."""
 ISOLATION_REQUIRED = (
     "This Trial did not run: the sandbox could not keep the agent away from the graders.\n"
     "The image needs passwordless sudo and useradd, or start from Plural's base image:\n"
@@ -785,6 +786,21 @@ def _trust(
     )
 
 
+def _metered_cost(
+    cost_usd: float | None, totals: dict[str, Any], metered: GatewayUsage | None
+) -> float | None:
+    """The gateway's cost for the execution, and its calls as turns where the Harness gave none.
+
+    Returns:
+        The cost the gateway metered when it served any call; otherwise ``cost_usd``.
+    """
+    if metered is None or not metered.calls:
+        return cost_usd
+    if not totals["turns"]:
+        totals["turns"] = metered.calls
+    return metered.cost_usd if metered.cost_usd is not None else cost_usd
+
+
 def _episode_totals(artifacts: Sequence[DownloadedFile], *, failed: bool) -> dict[str, Any]:
     """How the episode ended, its per-step reward total, and its turns, for the TrialResult.
 
@@ -951,7 +967,7 @@ class TrialRunner:
         credentials: Mapping[str, CredentialValue | str] | None = None,
         episode_server: EpisodeServer | None = None,
         gateway_keys: GatewayKeys | None = None,
-        gateway_calls: GatewayCalls | None = None,
+        gateway_usage: GatewayUsageReader | None = None,
         model_identity: LocalModelIdentity | None = None,
         resume_from: ResumePoint | None = None,
         budget_usd: float | None = None,
@@ -969,7 +985,7 @@ class TrialRunner:
         self.credentials = dict(credentials or {})
         self.episode_server = episode_server
         self.gateway_keys = gateway_keys
-        self.gateway_calls = gateway_calls
+        self.gateway_usage = gateway_usage
         self._gateway_key: str | None = None
         self._job_environ = environ
         self._resource_files: dict[str, bytes] = {}
@@ -1868,13 +1884,15 @@ class TrialRunner:
                     host_report,
                     artifacts,
                 )
+            metered = await self._metered(execution_id)
             integrity = (
                 *self.identity_findings,
                 *_integrity(
                     players[0],
                     artifacts,
-                    gateway_calls=await self._gateway_call_count(execution_id),
+                    gateway_calls=metered.calls if metered is not None else None,
                 ),
+                *usage_findings(reported_usage(artifacts), metered),
                 *detect(
                     TrialEvidence(
                         task=task,
@@ -1890,6 +1908,7 @@ class TrialRunner:
                 "awaiting_review" if awaiting else "succeeded"
             )
             totals = _episode_totals(artifacts, failed=False)
+            cost_usd = _metered_cost(cost_usd, totals, metered)
             totals["turns"] = self._carried_turns(totals["turns"])
             if host_report.clock.get("horizon_reached"):
                 totals["stop_reason"] = "horizon_reached"
@@ -1914,6 +1933,7 @@ class TrialRunner:
                 turns=totals["turns"],
                 stop_reason=totals["stop_reason"],
                 succeeded=True,
+                total_tokens=metered.total_tokens if metered and metered.calls else None,
             )
             result = TrialResult(
                 status=status,
@@ -1960,6 +1980,9 @@ class TrialRunner:
                 # The episode ran, so its step rewards stand even when a check failed.
                 with contextlib.suppress(Exception):
                     artifacts = self._with_ledger(artifacts, apps=app_report, score=None)
+            metered = await self._metered(execution_id)
+            totals = _episode_totals(artifacts, failed=code is not ErrorCode.CANCELLED)
+            cost_usd = _metered_cost(cost_usd, totals, metered)
             receipt = self._receipt(
                 execution_id=execution_id,
                 retry=retry,
@@ -1971,7 +1994,6 @@ class TrialRunner:
                 phases=phases,
                 cost_usd=cost_usd,
             )
-            totals = _episode_totals(artifacts, failed=code is not ErrorCode.CANCELLED)
             totals["turns"] = self._carried_turns(totals["turns"])
             cost_usd = self._carried_cost(cost_usd)
             if self.harness_killed and code is ErrorCode.TIMEOUT:
@@ -2007,6 +2029,7 @@ class TrialRunner:
                     stop_reason=totals["stop_reason"],
                     succeeded=False,
                     checked=False,
+                    total_tokens=metered.total_tokens if metered and metered.calls else None,
                 ),
                 metric_failures=metric_failures(host_report.metric_failures),
                 environment_cost_usd=_environment_cost(host_report.personas),
@@ -2110,15 +2133,13 @@ class TrialRunner:
                 )
         return requirements.model_copy(update=update)
 
-    async def _gateway_call_count(self, execution_id: int) -> int | None:
-        """Model calls the gateway saw on this execution's key, for an External Agent."""
-        if self.gateway_calls is None or self._gateway_key is None:
-            return None
-        if self.agent.external is None:
+    async def _metered(self, execution_id: int) -> GatewayUsage | None:
+        """What the gateway metered on this execution's own key, or None if it had none."""
+        if self.gateway_usage is None or self._gateway_key is None:
             return None
         try:
-            return await asyncio.to_thread(self.gateway_calls, self.spec.trial_id, execution_id)
-        except Exception:  # noqa: BLE001 - a missing count is no finding, not a failed Trial
+            return await asyncio.to_thread(self.gateway_usage, self.spec.trial_id, execution_id)
+        except Exception:  # noqa: BLE001 - unmetered usage is missing, not a failed Trial
             return None
 
     def _canary(self) -> str | None:
@@ -3588,7 +3609,7 @@ class JobRunner:
         credentials: Mapping[str, Mapping[str, CredentialValue | str]] | None = None,
         episode_server: EpisodeServerOptions | None = None,
         gateway_keys: GatewayKeys | None = None,
-        gateway_calls: GatewayCalls | None = None,
+        gateway_usage: GatewayUsageReader | None = None,
         model_identities: Mapping[str, LocalModelIdentity] | None = None,
         key_check: Callable[[str, str], None] | None = check_gateway_key,
         budget_usd: float | None = None,
@@ -3603,7 +3624,7 @@ class JobRunner:
         self.model_identities = dict(model_identities or {})
         self.credentials = dict(credentials or {})
         self.gateway_keys = gateway_keys
-        self.gateway_calls = gateway_calls
+        self.gateway_usage = gateway_usage
         self.episode_server_options = episode_server
         self._episode_server: EpisodeServer | None = None
         self.catalog = catalog or ModelCatalog()
@@ -3812,7 +3833,7 @@ class JobRunner:
                         credentials=self._agent_credentials(trial_spec),
                         episode_server=self._episode_server,
                         gateway_keys=self.gateway_keys,
-                        gateway_calls=self.gateway_calls,
+                        gateway_usage=self.gateway_usage,
                         model_identity=self._model_identity(trial_spec),
                         resume_from=resume_from.get(trial_spec.trial_id),
                         budget_usd=self._trial_budget(),

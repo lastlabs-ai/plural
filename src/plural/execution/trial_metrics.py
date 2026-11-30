@@ -109,6 +109,7 @@ def trial_metrics(
     stop_reason: str,
     succeeded: bool,
     checked: bool = True,
+    total_tokens: int | None = None,
 ) -> dict[str, float | None]:
     """Every metric's value on one Trial.
 
@@ -117,7 +118,8 @@ def trial_metrics(
     declared metric whose Verifier gave no value is ``None``, and so is a
     running metric with no points. When the Trial failed before its checks
     ran (``checked`` false), their metrics are missing rather than ``None``:
-    not applicable is a judgment only a check can make.
+    not applicable is a judgment only a check can make. ``total_tokens`` is what
+    the gateway metered, when it served the Trial; otherwise the trajectory's count.
 
     Returns:
         Each metric's value by name.
@@ -126,7 +128,7 @@ def trial_metrics(
         cost_usd=cost_usd,
         latency_seconds=latency_seconds,
         turns=turns,
-        total_tokens=_total_tokens(artifacts),
+        total_tokens=_total_tokens(artifacts) if total_tokens is None else total_tokens,
         succeeded=succeeded and stop_reason in FINISHED if stop_reason else succeeded,
     )
     specs = task_metric_specs(task)

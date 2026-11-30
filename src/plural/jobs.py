@@ -1279,6 +1279,7 @@ IntegrityCode = Literal[
     "answer_differs",
     "trace_outside_episode",
     "model_calls_differ",
+    "usage_differs",
     "forbidden_read",
     "egress_denied",
     "suspicious_success",

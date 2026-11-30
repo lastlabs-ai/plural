@@ -34,6 +34,7 @@ from typing import Any
 from urllib.parse import quote
 
 from plural import __version__
+from plural.execution.metering import GatewayUsage
 from plural.execution.steps import STEPS_FILE, episode_terminated
 from plural.execution.store import JobStore
 from plural.harness.episode import EPISODE_FILE, EPISODE_SCHEMA
@@ -94,11 +95,11 @@ class _KeyRequest:
 
 
 @dataclass(frozen=True)
-class _CallsRequest:
-    """A count of the model calls the gateway saw on one execution's key."""
+class _UsageRequest:
+    """What the gateway metered on one execution's key."""
 
     local: tuple[str, int]
-    reply: Future[int | None]
+    reply: Future[GatewayUsage | None]
 
 
 class PublishError(ValueError):
@@ -847,7 +848,7 @@ class HostedTracker:
         self._seat_definitions = {digest: pin[1] for digest, pin in agents.items()}
         self._local = {trial.trial_id: trial for trial in plan.trials}
         self._heartbeat_seconds = heartbeat_seconds
-        self._queue: queue.Queue[ProgressEvent | _KeyRequest | _CallsRequest | None] = queue.Queue()
+        self._queue: queue.Queue[ProgressEvent | _KeyRequest | _UsageRequest | None] = queue.Queue()
         self._hosted: dict[_HostedKey, str] | None = None
         self._executions: dict[tuple[str, int], str] = {}
         self._active: set[str] = set()
@@ -891,27 +892,27 @@ class HostedTracker:
         except TimeoutError:
             return None
 
-    def gateway_calls(self, trial_id: str, execution_id: int) -> int | None:
-        """How many model calls the gateway saw on one local execution's key.
+    def gateway_usage(self, trial_id: str, execution_id: int) -> GatewayUsage | None:
+        """What the gateway metered on one local execution's key: calls, tokens, and cost.
 
         Returns:
-            The count, or ``None`` when the execution has no hosted twin or the
-            count could not be read.
+            The totals, or ``None`` when the execution has no hosted twin or they
+            could not be read.
         """
-        request = _CallsRequest((trial_id, execution_id), Future())
+        request = _UsageRequest((trial_id, execution_id), Future())
         self._queue.put(request)
         try:
             return request.reply.result(timeout=_KEY_TIMEOUT_SECONDS)
         except TimeoutError:
             return None
 
-    def _count(self, request: _CallsRequest) -> int | None:
+    def _metered(self, request: _UsageRequest) -> GatewayUsage | None:
         hosted = self._executions.get(request.local)
         if hosted is None:
             return None
         try:
-            return self.studio.trials.gateway_calls(hosted)
-        except Exception:  # noqa: BLE001 - a missing count is no finding
+            return GatewayUsage.from_json(self.studio.trials.gateway_usage(hosted))
+        except Exception:  # noqa: BLE001 - unmetered usage is missing, not a failure
             return None
 
     def _mint(self, request: _KeyRequest) -> str | None:
@@ -936,8 +937,8 @@ class HostedTracker:
             if isinstance(event, _KeyRequest):
                 event.reply.set_result(self._mint(event))
                 continue
-            if isinstance(event, _CallsRequest):
-                event.reply.set_result(self._count(event))
+            if isinstance(event, _UsageRequest):
+                event.reply.set_result(self._metered(event))
                 continue
             try:
                 self._handle(event)

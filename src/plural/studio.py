@@ -999,10 +999,11 @@ class TrialsAPI:
         return int(cast(JsonObject, response)["calls"])
 
     def gateway_usage(self, execution_id: str) -> JsonObject:
-        """Model calls the gateway saw on this execution's own key, with their tokens.
+        """What the gateway metered on this execution's own key.
 
         Returns:
-            ``calls``, ``prompt_tokens`` and ``completion_tokens``.
+            ``calls``, ``prompt_tokens``, ``completion_tokens``, ``cached_tokens``
+            and ``cost_usd``.
         """
         return cast(
             JsonObject,
