@@ -89,6 +89,21 @@ async def test_the_app_host_and_the_agent_get_users_of_their_own(provider: _Reco
     assert "useradd" in created[-1]
 
 
+async def test_the_agents_user_is_given_the_trials_own_folders(provider: _Recorded) -> None:
+    handle = await provider.create(SandboxRequirements())
+    isolation = await provider.isolate_apps(handle)
+    await provider.open_workspace(
+        handle, isolation, ("/workspace/harness", "/workspace/environment")
+    )
+    opened = provider.ran[-1]
+    assert opened[:2] == ("sudo", "-n")
+    root = provider._root(handle)
+    assert opened[-2:] == (
+        str(root / "workspace/harness"),
+        str(root / "workspace/environment"),
+    )
+
+
 async def test_without_sudo_there_is_no_isolation_to_claim(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
