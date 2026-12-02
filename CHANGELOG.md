@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code's model calls reach the gateway once each. The Messages bridge answered a streaming request with one JSON body, so Claude Code sent every call again without streaming, and each was billed twice; it now answers in Messages streaming events.
+
 ## [0.29.0] - 2026-11-30
 
 ### Added
