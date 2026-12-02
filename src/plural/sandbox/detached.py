@@ -168,7 +168,7 @@ class DetachedProvider(LocalProvider):
         """
         if not isolation.agent_user or not paths:
             return
-        local = [str(self._path(handle, path)) for path in paths]
+        local = [str(self._path(handle, "/", path.removeprefix("/"))) for path in paths]
         result = await self._as_root(handle, ("sh", "-c", _OPEN_WORKSPACE, "plural", *local))
         if result.timed_out or result.exit_code != 0:
             detail = (result.stderr or result.stdout).decode(errors="replace")[-500:]

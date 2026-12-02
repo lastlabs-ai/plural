@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code's model calls reach the gateway once each. The Messages bridge answered a streaming request with one JSON body, so Claude Code sent every call again without streaming, and each was billed twice; it now answers in Messages streaming events.
+- `plural runtime doctor --conformance` shares its report with the account again. It sent the report with its summary fields, which the backend refuses, and the error was swallowed, so no report reached the **Runtimes** page. Trials were unaffected: their tier reads the local copy.
+- A detached run's Trials start again. Opening the workspace to the Agent's user failed with `unsafe relative path: '.'` in every sandbox with passwordless sudo.
+
 ## [0.29.0] - 2026-11-30
 
 ### Added

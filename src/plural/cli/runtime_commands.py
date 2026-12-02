@@ -10,9 +10,10 @@ settings into an Environment.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 
@@ -39,6 +40,9 @@ from plural.project.layout import ENVIRONMENT
 from plural.project.runtimes import use_runtime
 from plural.sandbox.catalog import RUNTIME_PROVIDERS
 from plural.studio import Studio
+
+if TYPE_CHECKING:
+    from plural.sandbox.conformance import ConformanceReport
 
 runtime_app = typer.Typer(
     help=(
@@ -1224,7 +1228,7 @@ def doctor_command(
                 )
             )
             save_report(report)
-            _share_report(report_json(report))
+            _share_report(report)
         tier, reason = _expected_tier(name, report)
         items.append(
             {
@@ -1272,12 +1276,17 @@ def doctor_command(
     emit(items, as_json=as_json, text=text)
 
 
-def _share_report(payload: dict[str, Any]) -> None:
-    """Send a conformance report to the account, when signed in. Never fails the command."""
+def _share_report(report: ConformanceReport) -> None:
+    """Send a conformance report to the account, when signed in. Never fails the command.
+
+    The backend validates the report as a ``ConformanceReport``, which forbids
+    extra fields, so it gets the report's own fields and not ``report_json``'s summary.
+    """
     try:
         current = session()
         if current.token is None:
             return
+        payload = json.loads(report.model_dump_json())
         current.studio(project=False).runtimes.record_conformance(payload)
     except Exception:  # noqa: BLE001 - sharing is a convenience; the cache is what counts
         return

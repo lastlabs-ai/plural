@@ -61,7 +61,19 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 - return a usable vendor error
             self._json(502, {"error": {"message": str(exc)}})
             return
-        self._json(200, response)
+        if not payload.get("stream"):
+            self._json(200, response)
+            return
+        # A streaming client that gets a JSON body sends the call again without
+        # streaming, so every call would reach the gateway, and be billed, twice.
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        for event in stream_events(response):
+            data = json.dumps(event)
+            self.wfile.write(f"event: {event['type']}\ndata: {data}\n\n".encode())
+        self.wfile.flush()
 
     def _json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload).encode()
@@ -276,6 +288,50 @@ def _from_openai(payload: dict[str, Any], *, model: str) -> dict[str, Any]:
             "cache_creation_input_tokens": written,
         },
     }
+
+
+def stream_events(message: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Messages streaming events for a message that is already complete.
+
+    Returns:
+        ``message_start``, a start, one delta, and a stop for each content block,
+        then ``message_delta`` with the stop reason and ``message_stop``.
+    """
+    usage = dict(message.get("usage") or {})
+    output_tokens = usage.get("output_tokens") or 0
+    events: list[dict[str, Any]] = [
+        {
+            "type": "message_start",
+            "message": {
+                **{key: value for key, value in message.items() if key != "usage"},
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {**usage, "output_tokens": 0},
+            },
+        }
+    ]
+    for index, block in enumerate(message.get("content") or []):
+        if block.get("type") == "tool_use":
+            start = {**block, "input": {}}
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+        else:
+            start = {"type": "text", "text": ""}
+            delta = {"type": "text_delta", "text": str(block.get("text") or "")}
+        events += [
+            {"type": "content_block_start", "index": index, "content_block": start},
+            {"type": "content_block_delta", "index": index, "delta": delta},
+            {"type": "content_block_stop", "index": index},
+        ]
+    events += [
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": message.get("stop_reason"), "stop_sequence": None},
+            "usage": {"output_tokens": output_tokens},
+        },
+        {"type": "message_stop"},
+    ]
+    return events
 
 
 def _gateway_request(payload: dict[str, Any], timeout: float) -> dict[str, Any]:

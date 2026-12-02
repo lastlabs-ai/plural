@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import time
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -321,6 +323,81 @@ def test_messages_bridge_carries_tools_both_ways() -> None:
     assert response["content"] == [
         {"type": "tool_use", "id": "c1", "name": "Write", "input": {"path": "b"}}
     ]
+
+
+def test_messages_bridge_streams_when_asked_and_calls_the_gateway_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def _gateway(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        calls.append(payload)
+        return {
+            "id": "chatcmpl-1",
+            "choices": [
+                {
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "content": "Reading.",
+                        "tool_calls": [
+                            {"id": "c1", "function": {"name": "Read", "arguments": '{"p": 1}'}}
+                        ],
+                    },
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 4},
+        }
+
+    monkeypatch.setattr(messages_bridge, "_gateway_request", _gateway)
+    server, url = messages_bridge.start(deadline=time.monotonic() + 60)
+    try:
+
+        def _post(stream: bool) -> tuple[str, str]:
+            body = {"model": "anthropic/claude-haiku-4-5", "stream": stream, "messages": []}
+            request = urllib.request.Request(
+                f"{url}/v1/messages", data=json.dumps(body).encode(), method="POST"
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.headers["Content-Type"], response.read().decode()
+
+        kind, text = _post(stream=True)
+        assert len(calls) == 1
+        assert calls[0]["stream"] is False
+        assert kind == "text/event-stream"
+        events = [
+            json.loads(line.removeprefix("data: "))
+            for line in text.splitlines()
+            if line.startswith("data: ")
+        ]
+        assert [event["type"] for event in events] == [
+            "message_start",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_stop",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_stop",
+            "message_delta",
+            "message_stop",
+        ]
+        assert events[0]["message"]["usage"]["input_tokens"] == 10
+        assert events[2]["delta"] == {"type": "text_delta", "text": "Reading."}
+        assert events[4]["content_block"] == {
+            "type": "tool_use",
+            "id": "c1",
+            "name": "Read",
+            "input": {},
+        }
+        assert json.loads(events[5]["delta"]["partial_json"]) == {"p": 1}
+        assert events[7]["delta"]["stop_reason"] == "tool_use"
+        assert events[7]["usage"] == {"output_tokens": 4}
+
+        kind, text = _post(stream=False)
+        assert len(calls) == 2
+        assert kind == "application/json"
+        assert json.loads(text)["stop_reason"] == "tool_use"
+    finally:
+        server.shutdown()
 
 
 def test_responses_bridge_reads_codex_tools_and_answers_in_kind() -> None:
