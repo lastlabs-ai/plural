@@ -7,10 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-02
+
 ### Fixed
 
 - Claude Code's model calls reach the gateway once each. The Messages bridge answered a streaming request with one JSON body, so Claude Code sent every call again without streaming, and each was billed twice; it now answers in Messages streaming events.
-- `plural runtime doctor --conformance` shares its report with the account again. It sent the report with its summary fields, which the backend refuses, and the error was swallowed, so no report reached the **Runtimes** page. Trials were unaffected: their tier reads the local copy.
+- `plural runtime doctor --conformance` shares its report with the account. It sent the report with its summary fields, which the backend refuses, and the error was swallowed, so no report reached the **Runtimes** page. Trials were unaffected: their tier reads the local copy.
 - A detached run's Trials start again. Opening the workspace to the Agent's user failed with `unsafe relative path: '.'` in every sandbox with passwordless sudo.
 
 ## [0.29.0] - 2026-11-30
@@ -1017,7 +1019,9 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.29.1...HEAD
+[0.29.1]: https://github.com/lastlabs-ai/plural/compare/v0.29.0...v0.29.1
+[0.29.0]: https://github.com/lastlabs-ai/plural/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/lastlabs-ai/plural/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/lastlabs-ai/plural/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/lastlabs-ai/plural/compare/v0.25.1...v0.26.0
