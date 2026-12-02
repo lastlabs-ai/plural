@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from plural.sandbox.conformance import (
@@ -77,6 +78,24 @@ async def test_the_runtimes_report_is_its_own(tmp_path: Path) -> None:
     assert await conformance_status(provider, environ) == ("passed", ())
     other = DaytonaProvider(adapter=HostedDaytonaAdapter(_Relay(), runtime="other"))  # type: ignore[arg-type]
     assert await conformance_status(other, environ) == ("missing", ())
+
+
+def test_the_shared_report_is_one_the_backend_accepts(monkeypatch: Any) -> None:
+    from plural.cli import runtime_commands
+
+    sent: list[dict[str, Any]] = []
+    runtimes = SimpleNamespace(record_conformance=sent.append)
+    current = SimpleNamespace(token="t", studio=lambda project: SimpleNamespace(runtimes=runtimes))
+    monkeypatch.setattr(runtime_commands, "session", lambda: current)
+    report = ConformanceReport(
+        provider="daytona",
+        provider_version="hosted-plural-daytona",
+        checked_at=datetime.now(timezone.utc),
+        checks=tuple(CheckResult(id=item, title=t, passed=True) for item, t in CHECKS.items()),
+    )
+    runtime_commands._share_report(report)
+    assert isinstance(sent[0], dict)
+    assert ConformanceReport.model_validate(sent[0]) == report
 
 
 async def test_a_sandbox_reports_the_lifetime_plural_read_back() -> None:
