@@ -653,7 +653,7 @@
       "type": "object"
     },
     "ImageContent": {
-      "description": "An image content part (URL or base64 data URL).\n\nAttributes:\n    type: Discriminator; always ``\"image_url\"``.\n    url: HTTP(S) URL or ``data:`` URL for the image.\n    detail: Optional detail hint for vision models.",
+      "description": "An image content part (URL or base64 data URL).\n\nOpenAI's nested form, ``{\"type\": \"image_url\", \"image_url\": {\"url\": ...}}``,\nis accepted too, so a request any OpenAI client writes validates as is.\n\nAttributes:\n    type: Discriminator; always ``\"image_url\"``.\n    url: HTTP(S) URL or ``data:`` URL for the image.\n    detail: Optional detail hint for vision models.\n\nExamples:\n    >>> ImageContent.model_validate(\n    ...     {\"type\": \"image_url\", \"image_url\": {\"url\": \"https://x/a.png\"}}\n    ... ).url\n    'https://x/a.png'",
       "properties": {
         "detail": {
           "anyOf": [

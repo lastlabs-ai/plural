@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from plural.errors import PluralError
+from plural.errors import InvalidRequestError, PluralError
 from plural.providers.base import (
     ProviderConfig,
     araise_for_stream_status,
@@ -40,6 +40,7 @@ from plural.types import (
     ToolCall,
     Usage,
     cached_prompt_tokens_of,
+    image_parts,
     reasoning_tokens_of,
     text_content,
 )
@@ -128,6 +129,17 @@ class GoogleProvider:
                 continue
             role = "model" if msg.role == "assistant" else "user"
             parts: list[dict[str, Any]] = [{"text": text_content(msg)}] if text_content(msg) else []
+            for image in image_parts(msg):
+                inline = image.inline()
+                if inline is None:
+                    raise InvalidRequestError(
+                        "Gemini takes images as inline data: send a data: URL or a "
+                        "Plural file reference, not a link",
+                        provider=self.name,
+                        status_code=400,
+                        model=request.model,
+                    )
+                parts.append({"inlineData": {"mimeType": inline[0], "data": inline[1]}})
             if msg.tool_calls:
                 for tc in msg.tool_calls:
                     try:

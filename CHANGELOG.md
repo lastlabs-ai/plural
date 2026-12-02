@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Images reach every adapter. An image part in OpenAI's form, `{"type": "image_url", "image_url": {"url": ...}}`, was refused, OpenAI-compatible hosts were sent the URL unnested, and Anthropic, Gemini, and Bedrock dropped images without a word. Anthropic now takes inline and linked images; Gemini and Bedrock take inline data and refuse a link with a 400.
+- An error inside an OpenAI-compatible stream raises. A host that failed after its response started ended the stream quietly, which read as an empty answer; it now raises the classified error, so a rate limit or an outage is retried and reported as one.
+
 ## [0.29.1] - 2026-12-02
 
 ### Fixed

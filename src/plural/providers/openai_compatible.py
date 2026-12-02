@@ -25,6 +25,7 @@ from plural.providers.base import (
     ProviderConfig,
     aiter_sse_lines,
     araise_for_stream_status,
+    classify_http_error,
     iter_sse_lines,
     map_transport_error,
     raise_for_status,
@@ -36,6 +37,7 @@ from plural.types import (
     Choice,
     FinishReason,
     FunctionCall,
+    ImageContent,
     Message,
     StreamChunk,
     StreamDelta,
@@ -108,16 +110,21 @@ def _reasoning_text(raw: dict[str, Any]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _without_cache_control(message: dict[str, Any]) -> dict[str, Any]:
-    """A message without Anthropic cache breakpoints, which OpenAI rejects as unknown keys.
+def _wire_message(message: dict[str, Any]) -> dict[str, Any]:
+    """A message as OpenAI-compatible hosts accept it.
+
+    Anthropic cache breakpoints are dropped, since OpenAI rejects them as
+    unknown keys, and an image part's URL is nested under ``image_url``.
 
     Returns:
-        The message, its content parts stripped of ``cache_control``.
+        The message, its content parts rewritten.
     """
     content = message.get("content")
     if isinstance(content, list):
         message["content"] = [
-            {key: value for key, value in part.items() if key != "cache_control"}
+            ImageContent.model_validate(part).openai_part()
+            if isinstance(part, dict) and part.get("type") == "image_url"
+            else {key: value for key, value in part.items() if key != "cache_control"}
             if isinstance(part, dict)
             else part
             for part in content
@@ -235,7 +242,7 @@ class OpenAICompatible:
             # reasoning output replayed as input. A tool call's extra_content
             # belongs to the provider that made it, such as a Gemini signature.
             "messages": [
-                _without_cache_control(
+                _wire_message(
                     m.model_dump(
                         exclude_none=True,
                         exclude={
@@ -344,6 +351,16 @@ class OpenAICompatible:
         )
 
     def _parse_stream_chunk(self, data: dict[str, Any]) -> StreamChunk:
+        error = data.get("error")
+        if isinstance(error, dict) and not data.get("choices"):
+            # A host that fails after the response has started can only say so
+            # in the stream; ending quietly would read as an empty answer.
+            code = str(error.get("code") or "")
+            raise classify_http_error(
+                status_code=int(code) if code.isdigit() else 502,
+                body=data,
+                provider=self.name,
+            )
         choice = (data.get("choices") or [{}])[0]
         delta_raw = choice.get("delta") or {}
         usage = None

@@ -39,12 +39,14 @@ from plural.types import (
     Choice,
     FinishReason,
     FunctionCall,
+    ImageContent,
     Message,
     StreamChunk,
     StreamDelta,
     TextContent,
     ToolCall,
     Usage,
+    image_parts,
     reasoning_tokens_of,
     text_content,
 )
@@ -108,6 +110,38 @@ def _text_blocks(message: Message) -> list[dict[str, Any]]:
         if part.cache_control:
             block["cache_control"] = part.cache_control
         blocks.append(block)
+    return blocks
+
+
+def _image_block(part: ImageContent) -> dict[str, Any]:
+    """An image part as an Anthropic image block, inline or by URL.
+
+    Returns:
+        The ``image`` block.
+    """
+    inline = part.inline()
+    if inline is None:
+        return {"type": "image", "source": {"type": "url", "url": part.url}}
+    media, data = inline
+    return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
+
+
+def _mixed_blocks(message: Message) -> list[dict[str, Any]]:
+    """A message's text and images as Anthropic blocks, in their original order.
+
+    Returns:
+        The blocks; empty text parts are left out.
+    """
+    assert isinstance(message.content, list)
+    blocks: list[dict[str, Any]] = []
+    for part in message.content:
+        if isinstance(part, ImageContent):
+            blocks.append(_image_block(part))
+        elif isinstance(part, TextContent) and part.text:
+            block: dict[str, Any] = {"type": "text", "text": part.text}
+            if part.cache_control:
+                block["cache_control"] = part.cache_control
+            blocks.append(block)
     return blocks
 
 
@@ -244,6 +278,9 @@ class AnthropicProvider:
                         }
                     )
                 messages.append({"role": "assistant", "content": content})
+                continue
+            if image_parts(msg):
+                messages.append({"role": msg.role, "content": _mixed_blocks(msg)})
                 continue
             if _cache_breakpoint(msg) is not None:
                 messages.append({"role": msg.role, "content": _text_blocks(msg)})

@@ -38,7 +38,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from plural.catalog.models import normalize_region
-from plural.errors import ConfigurationError, PluralError
+from plural.errors import ConfigurationError, InvalidRequestError, PluralError
 from plural.providers.base import (
     ProviderConfig,
     araise_for_stream_status,
@@ -59,16 +59,19 @@ from plural.types import (
     Choice,
     FinishReason,
     FunctionCall,
+    ImageContent,
     Message,
     StreamChunk,
     StreamDelta,
     ToolCall,
     Usage,
+    image_parts,
     reasoning_tokens_of,
     text_content,
 )
 
 SERVICE = "bedrock"
+_IMAGE_FORMATS = frozenset({"png", "jpeg", "gif", "webp"})
 # A frame larger than this means the length prefix was misread; refuse to buffer.
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 PRELUDE_BYTES = 12
@@ -471,6 +474,27 @@ class BedrockProvider:
             session_token=session_token,
         )
 
+    def _image_block(self, part: ImageContent, model: str) -> dict[str, Any]:
+        """An image part as a Converse image block, which carries its bytes inline.
+
+        Returns:
+            The ``image`` block.
+
+        Raises:
+            InvalidRequestError: For a link, or a format Bedrock does not read.
+        """
+        inline = part.inline()
+        image_format = inline[0].removeprefix("image/") if inline else ""
+        if inline is None or image_format not in _IMAGE_FORMATS:
+            raise InvalidRequestError(
+                "Bedrock takes PNG, JPEG, GIF, or WebP images as inline data: send a "
+                "data: URL or a Plural file reference",
+                provider=self.name,
+                status_code=400,
+                model=model,
+            )
+        return {"image": {"format": image_format, "source": {"bytes": inline[1]}}}
+
     def _encode_request(self, request: ChatRequest) -> dict[str, Any]:
         system: list[dict[str, Any]] = []
         messages: list[dict[str, Any]] = []
@@ -525,7 +549,11 @@ class BedrockProvider:
                     )
                 messages.append({"role": "assistant", "content": content})
                 continue
-            messages.append({"role": msg.role, "content": [{"text": text_content(msg)}]})
+            text = text_content(msg)
+            images = image_parts(msg)
+            content = [{"text": text}] if text or not images else []
+            content.extend(self._image_block(image, request.model) for image in images)
+            messages.append({"role": msg.role, "content": content})
 
         payload: dict[str, Any] = {"messages": messages}
         if wants_json_object(request):

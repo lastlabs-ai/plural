@@ -356,10 +356,52 @@ Attributes:
 An image content part (URL or base64 data URL).
 
 ```text
+OpenAI's nested form, ``{"type": "image_url", "image_url": {"url": ...}}``,
+is accepted too, so a request any OpenAI client writes validates as is.
+
 Attributes:
     type: Discriminator; always ``"image_url"``.
     url: HTTP(S) URL or ``data:`` URL for the image.
     detail: Optional detail hint for vision models.
+
+Examples:
+    >>> ImageContent.model_validate(
+    ...     {"type": "image_url", "image_url": {"url": "https://x/a.png"}}
+    ... ).url
+    'https://x/a.png'
+```
+
+### plural.types.ImageContent.openai_part
+
+```python
+openai_part(self) -> 'dict[str, Any]'
+```
+
+The part as OpenAI-compatible hosts expect it, with the URL nested.
+
+```text
+Returns:
+    ``{"type": "image_url", "image_url": {"url": ..., "detail": ...}}``.
+```
+
+### plural.types.ImageContent.inline
+
+```python
+inline(self) -> 'tuple[str, str] | None'
+```
+
+The media type and base64 data of a ``data:`` URL.
+
+```text
+Returns:
+    ``(media_type, base64_data)``, or ``None`` for a URL that is not
+    inline base64 data.
+
+Examples:
+    >>> ImageContent(url="data:image/png;base64,iVBO").inline()
+    ('image/png', 'iVBO')
+    >>> ImageContent(url="https://x/a.png").inline() is None
+    True
 ```
 
 ## plural.types.Message
@@ -605,6 +647,22 @@ Examples:
 
 ```python
 plural.types.cached_prompt_tokens_of(raw: 'Mapping[str, Any] | None') -> 'tuple[int, int]'
+```
+
+## plural.types.image_parts
+
+The image parts of a message, in order.
+
+```text
+Args:
+    message: The message to read.
+
+Returns:
+    Its image parts; empty for plain text.
+```
+
+```python
+plural.types.image_parts(message: 'Message') -> 'list[ImageContent]'
 ```
 
 ## plural.types.reasoning_tokens_of

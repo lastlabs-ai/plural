@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Role(str, Enum):
@@ -61,15 +61,68 @@ class TextContent(BaseModel):
 class ImageContent(BaseModel):
     """An image content part (URL or base64 data URL).
 
+    OpenAI's nested form, ``{"type": "image_url", "image_url": {"url": ...}}``,
+    is accepted too, so a request any OpenAI client writes validates as is.
+
     Attributes:
         type: Discriminator; always ``"image_url"``.
         url: HTTP(S) URL or ``data:`` URL for the image.
         detail: Optional detail hint for vision models.
+
+    Examples:
+        >>> ImageContent.model_validate(
+        ...     {"type": "image_url", "image_url": {"url": "https://x/a.png"}}
+        ... ).url
+        'https://x/a.png'
     """
 
     type: Literal["image_url"] = "image_url"
     url: str
     detail: Literal["auto", "low", "high"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _openai_shape(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and isinstance(data.get("image_url"), Mapping):
+            nested = data["image_url"]
+            flat = {key: value for key, value in data.items() if key != "image_url"}
+            flat.setdefault("url", nested.get("url"))
+            if nested.get("detail") is not None:
+                flat.setdefault("detail", nested["detail"])
+            return flat
+        return data
+
+    def openai_part(self) -> dict[str, Any]:
+        """The part as OpenAI-compatible hosts expect it, with the URL nested.
+
+        Returns:
+            ``{"type": "image_url", "image_url": {"url": ..., "detail": ...}}``.
+        """
+        image: dict[str, Any] = {"url": self.url}
+        if self.detail is not None:
+            image["detail"] = self.detail
+        return {"type": "image_url", "image_url": image}
+
+    def inline(self) -> tuple[str, str] | None:
+        """The media type and base64 data of a ``data:`` URL.
+
+        Returns:
+            ``(media_type, base64_data)``, or ``None`` for a URL that is not
+            inline base64 data.
+
+        Examples:
+            >>> ImageContent(url="data:image/png;base64,iVBO").inline()
+            ('image/png', 'iVBO')
+            >>> ImageContent(url="https://x/a.png").inline() is None
+            True
+        """
+        if not self.url.startswith("data:"):
+            return None
+        header, sep, data = self.url[5:].partition(",")
+        media, _, encoding = header.partition(";")
+        if not sep or encoding.lower() != "base64":
+            return None
+        return (media.strip().lower() or "application/octet-stream"), data
 
 
 class AudioContent(BaseModel):
@@ -618,3 +671,17 @@ def text_content(message: Message) -> str:
         if isinstance(part, TextContent):
             parts.append(part.text)
     return "".join(parts)
+
+
+def image_parts(message: Message) -> list[ImageContent]:
+    """The image parts of a message, in order.
+
+    Args:
+        message: The message to read.
+
+    Returns:
+        Its image parts; empty for plain text.
+    """
+    if not isinstance(message.content, list):
+        return []
+    return [part for part in message.content if isinstance(part, ImageContent)]
