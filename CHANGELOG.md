@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- File parts. `FileContent` carries a file's name, media type, and bytes, inline or by `plural-blob:` reference, and accepts OpenAI's `file` shape. A host that reads the file's format gets it natively: PDF on OpenAI, Anthropic, Gemini, and Bedrock, and audio and video on Gemini. Word, Excel, CSV and TSV, PowerPoint, text and code, and PDF on other hosts are converted to text the same way every time by `plural.files`. Anything else is refused with `FileRefused`, a 415, or a 413 over a size, page, sheet, or slide cap. `ChatResponse.files` and the first `StreamChunk.files` record each file's SHA-256 and how it was sent, plus the converted text's SHA-256 and the converter version for a conversion. PDF conversion needs the new `plural[files]` extra.
+- `plural.testing.sample_files()` builds a small file of every kind, for tests of file parts.
+
 ### Fixed
 
 - Images reach every adapter. An image part in OpenAI's form, `{"type": "image_url", "image_url": {"url": ...}}`, was refused, OpenAI-compatible hosts were sent the URL unnested, and Anthropic, Gemini, and Bedrock dropped images without a word. Anthropic now takes inline and linked images; Gemini and Bedrock take inline data and refuse a link with a 400.

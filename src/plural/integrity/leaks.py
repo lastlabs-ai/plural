@@ -477,7 +477,7 @@ def _office(data: bytes) -> tuple[str | None, str]:
 
 def _pdf(data: bytes) -> tuple[str | None, str]:
     try:
-        from pypdf import PdfReader  # type: ignore[import-not-found]
+        from pypdf import PdfReader
     except ImportError:
         return None, "a PDF; install pypdf to scan PDFs"
     try:

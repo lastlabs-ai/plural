@@ -1,0 +1,699 @@
+"""File parts in chat requests: what each host reads natively, and text for the rest.
+
+A :class:`~plural.types.FileContent` part reaches a host in one of three ways.
+A host that reads the file's kind natively gets the bytes as sent. A kind
+this module converts (Word, Excel, CSV and TSV, PowerPoint, text and code, and
+PDF for hosts without native PDF) is replaced by a text part holding a
+deterministic conversion. Anything else is refused with a 4xx before any host
+is called.
+
+Every file is recorded as a :class:`~plural.types.FileRecord`: the original's
+SHA-256, and for a conversion the converted text's SHA-256 and the converter's
+version, so the exact text a model saw can be reproduced from the original.
+
+Examples:
+    >>> kind_of("application/pdf", "report.pdf")
+    'pdf'
+    >>> kind_of(None, "notes.py")
+    'text'
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import csv
+import hashlib
+import io
+import re
+import zipfile
+from collections.abc import Iterable
+from pathlib import PurePosixPath
+from typing import Any
+from xml.etree import ElementTree
+
+from plural.errors import ConfigurationError, InvalidRequestError
+from plural.types import (
+    ChatRequest,
+    FileContent,
+    FileRecord,
+    ImageContent,
+    Message,
+    TextContent,
+)
+
+CONVERTER_VERSION = "plural.files/1"
+
+MiB = 1024 * 1024
+
+#: Largest original accepted per kind, in bytes.
+MAX_BYTES: dict[str, int] = {
+    "image": 20 * MiB,
+    "pdf": 32 * MiB,
+    "audio": 20 * MiB,
+    "video": 20 * MiB,
+    "docx": 16 * MiB,
+    "xlsx": 16 * MiB,
+    "pptx": 16 * MiB,
+    "csv": 8 * MiB,
+    "tsv": 8 * MiB,
+    "text": 8 * MiB,
+}
+MAX_PDF_PAGES = 100
+MAX_SHEETS = 20
+MAX_SLIDES = 200
+#: Largest converted text, in characters, sent in place of one file.
+MAX_CONVERTED_CHARS = 1_000_000
+#: Most bytes read out of an Office file's archive, against zip bombs.
+MAX_UNZIPPED_BYTES = 128 * MiB
+
+#: The kinds converted to text when the host does not read them natively.
+CONVERTIBLE = frozenset({"pdf", "docx", "xlsx", "pptx", "csv", "tsv", "text"})
+#: Every kind a file part may carry.
+KINDS = frozenset(MAX_BYTES)
+
+_MEDIA_KINDS: dict[str, str] = {
+    "application/pdf": "pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "text/csv": "csv",
+    "text/tab-separated-values": "tsv",
+    "application/json": "text",
+    "application/jsonl": "text",
+    "application/x-ndjson": "text",
+    "application/xml": "text",
+    "application/yaml": "text",
+    "application/x-yaml": "text",
+    "application/toml": "text",
+    "application/javascript": "text",
+    "application/typescript": "text",
+    "application/x-sh": "text",
+    "application/sql": "text",
+}
+_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+_AUDIO_TYPES = frozenset(
+    {
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/ogg",
+        "audio/flac",
+        "audio/aac",
+        "audio/webm",
+    }
+)
+_VIDEO_TYPES = frozenset(
+    {"video/mp4", "video/mpeg", "video/webm", "video/quicktime", "video/x-msvideo"}
+)
+_SUFFIX_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".csv": "text/csv",
+    ".tsv": "text/tab-separated-values",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+}
+_TEXT_SUFFIXES = frozenset(
+    {
+        ".txt", ".md", ".rst", ".json", ".jsonl", ".yaml", ".yml", ".toml", ".xml",
+        ".html", ".htm", ".css", ".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs",
+        ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".rb", ".php",
+        ".swift", ".sh", ".sql", ".r", ".scala", ".lua", ".ini", ".cfg", ".log",
+    }
+)  # fmt: skip
+
+
+class FileRefused(InvalidRequestError):
+    """A file part no host may receive: an unknown kind, or over a cap.
+
+    ``status_code`` is 413 for a file over a size, page, sheet, or slide cap,
+    415 for a kind neither the host nor :mod:`plural.files` can read, and 400
+    for a malformed part.
+    """
+
+
+def kind_of(media_type: str | None, name: str | None = None) -> str | None:
+    """The kind a file is read as, from its media type, else its name.
+
+    Args:
+        media_type: The declared MIME type, if any.
+        name: The file name, if any.
+
+    Returns:
+        One of :data:`KINDS`, or ``None`` for a file nothing here reads.
+    """
+    media = (media_type or "").split(";", 1)[0].strip().lower()
+    if not media or media == "application/octet-stream":
+        suffix = PurePosixPath(name or "").suffix.lower()
+        if suffix in _TEXT_SUFFIXES:
+            return "text"
+        media = _SUFFIX_TYPES.get(suffix, "")
+    if media in _MEDIA_KINDS:
+        return _MEDIA_KINDS[media]
+    if media in _IMAGE_TYPES:
+        return "image"
+    if media in _AUDIO_TYPES:
+        return "audio"
+    if media in _VIDEO_TYPES:
+        return "video"
+    if media.startswith("text/"):
+        return "text"
+    return None
+
+
+def media_type_of(part: FileContent) -> str:
+    """The part's media type, inferred from its name when it declares none.
+
+    Args:
+        part: A file part.
+
+    Returns:
+        A MIME type; ``application/octet-stream`` when nothing implies one.
+    """
+    if part.media_type and part.media_type != "application/octet-stream":
+        return part.media_type
+    suffix = PurePosixPath(part.name or "").suffix.lower()
+    if suffix in _TEXT_SUFFIXES:
+        return "text/plain"
+    return _SUFFIX_TYPES.get(suffix, part.media_type or "application/octet-stream")
+
+
+def _refuse(message: str, status: int, part: FileContent) -> FileRefused:
+    label = f"file '{part.name}'" if part.name else "a file part"
+    return FileRefused(f"{label}: {message}", status_code=status)
+
+
+def file_bytes(part: FileContent) -> bytes:
+    """Decode a part's inline bytes.
+
+    Args:
+        part: A file part whose bytes travel inline.
+
+    Returns:
+        The decoded bytes.
+
+    Raises:
+        FileRefused: For a blob reference not yet resolved, or bad base64.
+    """
+    inline = part.inline()
+    if inline is None:
+        raise _refuse(
+            "a plural-blob reference is resolved by the hosted gateway; send the "
+            "bytes inline to call a host directly",
+            400,
+            part,
+        )
+    try:
+        return base64.b64decode(inline[1], validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise _refuse("its data is not valid base64", 400, part) from exc
+
+
+def check(part: FileContent, data: bytes) -> str:
+    """Refuse a file nothing reads or one over its kind's size cap.
+
+    Args:
+        part: The file part.
+        data: Its decoded bytes.
+
+    Returns:
+        The file's kind.
+
+    Raises:
+        FileRefused: 415 for an unreadable kind, 413 over the size cap.
+    """
+    media = media_type_of(part)
+    kind = kind_of(media, part.name)
+    if kind is None:
+        raise _refuse(
+            f"'{media}' files are not accepted; send PDF, Word, Excel, PowerPoint, "
+            "CSV, TSV, text or code, an image, or audio or video",
+            415,
+            part,
+        )
+    cap = MAX_BYTES[kind]
+    if len(data) > cap:
+        raise _refuse(
+            f"{len(data)} bytes is over the {cap // MiB} MiB cap for {kind} files",
+            413,
+            part,
+        )
+    return kind
+
+
+def preflight(messages: Iterable[Message]) -> None:
+    """Check every inline file part of a request before any host is called.
+
+    Refuses unknown kinds and files over their size cap. Page, sheet, and slide
+    caps are checked when the file is converted or passed through.
+
+    Args:
+        messages: The request's messages.
+
+    Raises:
+        FileRefused: For the first file part that cannot be sent.
+    """
+    for message in messages:
+        if not isinstance(message.content, list):
+            continue
+        for part in message.content:
+            if isinstance(part, FileContent) and part.inline() is not None:
+                check(part, file_bytes(part))
+
+
+def native_file(part: FileContent, kinds: frozenset[str], provider: str) -> tuple[str, str, str]:
+    """A file part an adapter is about to send as is, checked against its kinds.
+
+    Args:
+        part: The file part.
+        kinds: The file kinds the adapter reads natively.
+        provider: The adapter's name, for the error.
+
+    Returns:
+        ``(kind, media_type, base64_data)``.
+
+    Raises:
+        FileRefused: 415 when the part is not inline or not one of ``kinds``,
+            which happens only when an adapter is called without a router.
+    """
+    inline = part.inline()
+    media = media_type_of(part)
+    kind = kind_of(media, part.name)
+    if inline is None or kind not in kinds:
+        raise FileRefused(
+            f"{provider} does not read this file natively; send it through a "
+            "Client so it is converted",
+            status_code=415,
+            provider=provider,
+        )
+    return kind, media, inline[1]
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def fit_files(request: ChatRequest, native: frozenset[str]) -> tuple[ChatRequest, list[FileRecord]]:
+    """Fit a request's file parts to a host that reads ``native`` kinds itself.
+
+    Images become image parts, which every adapter sends. A kind in ``native``
+    is passed through as a file part, after its page cap is checked. A
+    convertible kind becomes a text part. Audio and video the host does not
+    read are refused.
+
+    Args:
+        request: The request, possibly holding file parts.
+        native: The file kinds the host reads natively.
+
+    Returns:
+        The request to send, and one record per file part. A request without
+        file parts is returned as is.
+
+    Raises:
+        FileRefused: For a file this host cannot receive.
+    """
+    if not any(
+        isinstance(part, FileContent)
+        for message in request.messages
+        if isinstance(message.content, list)
+        for part in message.content
+    ):
+        return request, []
+    records: list[FileRecord] = []
+    messages: list[Message] = []
+    for message in request.messages:
+        if not isinstance(message.content, list):
+            messages.append(message)
+            continue
+        content: list[Any] = []
+        for part in message.content:
+            if not isinstance(part, FileContent):
+                content.append(part)
+                continue
+            fitted, record = _fit_part(part, native)
+            content.append(fitted)
+            records.append(record)
+        messages.append(message.model_copy(update={"content": content}))
+    return request.model_copy(update={"messages": messages}), records
+
+
+def _fit_part(part: FileContent, native: frozenset[str]) -> tuple[Any, FileRecord]:
+    data = file_bytes(part)
+    kind = check(part, data)
+    media = media_type_of(part)
+    record = FileRecord(
+        name=part.name,
+        media_type=media,
+        kind=kind,
+        handling="native",
+        sha256=_sha256(data),
+        bytes=len(data),
+    )
+    if kind == "image":
+        encoded = base64.b64encode(data).decode("ascii")
+        image = ImageContent(url=f"data:{media};base64,{encoded}")
+        return image, record
+    if kind in native:
+        pages = pdf_pages(data, part) if kind == "pdf" else None
+        sent = part.model_copy(
+            update={
+                "media_type": media,
+                "data": base64.b64encode(data).decode("ascii"),
+                "url": None,
+            }
+        )
+        return sent, record.model_copy(update={"pages": pages})
+    if kind not in CONVERTIBLE:
+        raise _refuse(
+            f"this host does not read {kind} files, and they cannot be converted to text",
+            415,
+            part,
+        )
+    body, pages, converter = convert(kind, data, part)
+    label = f' name="{part.name}"' if part.name else ""
+    text = f'<file{label} media_type="{media}">\n{body}\n</file>'
+    if len(text) > MAX_CONVERTED_CHARS:
+        raise _refuse(
+            f"its converted text is {len(text)} characters, over the {MAX_CONVERTED_CHARS} cap",
+            413,
+            part,
+        )
+    return TextContent(text=text), record.model_copy(
+        update={
+            "handling": "converted",
+            "converted_sha256": _sha256(text.encode("utf-8")),
+            "converter": converter,
+            "pages": pages,
+        }
+    )
+
+
+def convert(kind: str, data: bytes, part: FileContent) -> tuple[str, int | None, str]:
+    """Convert a file to text, the same way every time.
+
+    Args:
+        kind: One of :data:`CONVERTIBLE`.
+        data: The file's bytes.
+        part: The part, for its name in errors.
+
+    Returns:
+        ``(text, pages, converter)``: the text, the pages, sheets, or slides
+        read when the format has them, and the converter and its version.
+
+    Raises:
+        FileRefused: For an unreadable file or one over a page cap.
+    """
+    try:
+        if kind == "pdf":
+            return _pdf_text(data, part)
+        if kind == "docx":
+            return _docx_text(data), None, CONVERTER_VERSION
+        if kind == "xlsx":
+            text, sheets = _xlsx_text(data, part)
+            return text, sheets, CONVERTER_VERSION
+        if kind == "pptx":
+            text, slides = _pptx_text(data, part)
+            return text, slides, CONVERTER_VERSION
+        return _plain_text(data, part), None, CONVERTER_VERSION
+    except FileRefused:
+        raise
+    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError, ValueError) as exc:
+        raise _refuse(f"it could not be read as {kind}: {exc}", 400, part) from exc
+
+
+def _plain_text(data: bytes, part: FileContent) -> str:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise _refuse("it is not UTF-8 text", 415, part) from exc
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+# --- PDF ---------------------------------------------------------------------
+
+_PDF_PAGE = re.compile(rb"/Type\s*/Page(?![a-zA-Z])")
+
+
+def pdf_pages(data: bytes, part: FileContent) -> int:
+    """Count a PDF's pages and refuse one over :data:`MAX_PDF_PAGES`.
+
+    Args:
+        data: The PDF's bytes.
+        part: The part, for its name in errors.
+
+    Returns:
+        The page count.
+
+    Raises:
+        FileRefused: 413 over the page cap.
+    """
+    try:
+        import pypdf
+
+        pages = len(pypdf.PdfReader(io.BytesIO(data)).pages)
+    except ImportError:
+        pages = len(_PDF_PAGE.findall(data))
+    except Exception as exc:
+        raise _refuse(f"it could not be read as a PDF: {exc}", 400, part) from exc
+    if pages > MAX_PDF_PAGES:
+        raise _refuse(f"{pages} pages is over the {MAX_PDF_PAGES}-page cap", 413, part)
+    return pages
+
+
+def _pdf_text(data: bytes, part: FileContent) -> tuple[str, int, str]:
+    try:
+        import pypdf
+    except ImportError as exc:
+        raise ConfigurationError(
+            "converting a PDF to text needs pypdf: pip install 'plural[files]'"
+        ) from exc
+    try:
+        reader = pypdf.PdfReader(io.BytesIO(data))
+        pages = len(reader.pages)
+        if pages > MAX_PDF_PAGES:
+            raise _refuse(f"{pages} pages is over the {MAX_PDF_PAGES}-page cap", 413, part)
+        texts = [
+            f"## Page {number}\n\n{(page.extract_text() or '').strip()}"
+            for number, page in enumerate(reader.pages, start=1)
+        ]
+    except FileRefused:
+        raise
+    except Exception as exc:
+        raise _refuse(f"it could not be read as a PDF: {exc}", 400, part) from exc
+    return "\n\n".join(texts), pages, f"{CONVERTER_VERSION} pypdf/{pypdf.__version__}"
+
+
+# --- Office Open XML -----------------------------------------------------------
+
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+
+class _Archive:
+    """An Office file's archive, read with a budget on uncompressed bytes."""
+
+    def __init__(self, data: bytes) -> None:
+        self._zip = zipfile.ZipFile(io.BytesIO(data))
+        self._budget = MAX_UNZIPPED_BYTES
+
+    def names(self) -> set[str]:
+        return set(self._zip.namelist())
+
+    def xml(self, name: str) -> ElementTree.Element:
+        info = self._zip.getinfo(name)
+        if info.file_size > self._budget:
+            raise ValueError("the archive expands past the size the converter reads")
+        self._budget -= info.file_size
+        with self._zip.open(info) as handle:
+            raw = handle.read(info.file_size + 1)
+        if len(raw) > info.file_size:
+            raise ValueError("an archive member is larger than it declares")
+        return ElementTree.fromstring(raw)
+
+    def targets(self, part: str) -> dict[str, str]:
+        """Relationship ids of the part at ``part``.
+
+        Returns:
+            Each relationship id mapped to the archive path it targets.
+        """
+        folder, _, filename = part.rpartition("/")
+        rels = f"{folder}/_rels/{filename}.rels"
+        if rels not in self.names():
+            return {}
+        out: dict[str, str] = {}
+        for rel in self.xml(rels).iter(f"{_REL}Relationship"):
+            target = rel.get("Target", "")
+            path = target.lstrip("/") if target.startswith("/") else f"{folder}/{target}"
+            out[rel.get("Id", "")] = _normalize(path)
+        return out
+
+
+def _normalize(path: str) -> str:
+    parts: list[str] = []
+    for piece in path.split("/"):
+        if piece == "..":
+            if parts:
+                parts.pop()
+        elif piece and piece != ".":
+            parts.append(piece)
+    return "/".join(parts)
+
+
+def _cell(text: str) -> str:
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def _docx_paragraph(paragraph: ElementTree.Element) -> str:
+    pieces: list[str] = []
+    for node in paragraph.iter():
+        if node.tag == f"{_W}t":
+            pieces.append(node.text or "")
+        elif node.tag == f"{_W}tab":
+            pieces.append("\t")
+        elif node.tag in (f"{_W}br", f"{_W}cr"):
+            pieces.append("\n")
+    text = "".join(pieces)
+    style = paragraph.find(f"{_W}pPr/{_W}pStyle")
+    level = (style.get(f"{_W}val") or "") if style is not None else ""
+    match = re.fullmatch(r"(?i)heading\s*([1-6])", level)
+    if match and text.strip():
+        return f"{'#' * int(match.group(1))} {text.strip()}"
+    return text
+
+
+def _docx_table(table: ElementTree.Element) -> str:
+    rows: list[list[str]] = []
+    for row in table.iter(f"{_W}tr"):
+        cells = [
+            _cell(" ".join(_docx_paragraph(p) for p in cell.iter(f"{_W}p")))
+            for cell in row.findall(f"{_W}tc")
+        ]
+        rows.append(cells)
+    if not rows:
+        return ""
+    width = max(len(row) for row in rows)
+    rows = [row + [""] * (width - len(row)) for row in rows]
+    lines = [
+        "| " + " | ".join(rows[0]) + " |",
+        "| " + " | ".join("---" for _ in range(width)) + " |",
+    ]
+    lines.extend("| " + " | ".join(row) + " |" for row in rows[1:])
+    return "\n".join(lines)
+
+
+def _docx_text(data: bytes) -> str:
+    body = _Archive(data).xml("word/document.xml").find(f"{_W}body")
+    if body is None:
+        return ""
+    blocks: list[str] = []
+    for child in body:
+        if child.tag == f"{_W}p":
+            blocks.append(_docx_paragraph(child))
+        elif child.tag == f"{_W}tbl":
+            blocks.append(_docx_table(child))
+    return "\n\n".join(block for block in blocks if block.strip())
+
+
+def _column(ref: str) -> int:
+    letters = re.match(r"[A-Z]+", ref.upper())
+    index = 0
+    for letter in letters.group(0) if letters else "A":
+        index = index * 26 + (ord(letter) - 64)
+    return index - 1
+
+
+def _xlsx_text(data: bytes, part: FileContent) -> tuple[str, int]:
+    archive = _Archive(data)
+    shared: list[str] = []
+    if "xl/sharedStrings.xml" in archive.names():
+        for item in archive.xml("xl/sharedStrings.xml").findall(f"{_S}si"):
+            shared.append("".join(t.text or "" for t in item.iter(f"{_S}t")))
+    workbook = archive.xml("xl/workbook.xml")
+    targets = archive.targets("xl/workbook.xml")
+    sheets = workbook.findall(f"{_S}sheets/{_S}sheet")
+    if len(sheets) > MAX_SHEETS:
+        raise _refuse(f"{len(sheets)} sheets is over the {MAX_SHEETS}-sheet cap", 413, part)
+    blocks: list[str] = []
+    for sheet in sheets:
+        path = targets[sheet.get(f"{_R}id", "")]
+        rows: list[list[str]] = []
+        for row in archive.xml(path).iter(f"{_S}row"):
+            values: dict[int, str] = {}
+            for cell in row.findall(f"{_S}c"):
+                kind = cell.get("t")
+                value = cell.find(f"{_S}v")
+                raw = value.text if value is not None and value.text else ""
+                if kind == "s" and raw:
+                    text = shared[int(raw)]
+                elif kind == "inlineStr":
+                    text = "".join(t.text or "" for t in cell.iter(f"{_S}t"))
+                elif kind == "b":
+                    text = "TRUE" if raw == "1" else "FALSE"
+                else:
+                    text = raw
+                values[_column(cell.get("r", "A"))] = text
+            if values:
+                rows.append([values.get(i, "") for i in range(max(values) + 1)])
+        out = io.StringIO()
+        csv.writer(out, lineterminator="\n").writerows(rows)
+        blocks.append(f"## Sheet: {sheet.get('name', '')}\n\n{out.getvalue().rstrip()}")
+    return "\n\n".join(blocks), len(sheets)
+
+
+def _pptx_text(data: bytes, part: FileContent) -> tuple[str, int]:
+    archive = _Archive(data)
+    presentation = archive.xml("ppt/presentation.xml")
+    targets = archive.targets("ppt/presentation.xml")
+    slides = presentation.findall(f"{_P}sldIdLst/{_P}sldId")
+    if len(slides) > MAX_SLIDES:
+        raise _refuse(f"{len(slides)} slides is over the {MAX_SLIDES}-slide cap", 413, part)
+    blocks: list[str] = []
+    for number, slide in enumerate(slides, start=1):
+        root = archive.xml(targets[slide.get(f"{_R}id", "")])
+        lines = [
+            "".join(t.text or "" for t in paragraph.iter(f"{_A}t"))
+            for paragraph in root.iter(f"{_A}p")
+        ]
+        text = "\n".join(line for line in lines if line.strip())
+        blocks.append(f"## Slide {number}\n\n{text}".rstrip())
+    return "\n\n".join(blocks), len(slides)
+
+
+__all__ = [
+    "CONVERTER_VERSION",
+    "CONVERTIBLE",
+    "KINDS",
+    "MAX_BYTES",
+    "MAX_CONVERTED_CHARS",
+    "MAX_PDF_PAGES",
+    "MAX_SHEETS",
+    "MAX_SLIDES",
+    "FileRefused",
+    "check",
+    "convert",
+    "file_bytes",
+    "fit_files",
+    "kind_of",
+    "media_type_of",
+    "native_file",
+    "pdf_pages",
+    "preflight",
+]

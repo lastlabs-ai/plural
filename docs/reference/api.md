@@ -299,6 +299,7 @@ Attributes:
     raw: Original provider payload for debugging.
     latency_ms: End-to-end latency in milliseconds.
     attempts: Number of attempts (including retries/fallbacks) used.
+    files: How each file part of the request reached the host.
 
 Examples:
     >>> resp = ChatResponse(
@@ -319,6 +320,69 @@ Attributes:
     index: Choice index.
     message: The assistant message.
     finish_reason: Why generation stopped.
+```
+
+## plural.types.FileContent
+
+A file content part: a document, an image, or a recording.
+
+```text
+The bytes travel inline as base64 ``data`` or as a ``url``: a ``data:``
+URL, or a ``plural-blob:sha256:<hex>`` reference to a project blob that the
+hosted gateway resolves. A host that reads the file's type natively gets it
+as is; anything else is converted to text by :mod:`plural.files` before it
+is sent, or refused. OpenAI's shape, ``{"type": "file", "file":
+{"filename": ..., "file_data": "data:..."}}``, is accepted too.
+
+Attributes:
+    type: Discriminator; always ``"file"``.
+    name: File name, used to label converted text and by hosts that ask.
+    media_type: MIME type. Taken from a ``data:`` URL when not given.
+    data: Base64-encoded bytes.
+    url: A ``data:`` URL or ``plural-blob:`` reference, when ``data`` is
+        not set.
+
+Examples:
+    >>> part = FileContent.model_validate(
+    ...     {
+    ...         "type": "file",
+    ...         "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBE"},
+    ...     }
+    ... )
+    >>> part.name, part.inline()
+    ('a.pdf', ('application/pdf', 'JVBE'))
+```
+
+### plural.types.FileContent.inline
+
+```python
+inline(self) -> 'tuple[str, str] | None'
+```
+
+The media type and base64 bytes, when they travel inline.
+
+```text
+Returns:
+    ``(media_type, base64_data)``, or ``None`` for a blob reference.
+```
+
+## plural.types.FileRecord
+
+How one file part of a request reached the host.
+
+```text
+Attributes:
+    name: The file's name, when it had one.
+    media_type: The file's MIME type.
+    kind: What :mod:`plural.files` read it as, such as ``"pdf"`` or
+        ``"xlsx"``.
+    handling: ``"native"`` when the host read the file as sent,
+        ``"converted"`` when it received text converted from it.
+    sha256: Hex SHA-256 of the original bytes.
+    bytes: Size of the original bytes.
+    converted_sha256: Hex SHA-256 of the converted text, UTF-8 encoded.
+    converter: The converter and its version, such as ``"plural.files/1"``.
+    pages: Pages, sheets, or slides read, when the format has them.
 ```
 
 ## plural.types.FinishReason
@@ -481,6 +545,8 @@ Attributes:
     provider: Provider slug.
     region: Region of the host serving the stream.
     raw: Original provider chunk payload.
+    files: How each file part of the request reached the host; set on
+        the first chunk only.
 ```
 
 ### plural.types.StreamChunk.to_openai
@@ -647,6 +713,22 @@ Examples:
 
 ```python
 plural.types.cached_prompt_tokens_of(raw: 'Mapping[str, Any] | None') -> 'tuple[int, int]'
+```
+
+## plural.types.file_parts
+
+The file parts of a message, in order.
+
+```text
+Args:
+    message: The message to read.
+
+Returns:
+    Its file parts; empty for plain text.
+```
+
+```python
+plural.types.file_parts(message: 'Message') -> 'list[FileContent]'
 ```
 
 ## plural.types.image_parts
@@ -4990,7 +5072,7 @@ plural.providers.azure.AzureOpenAIProvider(api_key: 'str', *, endpoint: 'str | N
 Baseten Model APIs (OpenAI-compatible).
 
 ```python
-plural.providers.openai_compatible.BasetenProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.BasetenProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.bedrock.BedrockProvider
@@ -5111,7 +5193,7 @@ Close the async HTTP client.
 DeepSeek OpenAI-compatible API.
 
 ```python
-plural.providers.openai_compatible.DeepSeekProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.DeepSeekProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.FireworksProvider
@@ -5119,7 +5201,7 @@ plural.providers.openai_compatible.DeepSeekProvider(api_key: 'str', *, base_url:
 Fireworks AI OpenAI-compatible API.
 
 ```python
-plural.providers.openai_compatible.FireworksProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.FireworksProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.google.GoogleProvider
@@ -5226,7 +5308,7 @@ Close the async HTTP client.
 Groq OpenAI-compatible API.
 
 ```python
-plural.providers.openai_compatible.GroqProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.GroqProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.MetaProvider
@@ -5234,7 +5316,7 @@ plural.providers.openai_compatible.GroqProvider(api_key: 'str', *, base_url: 'st
 Meta Model API (OpenAI-compatible).
 
 ```python
-plural.providers.openai_compatible.MetaProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.MetaProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.MistralProvider
@@ -5242,7 +5324,7 @@ plural.providers.openai_compatible.MetaProvider(api_key: 'str', *, base_url: 'st
 Mistral OpenAI-compatible API.
 
 ```python
-plural.providers.openai_compatible.MistralProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.MistralProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.MoonshotProvider
@@ -5250,7 +5332,7 @@ plural.providers.openai_compatible.MistralProvider(api_key: 'str', *, base_url: 
 Moonshot / Kimi lab API.
 
 ```python
-plural.providers.openai_compatible.MoonshotProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.MoonshotProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.OpenAICompatible
@@ -5269,10 +5351,12 @@ Args:
     http_transport: Transport for synchronous requests, such as one that
         refuses private addresses. ``None`` uses httpx's default.
     async_http_transport: Transport for asynchronous requests.
+    forward_files: Send file parts as they are, for a host that fits them
+        itself, such as the hosted gateway.
 ```
 
 ```python
-plural.providers.openai_compatible.OpenAICompatible(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.OpenAICompatible(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ### plural.providers.openai_compatible.OpenAICompatible.chat
@@ -5601,7 +5685,7 @@ Attributes:
 Qwen via DashScope compatible-mode.
 
 ```python
-plural.providers.openai_compatible.QwenProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.QwenProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.TogetherProvider
@@ -5609,7 +5693,7 @@ plural.providers.openai_compatible.QwenProvider(api_key: 'str', *, base_url: 'st
 Together AI OpenAI-compatible API.
 
 ```python
-plural.providers.openai_compatible.TogetherProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.TogetherProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.XAIProvider
@@ -5617,7 +5701,7 @@ plural.providers.openai_compatible.TogetherProvider(api_key: 'str', *, base_url:
 xAI OpenAI-compatible API.
 
 ```python
-plural.providers.openai_compatible.XAIProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.XAIProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.providers.openai_compatible.ZhipuProvider
@@ -5625,7 +5709,7 @@ plural.providers.openai_compatible.XAIProvider(api_key: 'str', *, base_url: 'str
 Zhipu / Z.ai lab API.
 
 ```python
-plural.providers.openai_compatible.ZhipuProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None) -> 'None'
+plural.providers.openai_compatible.ZhipuProvider(api_key: 'str', *, base_url: 'str | None' = None, name: 'str | None' = None, timeout_s: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, organization: 'str | None' = None, strip_model_prefix: 'bool | None' = None, http_transport: 'httpx.BaseTransport | None' = None, async_http_transport: 'httpx.AsyncBaseTransport | None' = None, forward_files: 'bool' = False) -> 'None'
 ```
 
 ## plural.errors.AuthenticationError

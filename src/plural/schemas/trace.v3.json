@@ -424,7 +424,7 @@
       "type": "object"
     },
     "ChatResponse": {
-      "description": "A normalized chat completion response.\n\nAttributes:\n    id: Provider-assigned completion id.\n    model: Model that produced the response (may differ from the request).\n    choices: Completion choices.\n    usage: Token usage and optional cost.\n    provider: Provider slug that served the request.\n    region: Region of the host that served it. The same provider charges\n        different rates per region, so billing needs both.\n    created: Unix timestamp when the completion was created.\n    raw: Original provider payload for debugging.\n    latency_ms: End-to-end latency in milliseconds.\n    attempts: Number of attempts (including retries/fallbacks) used.\n\nExamples:\n    >>> resp = ChatResponse(\n    ...     id=\"chatcmpl-1\",\n    ...     model=\"openai/gpt-4o-mini\",\n    ...     choices=[Choice(message=Message(role=\"assistant\", content=\"Hi\"))],\n    ... )\n    >>> resp.text\n    'Hi'",
+      "description": "A normalized chat completion response.\n\nAttributes:\n    id: Provider-assigned completion id.\n    model: Model that produced the response (may differ from the request).\n    choices: Completion choices.\n    usage: Token usage and optional cost.\n    provider: Provider slug that served the request.\n    region: Region of the host that served it. The same provider charges\n        different rates per region, so billing needs both.\n    created: Unix timestamp when the completion was created.\n    raw: Original provider payload for debugging.\n    latency_ms: End-to-end latency in milliseconds.\n    attempts: Number of attempts (including retries/fallbacks) used.\n    files: How each file part of the request reached the host.\n\nExamples:\n    >>> resp = ChatResponse(\n    ...     id=\"chatcmpl-1\",\n    ...     model=\"openai/gpt-4o-mini\",\n    ...     choices=[Choice(message=Message(role=\"assistant\", content=\"Hi\"))],\n    ... )\n    >>> resp.text\n    'Hi'",
       "properties": {
         "attempts": {
           "default": 1,
@@ -449,6 +449,13 @@
           ],
           "default": null,
           "title": "Created"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FileRecord"
+          },
+          "title": "Files",
+          "type": "array"
         },
         "id": {
           "title": "Id",
@@ -575,6 +582,153 @@
         "name"
       ],
       "title": "Event",
+      "type": "object"
+    },
+    "FileContent": {
+      "description": "A file content part: a document, an image, or a recording.\n\nThe bytes travel inline as base64 ``data`` or as a ``url``: a ``data:``\nURL, or a ``plural-blob:sha256:<hex>`` reference to a project blob that the\nhosted gateway resolves. A host that reads the file's type natively gets it\nas is; anything else is converted to text by :mod:`plural.files` before it\nis sent, or refused. OpenAI's shape, ``{\"type\": \"file\", \"file\":\n{\"filename\": ..., \"file_data\": \"data:...\"}}``, is accepted too.\n\nAttributes:\n    type: Discriminator; always ``\"file\"``.\n    name: File name, used to label converted text and by hosts that ask.\n    media_type: MIME type. Taken from a ``data:`` URL when not given.\n    data: Base64-encoded bytes.\n    url: A ``data:`` URL or ``plural-blob:`` reference, when ``data`` is\n        not set.\n\nExamples:\n    >>> part = FileContent.model_validate(\n    ...     {\n    ...         \"type\": \"file\",\n    ...         \"file\": {\"filename\": \"a.pdf\", \"file_data\": \"data:application/pdf;base64,JVBE\"},\n    ...     }\n    ... )\n    >>> part.name, part.inline()\n    ('a.pdf', ('application/pdf', 'JVBE'))",
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data"
+        },
+        "media_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Media Type"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "type": {
+          "const": "file",
+          "default": "file",
+          "title": "Type",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "title": "FileContent",
+      "type": "object"
+    },
+    "FileRecord": {
+      "description": "How one file part of a request reached the host.\n\nAttributes:\n    name: The file's name, when it had one.\n    media_type: The file's MIME type.\n    kind: What :mod:`plural.files` read it as, such as ``\"pdf\"`` or\n        ``\"xlsx\"``.\n    handling: ``\"native\"`` when the host read the file as sent,\n        ``\"converted\"`` when it received text converted from it.\n    sha256: Hex SHA-256 of the original bytes.\n    bytes: Size of the original bytes.\n    converted_sha256: Hex SHA-256 of the converted text, UTF-8 encoded.\n    converter: The converter and its version, such as ``\"plural.files/1\"``.\n    pages: Pages, sheets, or slides read, when the format has them.",
+      "properties": {
+        "bytes": {
+          "title": "Bytes",
+          "type": "integer"
+        },
+        "converted_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Converted Sha256"
+        },
+        "converter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Converter"
+        },
+        "handling": {
+          "enum": [
+            "native",
+            "converted"
+          ],
+          "title": "Handling",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "media_type": {
+          "title": "Media Type",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "pages": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pages"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "media_type",
+        "kind",
+        "handling",
+        "sha256",
+        "bytes"
+      ],
+      "title": "FileRecord",
       "type": "object"
     },
     "FinishReason": {
@@ -831,6 +985,9 @@
                   },
                   {
                     "$ref": "#/$defs/AudioContent"
+                  },
+                  {
+                    "$ref": "#/$defs/FileContent"
                   }
                 ]
               },

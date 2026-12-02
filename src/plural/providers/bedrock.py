@@ -28,6 +28,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import re
 import struct
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping
@@ -39,6 +40,7 @@ import httpx
 
 from plural.catalog.models import normalize_region
 from plural.errors import ConfigurationError, InvalidRequestError, PluralError
+from plural.files import native_file
 from plural.providers.base import (
     ProviderConfig,
     araise_for_stream_status,
@@ -57,6 +59,7 @@ from plural.types import (
     ChatRequest,
     ChatResponse,
     Choice,
+    FileContent,
     FinishReason,
     FunctionCall,
     ImageContent,
@@ -65,6 +68,7 @@ from plural.types import (
     StreamDelta,
     ToolCall,
     Usage,
+    file_parts,
     image_parts,
     reasoning_tokens_of,
     text_content,
@@ -403,6 +407,7 @@ class BedrockProvider:
     """
 
     name: str = "bedrock"
+    file_kinds: frozenset[str] = frozenset({"pdf"})
 
     def __init__(
         self,
@@ -495,6 +500,27 @@ class BedrockProvider:
             )
         return {"image": {"format": image_format, "source": {"bytes": inline[1]}}}
 
+    def _document_block(self, part: FileContent, index: int) -> dict[str, Any]:
+        """A PDF part as a Converse document block.
+
+        Converse accepts only letters, digits, single spaces, hyphens,
+        parentheses, and square brackets in a document's name, and names must
+        be unique within a request.
+
+        Returns:
+            The ``document`` block.
+        """
+        _, _, data = native_file(part, self.file_kinds, self.name)
+        stem = (part.name or "document").rsplit(".", 1)[0]
+        name = " ".join(re.sub(r"[^A-Za-z0-9\s\-()\[\]]", " ", stem).split()) or "document"
+        return {
+            "document": {
+                "format": "pdf",
+                "name": f"{name} {index + 1}" if index else name,
+                "source": {"bytes": data},
+            }
+        }
+
     def _encode_request(self, request: ChatRequest) -> dict[str, Any]:
         system: list[dict[str, Any]] = []
         messages: list[dict[str, Any]] = []
@@ -551,8 +577,13 @@ class BedrockProvider:
                 continue
             text = text_content(msg)
             images = image_parts(msg)
+            files = file_parts(msg)
+            if files and not text:
+                # Converse refuses a document block without a text block beside it.
+                text = "Attached: " + ", ".join(f.name or "document" for f in files)
             content = [{"text": text}] if text or not images else []
             content.extend(self._image_block(image, request.model) for image in images)
+            content.extend(self._document_block(file, index) for index, file in enumerate(files))
             messages.append({"role": msg.role, "content": content})
 
         payload: dict[str, Any] = {"messages": messages}

@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 from plural.errors import PluralError
+from plural.files import native_file
 from plural.providers.base import (
     ProviderConfig,
     aiter_sse_lines,
@@ -37,6 +38,7 @@ from plural.types import (
     ChatRequest,
     ChatResponse,
     Choice,
+    FileContent,
     FinishReason,
     FunctionCall,
     ImageContent,
@@ -46,6 +48,7 @@ from plural.types import (
     TextContent,
     ToolCall,
     Usage,
+    file_parts,
     image_parts,
     reasoning_tokens_of,
     text_content,
@@ -127,7 +130,7 @@ def _image_block(part: ImageContent) -> dict[str, Any]:
 
 
 def _mixed_blocks(message: Message) -> list[dict[str, Any]]:
-    """A message's text and images as Anthropic blocks, in their original order.
+    """A message's text, images, and PDFs as Anthropic blocks, in their order.
 
     Returns:
         The blocks; empty text parts are left out.
@@ -137,6 +140,15 @@ def _mixed_blocks(message: Message) -> list[dict[str, Any]]:
     for part in message.content:
         if isinstance(part, ImageContent):
             blocks.append(_image_block(part))
+        elif isinstance(part, FileContent):
+            _, media, data = native_file(part, AnthropicProvider.file_kinds, "anthropic")
+            document: dict[str, Any] = {
+                "type": "document",
+                "source": {"type": "base64", "media_type": media, "data": data},
+            }
+            if part.name:
+                document["title"] = part.name
+            blocks.append(document)
         elif isinstance(part, TextContent) and part.text:
             block: dict[str, Any] = {"type": "text", "text": part.text}
             if part.cache_control:
@@ -190,6 +202,7 @@ class AnthropicProvider:
 
     name: str = "anthropic"
     default_base_url: str = "https://api.anthropic.com"
+    file_kinds: frozenset[str] = frozenset({"pdf"})
 
     def __init__(
         self,
@@ -279,7 +292,7 @@ class AnthropicProvider:
                     )
                 messages.append({"role": "assistant", "content": content})
                 continue
-            if image_parts(msg):
+            if image_parts(msg) or file_parts(msg):
                 messages.append({"role": msg.role, "content": _mixed_blocks(msg)})
                 continue
             if _cache_breakpoint(msg) is not None:

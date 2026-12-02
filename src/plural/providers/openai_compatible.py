@@ -21,6 +21,7 @@ from typing import Any, Literal
 import httpx
 
 from plural.errors import PluralError
+from plural.files import native_file
 from plural.providers.base import (
     ProviderConfig,
     aiter_sse_lines,
@@ -35,6 +36,8 @@ from plural.types import (
     ChatRequest,
     ChatResponse,
     Choice,
+    FileContent,
+    FileRecord,
     FinishReason,
     FunctionCall,
     ImageContent,
@@ -110,11 +113,17 @@ def _reasoning_text(raw: dict[str, Any]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _wire_message(message: dict[str, Any]) -> dict[str, Any]:
+def _wire_message(
+    message: dict[str, Any], *, forward_files: bool = False, provider: str = "openai"
+) -> dict[str, Any]:
     """A message as OpenAI-compatible hosts accept it.
 
     Anthropic cache breakpoints are dropped, since OpenAI rejects them as
-    unknown keys, and an image part's URL is nested under ``image_url``.
+    unknown keys, and an image part's URL is nested under ``image_url``. A file
+    part is forwarded in Plural's own shape to the hosted gateway, which
+    resolves blob references and fits it to the host itself, and is otherwise
+    sent in OpenAI's ``file`` shape: the router only lets a file through to a
+    host that reads its kind.
 
     Returns:
         The message, its content parts rewritten.
@@ -122,14 +131,43 @@ def _wire_message(message: dict[str, Any]) -> dict[str, Any]:
     content = message.get("content")
     if isinstance(content, list):
         message["content"] = [
-            ImageContent.model_validate(part).openai_part()
-            if isinstance(part, dict) and part.get("type") == "image_url"
-            else {key: value for key, value in part.items() if key != "cache_control"}
+            _wire_part(part, forward_files=forward_files, provider=provider)
             if isinstance(part, dict)
             else part
             for part in content
         ]
     return message
+
+
+def _wire_part(part: dict[str, Any], *, forward_files: bool, provider: str) -> dict[str, Any]:
+    kind = part.get("type")
+    if kind == "image_url":
+        return ImageContent.model_validate(part).openai_part()
+    if kind == "file":
+        if forward_files:
+            return {key: value for key, value in part.items() if value is not None}
+        file = FileContent.model_validate(part)
+        _, media, data = native_file(file, frozenset({"pdf"}), provider)
+        return {
+            "type": "file",
+            "file": {
+                "filename": file.name or "document.pdf",
+                "file_data": f"data:{media};base64,{data}",
+            },
+        }
+    return {key: value for key, value in part.items() if key != "cache_control"}
+
+
+def _gateway_files(data: dict[str, Any]) -> list[FileRecord] | None:
+    """The hosted gateway's record of how a request's files reached the host.
+
+    Returns:
+        The records, or ``None`` when the payload carries none.
+    """
+    records = data.get("plural_files")
+    if not isinstance(records, list) or not records:
+        return None
+    return [FileRecord.model_validate(record) for record in records]
 
 
 def _strip_author_prefix(model: str) -> str:
@@ -162,12 +200,16 @@ class OpenAICompatible:
         http_transport: Transport for synchronous requests, such as one that
             refuses private addresses. ``None`` uses httpx's default.
         async_http_transport: Transport for asynchronous requests.
+        forward_files: Send file parts as they are, for a host that fits them
+            itself, such as the hosted gateway.
     """
 
     name: str = "openai"
     default_base_url: str = "https://api.openai.com/v1"
     strip_model_prefix: bool = True
     endpoint_path: str = "/chat/completions"
+    #: File kinds this host reads natively; others are converted or refused.
+    file_kinds: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -181,8 +223,10 @@ class OpenAICompatible:
         strip_model_prefix: bool | None = None,
         http_transport: httpx.BaseTransport | None = None,
         async_http_transport: httpx.AsyncBaseTransport | None = None,
+        forward_files: bool = False,
     ) -> None:
         self.name = name or self.name
+        self.forward_files = forward_files
         if strip_model_prefix is not None:
             self.strip_model_prefix = strip_model_prefix
         self.config = ProviderConfig(
@@ -250,7 +294,9 @@ class OpenAICompatible:
                             "reasoning_signature": True,
                             "tool_calls": {"__all__": {"extra_content"}},
                         },
-                    )
+                    ),
+                    forward_files=self.forward_files,
+                    provider=self.name,
                 )
                 for m in request.messages
             ],
@@ -348,6 +394,7 @@ class OpenAICompatible:
             created=data.get("created"),
             raw=data,
             latency_ms=latency_ms,
+            files=_gateway_files(data) or [],
         )
 
     def _parse_stream_chunk(self, data: dict[str, Any]) -> StreamChunk:
@@ -379,6 +426,7 @@ class OpenAICompatible:
             usage=usage,
             provider=self.name,
             raw=data,
+            files=_gateway_files(data),
         )
 
     def chat(self, request: ChatRequest) -> ChatResponse:
@@ -558,6 +606,7 @@ class OpenAIProvider(OpenAICompatible):
 
     name = "openai"
     default_base_url = "https://api.openai.com/v1"
+    file_kinds = frozenset({"pdf"})
 
     def __init__(
         self,

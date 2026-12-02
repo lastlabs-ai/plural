@@ -143,6 +143,53 @@ Provider translations, tool-call stream assembly, and reasoning fields are expla
 in [providers and integrations](../reference/integrations.md). Supported combinations
 vary; a normalized API does not make unsupported model features available.
 
+## Send images and files
+
+A message's content can be a list of parts. Images go in an `ImageContent` part.
+Documents, spreadsheets, slides, code, and recordings go in a `FileContent` part,
+which takes a name, a media type, and the bytes, either inline as base64 `data` or as
+a `url`. The URL is either a `data:` URL or a `plural-blob:sha256:<hex>` reference to a
+project file, which only the hosted gateway can resolve:
+
+```python
+import base64
+from pathlib import Path
+from plural import Client, Message
+from plural.types import FileContent, TextContent
+
+pdf = base64.b64encode(Path("report.pdf").read_bytes()).decode()
+with Client() as client:
+    response = client.chat(
+        model="anthropic/claude-haiku-4-5",
+        messages=[Message(role="user", content=[
+            TextContent(text="Summarize the report."),
+            FileContent(name="report.pdf", media_type="application/pdf", data=pdf),
+        ])],
+    )
+    for record in response.files:
+        print(record.kind, record.handling, record.sha256)
+```
+
+Each file reaches the host in one of three ways:
+
+- **Native:** if the host reads the format itself, it gets the file as sent. That
+  covers PDF on OpenAI, Anthropic, Gemini, and Bedrock, and audio and video on Gemini.
+  Images are sent natively everywhere.
+- **Converted:** Word, Excel, CSV and TSV, PowerPoint, text and code, and PDF on a host
+  without native PDF are replaced by a text part. The text is converted the same way
+  every time, with Word tables kept as tables, one CSV block per sheet, and one section
+  per page or slide.
+- **Refused:** any other format, and audio or video to a host that doesn't read them,
+  fails with `FileRefused`: a 415 for the format, or a 413 when the file is over a cap.
+
+Each call reports what happened to every file in `response.files`, and in the first
+stream chunk's `files`. Each record holds the original's SHA-256, and for a conversion
+the converted text's SHA-256 and the converter's version, so the text the model saw can
+be reproduced. The caps are 20 MiB for images, audio, and video; 32 MiB and 100 pages
+for PDF; 16 MiB for Word, PowerPoint (200 slides), and Excel (20 sheets); and 8 MiB for
+CSV, TSV, and text. Converted text is capped at 1,000,000 characters. Converting a PDF
+needs `pypdf`, which comes with `pip install 'plural[files]'`.
+
 ## Choose models and routing behavior
 
 To see which models exist and what they cost, read the bundled catalog:

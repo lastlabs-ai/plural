@@ -35,6 +35,7 @@ from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from plural.files import native_file
 from plural.providers.base import (
     aiter_sse_lines,
     araise_for_stream_status,
@@ -49,6 +50,7 @@ from plural.types import (
     ChatRequest,
     ChatResponse,
     Choice,
+    FileContent,
     FinishReason,
     FunctionCall,
     ImageContent,
@@ -176,6 +178,7 @@ class OpenAIResponsesProvider(OpenAICompatible):
     """
 
     name = "openai"
+    file_kinds = frozenset({"pdf"})
     default_base_url = "https://api.openai.com/v1"
     endpoint_path = "/responses"
 
@@ -246,7 +249,17 @@ class OpenAIResponsesProvider(OpenAICompatible):
                         "input_audio": {"data": part.data, "format": part.format},
                     }
                 )
+            elif isinstance(part, FileContent):
+                parts.append(self._input_file(part))
         return parts
+
+    def _input_file(self, part: FileContent) -> dict[str, Any]:
+        _, media, data = native_file(part, self.file_kinds, self.name)
+        return {
+            "type": "input_file",
+            "filename": part.name or "document.pdf",
+            "file_data": f"data:{media};base64,{data}",
+        }
 
     def _encode_input(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Flatten messages into the endpoint's ``input`` list.
