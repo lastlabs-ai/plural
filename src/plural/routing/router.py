@@ -8,6 +8,7 @@ Examples:
 
 from __future__ import annotations
 
+import asyncio
 import random
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -23,7 +24,14 @@ from plural.errors import (
 from plural.files import FileRefused, fit_files
 from plural.providers.base import Provider
 from plural.routing.policies import Explicit, ModelRoute, RoutingPolicy
-from plural.types import ChatRequest, ChatResponse, FileRecord, StreamChunk, Usage
+from plural.types import (
+    ChatRequest,
+    ChatResponse,
+    FileRecord,
+    StreamChunk,
+    Usage,
+    file_parts,
+)
 
 
 class AttemptRecord:
@@ -173,6 +181,18 @@ class Router:
         if getattr(provider, "forward_files", False):
             return routed, []
         return fit_files(routed, getattr(provider, "file_kinds", frozenset()))
+
+    async def _aroute_request(
+        self, request: ChatRequest, route: ModelRoute, provider: Provider, *, stream: bool
+    ) -> tuple[ChatRequest, list[FileRecord]]:
+        """:meth:`_route_request`, run off the event loop when files need fitting.
+
+        Returns:
+            ``(request, files)``, as :meth:`_route_request` returns them.
+        """
+        if not any(file_parts(message) for message in request.messages):
+            return self._route_request(request, route, provider, stream=stream)
+        return await asyncio.to_thread(self._route_request, request, route, provider, stream=stream)
 
     @staticmethod
     def _refusal(route: ModelRoute, exc: FileRefused) -> AttemptRecord:
@@ -328,7 +348,9 @@ class Router:
             self._check_budget(request, route)
             provider = self._get_provider(route)
             try:
-                route_request, files = self._route_request(request, route, provider, stream=False)
+                route_request, files = await self._aroute_request(
+                    request, route, provider, stream=False
+                )
             except FileRefused as exc:
                 last_error = exc
                 attempts.append(self._refusal(route, exc))
@@ -483,7 +505,9 @@ class Router:
             self._check_budget(request, route)
             provider = self._get_provider(route)
             try:
-                route_request, files = self._route_request(request, route, provider, stream=True)
+                route_request, files = await self._aroute_request(
+                    request, route, provider, stream=True
+                )
             except FileRefused as exc:
                 last_error = exc
                 attempts.append(self._refusal(route, exc))

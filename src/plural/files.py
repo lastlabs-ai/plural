@@ -11,6 +11,16 @@ Every file is recorded as a :class:`~plural.types.FileRecord`: the original's
 SHA-256, and for a conversion the converted text's SHA-256 and the converter's
 version, so the exact text a model saw can be reproduced from the original.
 
+Files are untrusted. PDF and Office files are parsed in a separate process
+(:mod:`plural._file_worker`) under a timeout and a memory and CPU cap, with no
+secrets in its environment, so a parser that hangs, crashes, or runs out of
+memory refuses that one file. Office archives are checked for entry count,
+total size, and expansion ratio before any member is read; XML that declares a
+DTD or an entity is refused before it is parsed; relationships that point
+outside the archive are never followed; macros and embedded objects are never
+read; and spreadsheet formulas are read as their cached values, never
+evaluated.
+
 Examples:
     >>> kind_of("application/pdf", "report.pdf")
     'pdf'
@@ -25,12 +35,20 @@ import binascii
 import csv
 import hashlib
 import io
+import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
+import threading
 import zipfile
+import zlib
 from collections.abc import Iterable
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, NoReturn
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 from plural.errors import ConfigurationError, InvalidRequestError
 from plural.types import (
@@ -64,8 +82,23 @@ MAX_SHEETS = 20
 MAX_SLIDES = 200
 #: Largest converted text, in characters, sent in place of one file.
 MAX_CONVERTED_CHARS = 1_000_000
-#: Most bytes read out of an Office file's archive, against zip bombs.
+#: Most bytes an Office file's archive may expand to, against zip bombs.
 MAX_UNZIPPED_BYTES = 128 * MiB
+#: Most entries an Office file's archive may hold.
+MAX_ARCHIVE_ENTRIES = 2_000
+#: Largest ratio of an archive's uncompressed size to the file's own size.
+MAX_EXPANSION_RATIO = 100
+#: Archives that expand to less than this are not held to the ratio.
+RATIO_FLOOR_BYTES = 1 * MiB
+#: Seconds one conversion may run before its process is killed.
+CONVERT_TIMEOUT_S = 30.0
+#: Address space one conversion's process may use, where the OS enforces it.
+CONVERT_MEMORY_BYTES = 1024 * MiB
+#: Conversions run at once in one process; more wait for a slot.
+MAX_CONCURRENT_CONVERSIONS = 4
+
+#: The kinds parsed in a separate process; text is only decoded.
+ISOLATED = frozenset({"pdf", "docx", "xlsx", "pptx"})
 
 #: The kinds converted to text when the host does not read them natively.
 CONVERTIBLE = frozenset({"pdf", "docx", "xlsx", "pptx", "csv", "tsv", "text"})
@@ -368,7 +401,7 @@ def _fit_part(part: FileContent, native: frozenset[str]) -> tuple[Any, FileRecor
         image = ImageContent(url=f"data:{media};base64,{encoded}")
         return image, record
     if kind in native:
-        pages = pdf_pages(data, part) if kind == "pdf" else None
+        pages = _isolated("pages", kind, data, part)["pages"] if kind == "pdf" else None
         sent = part.model_copy(
             update={
                 "media_type": media,
@@ -383,7 +416,11 @@ def _fit_part(part: FileContent, native: frozenset[str]) -> tuple[Any, FileRecor
             415,
             part,
         )
-    body, pages, converter = convert(kind, data, part)
+    if kind in ISOLATED:
+        done = _isolated("convert", kind, data, part)
+        body, pages, converter = done["text"], done["pages"], done["converter"]
+    else:
+        body, pages, converter = convert(kind, data, part)
     label = f' name="{part.name}"' if part.name else ""
     text = f'<file{label} media_type="{media}">\n{body}\n</file>'
     if len(text) > MAX_CONVERTED_CHARS:
@@ -402,8 +439,71 @@ def _fit_part(part: FileContent, native: frozenset[str]) -> tuple[Any, FileRecor
     )
 
 
+_WORKER = [sys.executable, "-m", "plural._file_worker"]
+_WORKER_ENV = ("PATH", "PYTHONPATH", "SYSTEMROOT", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP")
+_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_CONVERSIONS)
+
+
+def _isolated(op: str, kind: str, data: bytes, part: FileContent) -> dict[str, Any]:
+    """Run one parse of an untrusted file in its own process.
+
+    Args:
+        op: ``"convert"`` for text, or ``"pages"`` for a PDF's page count.
+        kind: The file's kind.
+        data: The file's bytes.
+        part: The part, for its name in errors.
+
+    Returns:
+        The worker's result: ``text``, ``pages``, and ``converter``, or ``pages``.
+
+    Raises:
+        FileRefused: When the file is refused, or its parse times out, runs out
+            of memory, or crashes.
+        ConfigurationError: When the parse needs an optional dependency.
+    """
+    header = {
+        "op": op,
+        "kind": kind,
+        "name": part.name,
+        "memory": CONVERT_MEMORY_BYTES,
+        "cpu_s": int(CONVERT_TIMEOUT_S) + 5,
+    }
+    env = {key: os.environ[key] for key in _WORKER_ENV if key in os.environ}
+    with _SLOTS, tempfile.TemporaryDirectory(prefix="plural-convert-") as cwd:
+        try:
+            done = subprocess.run(
+                _WORKER,
+                input=json.dumps(header).encode() + b"\n" + data,
+                capture_output=True,
+                timeout=CONVERT_TIMEOUT_S,
+                env=env,
+                cwd=cwd,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise _refuse(
+                f"converting it took longer than {CONVERT_TIMEOUT_S:g} seconds", 422, part
+            ) from exc
+    try:
+        result: dict[str, Any] = json.loads(done.stdout)
+    except ValueError:
+        result = {}
+    if done.returncode != 0 or not result:
+        how = f"signal {-done.returncode}" if done.returncode < 0 else f"exit {done.returncode}"
+        raise _refuse(f"the converter stopped on this file ({how})", 422, part)
+    if "configuration" in result:
+        raise ConfigurationError(str(result["configuration"]))
+    if "status" in result:
+        raise FileRefused(str(result["message"]), status_code=int(result["status"]))
+    return result
+
+
 def convert(kind: str, data: bytes, part: FileContent) -> tuple[str, int | None, str]:
     """Convert a file to text, the same way every time.
+
+    This parses ``data`` in the calling process. :func:`fit_files` runs it in a
+    separate process for :data:`ISOLATED` kinds; call it directly only on
+    trusted input or from inside such a process.
 
     Args:
         kind: One of :data:`CONVERTIBLE`.
@@ -431,7 +531,22 @@ def convert(kind: str, data: bytes, part: FileContent) -> tuple[str, int | None,
         return _plain_text(data, part), None, CONVERTER_VERSION
     except FileRefused:
         raise
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError, ValueError) as exc:
+    except _ArchiveRefused as exc:
+        raise _refuse(str(exc), 413, part) from exc
+    except _XmlRefused as exc:
+        raise _refuse(str(exc), 415, part) from exc
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        KeyError,
+        IndexError,
+        ElementTree.ParseError,
+        expat.ExpatError,
+        EOFError,
+        NotImplementedError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
         raise _refuse(f"it could not be read as {kind}: {exc}", 400, part) from exc
 
 
@@ -507,11 +622,59 @@ _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
 
+class _ArchiveRefused(Exception):
+    """An Office archive refused before any member is read, as a likely zip bomb."""
+
+
+class _XmlRefused(Exception):
+    """XML that declares a DTD or an entity, which Office files never do."""
+
+
+def _refuse_declaration(*_args: Any) -> NoReturn:
+    raise _XmlRefused("it declares a DTD or an XML entity, which Office files never do")
+
+
+def _parse_xml(raw: bytes) -> ElementTree.Element:
+    """Parse one archive member, refusing any DTD or entity declaration first.
+
+    A guard pass stops at the first declaration, before any entity is defined,
+    so no external entity, external DTD, or entity expansion is ever read.
+
+    Returns:
+        The member's root element.
+    """
+    guard = expat.ParserCreate()
+    guard.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    guard.StartDoctypeDeclHandler = _refuse_declaration
+    guard.EntityDeclHandler = _refuse_declaration
+    guard.UnparsedEntityDeclHandler = _refuse_declaration
+    guard.ExternalEntityRefHandler = _refuse_declaration
+    guard.Parse(raw, True)
+    return ElementTree.fromstring(raw)
+
+
 class _Archive:
-    """An Office file's archive, read with a budget on uncompressed bytes."""
+    """An Office file's archive, checked against zip bombs before it is read."""
 
     def __init__(self, data: bytes) -> None:
         self._zip = zipfile.ZipFile(io.BytesIO(data))
+        entries = self._zip.infolist()
+        if len(entries) > MAX_ARCHIVE_ENTRIES:
+            raise _ArchiveRefused(
+                f"its archive holds {len(entries)} entries, over the "
+                f"{MAX_ARCHIVE_ENTRIES}-entry cap"
+            )
+        total = sum(entry.file_size for entry in entries)
+        if total > MAX_UNZIPPED_BYTES:
+            raise _ArchiveRefused(
+                f"its archive expands to {total} bytes, over the "
+                f"{MAX_UNZIPPED_BYTES // MiB} MiB cap"
+            )
+        if total > RATIO_FLOOR_BYTES and total > MAX_EXPANSION_RATIO * len(data):
+            raise _ArchiveRefused(
+                f"its archive expands {total // max(len(data), 1)}x, over the "
+                f"{MAX_EXPANSION_RATIO}x cap"
+            )
         self._budget = MAX_UNZIPPED_BYTES
 
     def names(self) -> set[str]:
@@ -526,7 +689,7 @@ class _Archive:
             raw = handle.read(info.file_size + 1)
         if len(raw) > info.file_size:
             raise ValueError("an archive member is larger than it declares")
-        return ElementTree.fromstring(raw)
+        return _parse_xml(raw)
 
     def targets(self, part: str) -> dict[str, str]:
         """Relationship ids of the part at ``part``.
@@ -540,6 +703,8 @@ class _Archive:
             return {}
         out: dict[str, str] = {}
         for rel in self.xml(rels).iter(f"{_REL}Relationship"):
+            if rel.get("TargetMode", "").lower() == "external":
+                continue
             target = rel.get("Target", "")
             path = target.lstrip("/") if target.startswith("/") else f"{folder}/{target}"
             out[rel.get("Id", "")] = _normalize(path)
@@ -680,8 +845,13 @@ def _pptx_text(data: bytes, part: FileContent) -> tuple[str, int]:
 __all__ = [
     "CONVERTER_VERSION",
     "CONVERTIBLE",
+    "CONVERT_MEMORY_BYTES",
+    "CONVERT_TIMEOUT_S",
+    "ISOLATED",
     "KINDS",
+    "MAX_ARCHIVE_ENTRIES",
     "MAX_BYTES",
+    "MAX_EXPANSION_RATIO",
     "MAX_CONVERTED_CHARS",
     "MAX_PDF_PAGES",
     "MAX_SHEETS",

@@ -190,6 +190,17 @@ for PDF; 16 MiB for Word, PowerPoint (200 slides), and Excel (20 sheets); and 8 
 CSV, TSV, and text. Converted text is capped at 1,000,000 characters. Converting a PDF
 needs `pypdf`, which comes with `pip install 'plural[files]'`.
 
+Every file is treated as untrusted. PDF and Office files are parsed in a separate
+process that is stopped after 30 seconds and capped at 1 GiB of memory on Linux, and
+that process gets none of your environment's secrets. A parse that times out or
+crashes is refused with a 422, and one that runs out of memory with a 413. Before any
+part of an Office file is read, its archive is refused (413) if it holds more than 2,000
+entries, expands past 128 MiB, or expands more than 100 times its own size once past
+1 MiB. XML that declares a DTD or an entity is refused (415) before it is parsed, so no
+external entity is ever resolved. Links to anything outside the file are never
+followed, macros and embedded objects are never read, and spreadsheet formulas are read
+as the values the spreadsheet last saved, never evaluated.
+
 ## Choose models and routing behavior
 
 To see which models exist and what they cost, read the bundled catalog:

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - File parts. `FileContent` carries a file's name, media type, and bytes, inline or by `plural-blob:` reference, and accepts OpenAI's `file` shape. A host that reads the file's format gets it natively: PDF on OpenAI, Anthropic, Gemini, and Bedrock, and audio and video on Gemini. Word, Excel, CSV and TSV, PowerPoint, text and code, and PDF on other hosts are converted to text the same way every time by `plural.files`. Anything else is refused with `FileRefused`, a 415, or a 413 over a size, page, sheet, or slide cap. `ChatResponse.files` and the first `StreamChunk.files` record each file's SHA-256 and how it was sent, plus the converted text's SHA-256 and the converter version for a conversion. PDF conversion needs the new `plural[files]` extra.
 - `plural.testing.sample_files()` builds a small file of every kind, for tests of file parts.
+- File conversion treats every file as untrusted. PDF and Office files are parsed in a separate process with a 30-second timeout, a memory and CPU cap, and no secrets in its environment; a parse that hangs or crashes is refused with a 422 rather than holding the request. Office archives are checked for entry count, total size, and expansion ratio before they are read, XML with a DTD or entity declaration is refused before it is parsed, external links, macros, and embedded objects are never followed, and formulas are read as cached values. The async client converts files off the event loop.
 
 ### Fixed
 
