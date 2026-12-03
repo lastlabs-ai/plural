@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-02
+
 ### Added
 
 - File parts. `FileContent` carries a file's name, media type, and bytes, inline or by `plural-blob:` reference, and accepts OpenAI's `file` shape. A host that reads the file's format gets it natively: PDF on OpenAI, Anthropic, Gemini, and Bedrock, and audio and video on Gemini. Word, Excel, CSV and TSV, PowerPoint, text and code, and PDF on other hosts are converted to text the same way every time by `plural.files`. Anything else is refused with `FileRefused`, a 415, or a 413 over a size, page, sheet, or slide cap. `ChatResponse.files` and the first `StreamChunk.files` record each file's SHA-256 and how it was sent, plus the converted text's SHA-256 and the converter version for a conversion. PDF conversion needs the new `plural[files]` extra.
@@ -1030,7 +1032,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.29.1...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/lastlabs-ai/plural/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/lastlabs-ai/plural/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/lastlabs-ai/plural/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/lastlabs-ai/plural/compare/v0.27.0...v0.28.0
