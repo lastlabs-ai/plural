@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import codecs
+import re
 import sys
 import time
 from typing import Any
@@ -12,6 +14,7 @@ import pytest
 from plural import files
 from plural.files import (
     MAX_ARCHIVE_ENTRIES,
+    ConversionFailed,
     FileRefused,
     convert,
     fit_files,
@@ -47,7 +50,7 @@ def refusal(file: FileContent, native: frozenset[str] = frozenset()) -> FileRefu
     return caught.value
 
 
-def docx(document: str, extra: dict[str, str | bytes] | None = None) -> bytes:
+def docx(document: str | bytes, extra: dict[str, str | bytes] | None = None) -> bytes:
     import io
     import zipfile
 
@@ -244,27 +247,93 @@ def test_a_conversion_that_hangs_is_stopped_and_refused(monkeypatch: pytest.Monk
     assert "longer than 1 seconds" in refused.message
 
 
-def test_a_converter_that_crashes_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def crashed(file: FileContent) -> ConversionFailed:
+    with pytest.raises(ConversionFailed) as caught:
+        fit_files(request(file), frozenset())
+    assert not isinstance(caught.value, FileRefused)
+    return caught.value
+
+
+def test_a_converter_that_crashes_is_an_infrastructure_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _worker(monkeypatch, "import os; os.abort()")
     name, media, data = SAMPLES["xlsx"]
 
-    refused = refusal(part(name, data, media))
+    failed = crashed(part(name, data, media))
 
-    assert refused.status_code == 422
-    assert "converter stopped" in refused.message
+    assert failed.status_code == 500
+    assert "infrastructure error" in failed.message
+
+
+def test_an_unexpected_error_in_the_converter_is_an_infrastructure_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _worker(
+        monkeypatch,
+        "import plural.files as f; f.convert = lambda *a: 1 / 0; "
+        "from plural._file_worker import main; main()",
+    )
+    name, media, data = SAMPLES["docx"]
+
+    failed = crashed(part(name, data, media))
+
+    assert failed.status_code == 500
+    assert "ZeroDivisionError" in failed.message
+
+
+def test_a_converter_that_cannot_start_is_an_infrastructure_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(files, "_WORKER", ["/nonexistent/python"])
+    name, media, data = SAMPLES["docx"]
+
+    assert crashed(part(name, data, media)).status_code == 500
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS is enforced on Linux")
-def test_a_conversion_over_the_memory_cap_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_conversion_over_the_memory_cap_is_refused_with_413(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _worker(
         monkeypatch,
-        "from plural._file_worker import limit; limit(256 * 2**20, 10); hog = bytearray(2**30)",
+        "import plural.files as f; f.convert = lambda *a: bytearray(2**33); "
+        "from plural._file_worker import main; main()",
     )
     name, media, data = SAMPLES["pptx"]
 
     refused = refusal(part(name, data, media))
 
-    assert refused.status_code == 422
+    assert refused.status_code == 413
+    assert "more than 1024 MiB" in refused.message
+
+
+def test_a_client_call_with_a_crashed_conversion_raises_it_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from plural.providers.openai_compatible import FireworksProvider
+    from plural.routing.router import Router
+
+    _worker(monkeypatch, "import os; os.abort()")
+    seen: list[httpx.Request] = []
+    provider = FireworksProvider("key")
+    provider._client = httpx.Client(
+        base_url=provider.config.base_url,
+        transport=httpx.MockTransport(lambda req: seen.append(req) or httpx.Response(500)),
+    )
+    router = Router({"fireworks": provider}, retry_backoff_s=0)
+    name, media, data = SAMPLES["docx"]
+    sent = request(part(name, data, media)).model_copy(
+        update={"model": "deepseek/deepseek-v4-flash"}
+    )
+
+    with pytest.raises(ConversionFailed) as caught:
+        router.chat(sent)
+
+    assert caught.value.status_code == 500
+    assert seen == []
 
 
 def test_the_converter_never_sees_the_callers_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,3 +428,151 @@ def test_a_sheet_that_points_outside_the_archive_is_refused() -> None:
     refused = refusal(part("external.xlsx", book))
 
     assert refused.status_code == 400
+
+
+# --- XML in every encoding the parser accepts -----------------------------------
+
+ENCODINGS = {
+    "utf-8-bom": ("utf-8", codecs.BOM_UTF8),
+    "utf-16-le-bom": ("utf-16-le", codecs.BOM_UTF16_LE),
+    "utf-16-be-bom": ("utf-16-be", codecs.BOM_UTF16_BE),
+    "utf-16-le": ("utf-16-le", b""),
+    "utf-16-be": ("utf-16-be", b""),
+    "utf-32-le-bom": ("utf-32-le", codecs.BOM_UTF32_LE),
+    "utf-32-be-bom": ("utf-32-be", codecs.BOM_UTF32_BE),
+    "utf-32-le": ("utf-32-le", b""),
+    "utf-32-be": ("utf-32-be", b""),
+}
+XXE = '<!DOCTYPE d [<!ENTITY x SYSTEM "file://{secret}">]>'
+LAUGHS = (
+    "<!DOCTYPE d ["
+    '<!ENTITY a "aaaaaaaaaa">'
+    '<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">'
+    '<!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">'
+    "]>"
+)
+
+
+def encoded(name: str, prolog: str, body: str) -> bytes:
+    codec, bom = ENCODINGS[name]
+    label = codec.removesuffix("-le").removesuffix("-be").upper()
+    xml = f'<?xml version="1.0" encoding="{label}"?>{prolog}' + document(body).split("?>", 1)[1]
+    return bom + xml.encode(codec)
+
+
+def _parser_must_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def parser_ran(text: str) -> Any:
+        raise AssertionError("the parser ran on a document the guard should have refused")
+
+    monkeypatch.setattr(files, "_build_tree", parser_ran)
+
+
+def _without_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(files, "_DECLARATION_TEXT", re.compile(r"(?!)"))
+
+
+@pytest.mark.parametrize("encoding", list(ENCODINGS))
+def test_an_xml_part_in_any_unicode_encoding_still_converts(encoding: str) -> None:
+    fitted, _ = fit_files(
+        request(part("unicode.docx", docx(encoded(encoding, "", text("Grüße, 世界"))))),
+        frozenset(),
+    )
+
+    sent = fitted.messages[0].content[1]
+    assert isinstance(sent, TextContent)
+    assert "Grüße, 世界" in sent.text
+
+
+@pytest.mark.parametrize("encoding", list(ENCODINGS))
+@pytest.mark.parametrize(("attack", "body"), [(XXE, "&x;"), (LAUGHS, "&c;")], ids=["xxe", "laughs"])
+def test_a_declaration_in_any_unicode_encoding_is_refused_before_the_parser_runs(
+    monkeypatch: pytest.MonkeyPatch, secret_file: Any, encoding: str, attack: str, body: str
+) -> None:
+    hostile = docx(encoded(encoding, attack.format(secret=secret_file), text(body)))
+    _parser_must_not_run(monkeypatch)
+
+    with pytest.raises(FileRefused) as caught:
+        convert("docx", hostile, part("hostile.docx", hostile))
+
+    assert caught.value.status_code == 415
+    assert "DTD" in caught.value.message
+    assert "TOPSECRET" not in caught.value.message
+
+
+@pytest.mark.parametrize("encoding", list(ENCODINGS))
+@pytest.mark.parametrize(("attack", "body"), [(XXE, "&x;"), (LAUGHS, "&c;")], ids=["xxe", "laughs"])
+def test_the_parser_refuses_a_declaration_the_guard_missed(
+    monkeypatch: pytest.MonkeyPatch, secret_file: Any, encoding: str, attack: str, body: str
+) -> None:
+    hostile = docx(encoded(encoding, attack.format(secret=secret_file), text(body)))
+    _without_guard(monkeypatch)
+
+    with pytest.raises(FileRefused) as caught:
+        convert("docx", hostile, part("hostile.docx", hostile))
+
+    assert caught.value.status_code == 415
+    assert "TOPSECRET" not in caught.value.message
+    assert "aaaaaaaaaa" not in caught.value.message
+
+
+@pytest.mark.parametrize("attack", ["xxe", "laughs"])
+def test_a_utf16_attack_is_refused_through_the_isolated_converter(
+    secret_file: Any, attack: str
+) -> None:
+    prolog, body = (XXE, "&x;") if attack == "xxe" else (LAUGHS, "&c;")
+    hostile = docx(encoded("utf-16-le-bom", prolog.format(secret=secret_file), text(body)))
+
+    refused = refusal(part("hostile.docx", hostile))
+
+    assert refused.status_code == 415
+    assert "TOPSECRET" not in refused.message
+
+
+@pytest.mark.parametrize("codec", ["iso-8859-1", "windows-1252", "iso-8859-15"])
+def test_an_xxe_in_a_part_that_declares_a_single_byte_encoding_is_refused(
+    monkeypatch: pytest.MonkeyPatch, secret_file: Any, codec: str
+) -> None:
+    xml = (
+        f'<?xml version="1.0" encoding="{codec}"?>{XXE.format(secret=secret_file)}'
+        + document(text("caf\u00e9 &x;")).split("?>", 1)[1]
+    )
+    hostile = docx(xml.encode(codec))
+
+    _parser_must_not_run(monkeypatch)
+    with pytest.raises(FileRefused) as guarded:
+        convert("docx", hostile, part("latin.docx", hostile))
+    monkeypatch.undo()
+    _without_guard(monkeypatch)
+    with pytest.raises(FileRefused) as parsed:
+        convert("docx", hostile, part("latin.docx", hostile))
+
+    for caught in (guarded, parsed):
+        assert caught.value.status_code == 415
+        assert "TOPSECRET" not in caught.value.message
+    assert refusal(part("latin.docx", hostile)).status_code == 415
+
+
+def test_a_declaration_hidden_in_utf7_is_refused_by_its_encoding(secret_file: Any) -> None:
+    xml = (
+        f'<?xml version="1.0" encoding="UTF-7"?>{XXE.format(secret=secret_file)}'
+        + (document(text("&x;")).split("?>", 1)[1])
+    )
+    hostile = docx(xml.encode("utf-7"))
+
+    refused = refusal(part("utf7.docx", hostile))
+
+    assert refused.status_code == 415
+    assert "UTF-7" in refused.message
+
+
+def test_a_single_byte_part_without_an_attack_still_converts() -> None:
+    xml = (
+        '<?xml version="1.0" encoding="windows-1252"?>'
+        + document(text("caf\u00e9 \u20ac5")).split("?>", 1)[1]
+    )
+
+    fitted, _ = fit_files(request(part("latin.docx", docx(xml.encode("cp1252")))), frozenset())
+
+    sent = fitted.messages[0].content[1]
+    assert isinstance(sent, TextContent)
+    assert "caf\u00e9 \u20ac5" in sent.text

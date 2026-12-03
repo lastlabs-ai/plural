@@ -21,7 +21,7 @@ from plural.errors import (
     PluralError,
     is_retryable,
 )
-from plural.files import FileRefused, fit_files
+from plural.files import ConversionFailed, FileRefused, fit_files
 from plural.providers.base import Provider
 from plural.routing.policies import Explicit, ModelRoute, RoutingPolicy
 from plural.types import (
@@ -174,6 +174,7 @@ class Router:
 
         Raises:
             FileRefused: When the host cannot receive one of the request's files.
+            ConversionFailed: When the converter crashes on one of them.
         """
         routed = request.model_copy(
             update={"model": route.upstream_id or route.model, "stream": stream}
@@ -195,7 +196,7 @@ class Router:
         return await asyncio.to_thread(self._route_request, request, route, provider, stream=stream)
 
     @staticmethod
-    def _refusal(route: ModelRoute, exc: FileRefused) -> AttemptRecord:
+    def _refusal(route: ModelRoute, exc: PluralError) -> AttemptRecord:
         return AttemptRecord(
             route.model, route.provider, error=str(exc), status_code=exc.status_code
         )
@@ -292,7 +293,7 @@ class Router:
             provider = self._get_provider(route)
             try:
                 route_request, files = self._route_request(request, route, provider, stream=False)
-            except FileRefused as exc:
+            except (FileRefused, ConversionFailed) as exc:
                 last_error = exc
                 attempts.append(self._refusal(route, exc))
                 continue
@@ -351,7 +352,7 @@ class Router:
                 route_request, files = await self._aroute_request(
                     request, route, provider, stream=False
                 )
-            except FileRefused as exc:
+            except (FileRefused, ConversionFailed) as exc:
                 last_error = exc
                 attempts.append(self._refusal(route, exc))
                 continue
@@ -414,7 +415,7 @@ class Router:
             provider = self._get_provider(route)
             try:
                 route_request, files = self._route_request(request, route, provider, stream=True)
-            except FileRefused as exc:
+            except (FileRefused, ConversionFailed) as exc:
                 last_error = exc
                 attempts.append(self._refusal(route, exc))
                 continue
@@ -508,7 +509,7 @@ class Router:
                 route_request, files = await self._aroute_request(
                     request, route, provider, stream=True
                 )
-            except FileRefused as exc:
+            except (FileRefused, ConversionFailed) as exc:
                 last_error = exc
                 attempts.append(self._refusal(route, exc))
                 continue

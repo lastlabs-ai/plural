@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-03
+
+### Fixed
+
+- XML in Office files is read in two layers. Each part is decoded in the encoding its byte order mark, bytes, or declaration name (UTF-8, UTF-16 and UTF-32 with or without a byte order mark, ASCII, and the ISO-8859 and Windows code pages; anything else, such as UTF-7, is refused) and refused if the decoded text declares a DTD or an entity. The text is then parsed by an expat parser configured to refuse every declaration, never resolve an entity, and never read a file or the network, so either layer alone refuses an XXE or entity-expansion file. UTF-32 parts now convert.
+- A converter that crashes, cannot start, or raises unexpectedly raises `plural.files.ConversionFailed`, a 500, instead of a 422 refusal: it is an infrastructure failure, which the hosted gateway answers with a 5xx and a Trial records as an infrastructure error, never as the Agent's failure. A timeout stays a 422 and a size, memory, or nesting limit a 413, each with its reason.
+
 ## [0.30.0] - 2026-12-02
 
 ### Added
@@ -1032,7 +1039,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.30.1...HEAD
+[0.30.1]: https://github.com/lastlabs-ai/plural/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/lastlabs-ai/plural/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/lastlabs-ai/plural/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/lastlabs-ai/plural/compare/v0.28.0...v0.29.0

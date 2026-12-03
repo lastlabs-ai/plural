@@ -521,3 +521,64 @@ def test_a_gateway_failure_survives_the_runner_exiting_nonzero() -> None:
     assert _exit_failure_code(vendor, stdout) is None
     assert _exit_failure_code(native, (json.dumps(error) + "\n").encode()) is None
     assert _exit_failure_code(native, b"not json\n") is None
+
+
+def _converter_error(code: int) -> urllib.error.HTTPError:
+    body = {
+        "error": {
+            "type": "converter_error" if code >= 500 else "invalid_request",
+            "message": "file 'q.docx': the converter failed (it stopped with signal 6).",
+        }
+    }
+    return urllib.error.HTTPError(
+        "https://gateway.example/v1",
+        code,
+        "error",
+        email.message.Message(),
+        io.BytesIO(json.dumps(body).encode()),
+    )
+
+
+def _trial_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    failure: urllib.error.HTTPError,
+) -> str:
+    """Run the built-in runner against a gateway that fails, and classify the attempt."""
+    from plural.benchmarks.results import AttemptEvidence, classify_attempt
+    from plural.execution.engine import _classify
+    from plural.harness.runner import HarnessExecutionError, _exit_failure_code
+
+    _gateway(monkeypatch, [failure] * 4)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(native_runner.sys, "argv", ["native_runner.py", "native.chat.v1"])
+    monkeypatch.setattr(native_runner.sys, "stdin", io.StringIO("{}\n"))
+    monkeypatch.setattr(native_runner, "_run", lambda *_args: _call())
+
+    with pytest.raises(SystemExit):
+        native_runner.main()
+
+    native = HarnessProtocol(
+        name="h", revision="1.0.0", command=("python", "native_runner.py", "native.chat.v1")
+    )
+    code = _exit_failure_code(native, capsys.readouterr().out.encode())
+    error_code = _classify(HarnessExecutionError("runner exited 1", code=code))
+    attempt = AttemptEvidence(task="t", status="failed", error_code=error_code.value)
+    return classify_attempt(attempt)
+
+
+def test_a_crashed_conversion_in_a_trial_is_an_infrastructure_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outcome = _trial_outcome(monkeypatch, tmp_path, capsys, _converter_error(500))
+
+    assert outcome == "infrastructure_error"
+
+
+def test_a_refused_file_in_a_trial_stays_the_agents_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outcome = _trial_outcome(monkeypatch, tmp_path, capsys, _converter_error(413))
+
+    assert outcome == "agent_failure"
