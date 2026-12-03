@@ -32,12 +32,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import codecs
 import csv
 import hashlib
 import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -50,7 +52,7 @@ from typing import Any, NoReturn
 from xml.etree import ElementTree
 from xml.parsers import expat
 
-from plural.errors import ConfigurationError, InvalidRequestError
+from plural.errors import ConfigurationError, InvalidRequestError, PluralError
 from plural.types import (
     ChatRequest,
     FileContent,
@@ -179,6 +181,17 @@ class FileRefused(InvalidRequestError):
     """
 
 
+class ConversionFailed(PluralError):
+    """The converter itself failed on a file: it crashed, or raised unexpectedly.
+
+    This is an infrastructure failure, not a refusal of the file and not the
+    caller's mistake. ``status_code`` is 500; the hosted gateway answers with a
+    5xx, which a Trial records as an infrastructure error. A conversion that
+    times out is a :class:`FileRefused` (422), and one over a size or memory
+    limit is a :class:`FileRefused` (413).
+    """
+
+
 def kind_of(media_type: str | None, name: str | None = None) -> str | None:
     """The kind a file is read as, from its media type, else its name.
 
@@ -225,9 +238,20 @@ def media_type_of(part: FileContent) -> str:
     return _SUFFIX_TYPES.get(suffix, part.media_type or "application/octet-stream")
 
 
+def _label(part: FileContent) -> str:
+    return f"file '{part.name}'" if part.name else "a file part"
+
+
 def _refuse(message: str, status: int, part: FileContent) -> FileRefused:
-    label = f"file '{part.name}'" if part.name else "a file part"
-    return FileRefused(f"{label}: {message}", status_code=status)
+    return FileRefused(f"{_label(part)}: {message}", status_code=status)
+
+
+def _failed(detail: str, part: FileContent) -> ConversionFailed:
+    return ConversionFailed(
+        f"{_label(part)}: the converter failed ({detail}). This is an infrastructure "
+        "error in Plural, not a fault in the file, the request, or the Agent.",
+        status_code=500,
+    )
 
 
 def file_bytes(part: FileContent) -> bytes:
@@ -358,6 +382,7 @@ def fit_files(request: ChatRequest, native: frozenset[str]) -> tuple[ChatRequest
 
     Raises:
         FileRefused: For a file this host cannot receive.
+        ConversionFailed: When the converter crashes on a file.
     """
     if not any(
         isinstance(part, FileContent)
@@ -457,8 +482,10 @@ def _isolated(op: str, kind: str, data: bytes, part: FileContent) -> dict[str, A
         The worker's result: ``text``, ``pages``, and ``converter``, or ``pages``.
 
     Raises:
-        FileRefused: When the file is refused, or its parse times out, runs out
-            of memory, or crashes.
+        FileRefused: When the file is refused, or its parse times out (422) or
+            runs out of memory (413).
+        ConversionFailed: When the converter crashes, cannot start, or raises
+            unexpectedly.
         ConfigurationError: When the parse needs an optional dependency.
     """
     header = {
@@ -484,15 +511,22 @@ def _isolated(op: str, kind: str, data: bytes, part: FileContent) -> dict[str, A
             raise _refuse(
                 f"converting it took longer than {CONVERT_TIMEOUT_S:g} seconds", 422, part
             ) from exc
+        except OSError as exc:
+            raise _failed(f"it could not start: {exc}", part) from exc
+    cpu_limit = getattr(signal, "SIGXCPU", None)
+    if cpu_limit is not None and done.returncode == -cpu_limit:
+        raise _refuse(f"converting it used more than {header['cpu_s']} seconds of CPU", 422, part)
     try:
         result: dict[str, Any] = json.loads(done.stdout)
     except ValueError:
         result = {}
     if done.returncode != 0 or not result:
         how = f"signal {-done.returncode}" if done.returncode < 0 else f"exit {done.returncode}"
-        raise _refuse(f"the converter stopped on this file ({how})", 422, part)
+        raise _failed(f"it stopped with {how}", part)
     if "configuration" in result:
         raise ConfigurationError(str(result["configuration"]))
+    if "crash" in result:
+        raise _failed(f"it raised {result['crash']}", part)
     if "status" in result:
         raise FileRefused(str(result["message"]), status_code=int(result["status"]))
     return result
@@ -627,30 +661,137 @@ class _ArchiveRefused(Exception):
 
 
 class _XmlRefused(Exception):
-    """XML that declares a DTD or an entity, which Office files never do."""
+    """XML that declares a DTD or an entity, or uses an encoding Office files never do."""
+
+
+_DECLARATION = "it declares a DTD or an XML entity, which Office files never do"
 
 
 def _refuse_declaration(*_args: Any) -> NoReturn:
-    raise _XmlRefused("it declares a DTD or an XML entity, which Office files never do")
+    raise _XmlRefused(_DECLARATION)
+
+
+#: Encodings an XML part may be read in: the Unicode forms, ASCII, and the
+#: ISO-8859 and Windows single-byte code pages. Anything else is refused.
+_XML_ENCODINGS = frozenset(
+    codecs.lookup(name).name
+    for name in (
+        "utf-8", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be",
+        "ascii", *(f"iso8859-{n}" for n in (*range(1, 12), *range(13, 17))),
+        *(f"cp{n}" for n in range(1250, 1259)),
+    )
+)  # fmt: skip
+_BOMS = (
+    (codecs.BOM_UTF32_BE, "utf-32-be"),
+    (codecs.BOM_UTF32_LE, "utf-32-le"),
+    (codecs.BOM_UTF8, "utf-8"),
+    (codecs.BOM_UTF16_BE, "utf-16-be"),
+    (codecs.BOM_UTF16_LE, "utf-16-le"),
+)
+_SNIFFED = (
+    (b"\x00\x00\x00<", "utf-32-be"),
+    (b"<\x00\x00\x00", "utf-32-le"),
+    (b"\x00<", "utf-16-be"),
+    (b"<\x00", "utf-16-le"),
+)
+_ENCODING_DECLARATION = re.compile(
+    rb"""^\s*<\?xml[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]+)["']"""
+)
+_DECLARATION_TEXT = re.compile(r"<!\s*(?:DOCTYPE|ENTITY|ATTLIST|ELEMENT|NOTATION)", re.IGNORECASE)
+_DECLARATION_HANDLERS = (
+    "StartDoctypeDeclHandler",
+    "EntityDeclHandler",
+    "UnparsedEntityDeclHandler",
+    "NotationDeclHandler",
+    "ElementDeclHandler",
+    "AttlistDeclHandler",
+    "ExternalEntityRefHandler",
+    "SkippedEntityHandler",
+)
+
+
+def _decode_xml(raw: bytes) -> str:
+    """One XML part's text, decoded as its byte order mark, bytes, or declaration say.
+
+    Returns:
+        The decoded text, without a byte order mark.
+
+    Raises:
+        _XmlRefused: For an encoding outside :data:`_XML_ENCODINGS`.
+    """
+    for bom, codec in _BOMS:
+        if raw.startswith(bom):
+            return raw[len(bom) :].decode(codec)
+    for prefix, codec in _SNIFFED:
+        if raw.startswith(prefix):
+            return raw.decode(codec)
+    match = _ENCODING_DECLARATION.match(raw[:1024])
+    declared = match.group(1).decode("ascii") if match else "utf-8"
+    try:
+        codec = codecs.lookup(declared).name
+    except LookupError as exc:
+        raise _XmlRefused(f"its XML declares an unknown encoding, {declared!r}") from exc
+    if codec not in _XML_ENCODINGS:
+        raise _XmlRefused(f"its XML declares the {declared} encoding, which Office files never use")
+    return raw.decode(codec)
+
+
+def _qualified(name: str) -> str:
+    uri, separator, local = name.rpartition("}")
+    return f"{{{uri}}}{local}" if separator else name
+
+
+def _build_tree(text: str) -> ElementTree.Element:
+    """Parse XML text with a parser that cannot resolve an entity or load a DTD.
+
+    The parser is expat, configured here rather than through
+    :func:`xml.etree.ElementTree.fromstring`: parameter entities are never
+    parsed, every DTD, entity, and notation declaration stops the parse, an
+    external entity reference is refused rather than fetched, and an undefined
+    entity is an error. Nothing it does reaches the file system or the network.
+    It reads ``text`` as UTF-8 whatever the document declares, so it parses
+    exactly the text :func:`_parse_xml` checked.
+
+    Returns:
+        The root element.
+    """
+    builder = ElementTree.TreeBuilder()
+    parser = expat.ParserCreate("utf-8", namespace_separator="}")
+    parser.buffer_text = True
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    for handler in _DECLARATION_HANDLERS:
+        setattr(parser, handler, _refuse_declaration)
+
+    def start(name: str, attributes: dict[str, str]) -> None:
+        builder.start(
+            _qualified(name), {_qualified(key): value for key, value in attributes.items()}
+        )
+
+    def end(name: str) -> None:
+        builder.end(_qualified(name))
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = builder.data
+    parser.Parse(text.encode("utf-8"), True)
+    return builder.close()
 
 
 def _parse_xml(raw: bytes) -> ElementTree.Element:
-    """Parse one archive member, refusing any DTD or entity declaration first.
+    """Parse one archive member in two layers, either of which refuses a declaration.
 
-    A guard pass stops at the first declaration, before any entity is defined,
-    so no external entity, external DTD, or entity expansion is ever read.
+    The member is decoded first, in whichever encoding its bytes or declaration
+    name, and the text is refused if it declares a DTD or an entity. The text
+    is then parsed by :func:`_build_tree`, which refuses the same declarations
+    on its own, so neither layer depends on the other.
 
     Returns:
         The member's root element.
     """
-    guard = expat.ParserCreate()
-    guard.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    guard.StartDoctypeDeclHandler = _refuse_declaration
-    guard.EntityDeclHandler = _refuse_declaration
-    guard.UnparsedEntityDeclHandler = _refuse_declaration
-    guard.ExternalEntityRefHandler = _refuse_declaration
-    guard.Parse(raw, True)
-    return ElementTree.fromstring(raw)
+    text = _decode_xml(raw)
+    if _DECLARATION_TEXT.search(text):
+        raise _XmlRefused(_DECLARATION)
+    return _build_tree(text)
 
 
 class _Archive:
@@ -847,6 +988,7 @@ __all__ = [
     "CONVERTIBLE",
     "CONVERT_MEMORY_BYTES",
     "CONVERT_TIMEOUT_S",
+    "ConversionFailed",
     "ISOLATED",
     "KINDS",
     "MAX_ARCHIVE_ENTRIES",

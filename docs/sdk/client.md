@@ -192,12 +192,20 @@ needs `pypdf`, which comes with `pip install 'plural[files]'`.
 
 Every file is treated as untrusted. PDF and Office files are parsed in a separate
 process that is stopped after 30 seconds and capped at 1 GiB of memory on Linux, and
-that process gets none of your environment's secrets. A parse that times out or
-crashes is refused with a 422, and one that runs out of memory with a 413. Before any
-part of an Office file is read, its archive is refused (413) if it holds more than 2,000
-entries, expands past 128 MiB, or expands more than 100 times its own size once past
-1 MiB. XML that declares a DTD or an entity is refused (415) before it is parsed, so no
-external entity is ever resolved. Links to anything outside the file are never
+that process gets none of your environment's secrets. A parse that times out is refused
+with a 422, and one that runs out of memory or is nested too deeply with a 413. A
+converter that crashes or fails unexpectedly raises `ConversionFailed`, a 500: that is
+Plural's failure, not the file's, so the hosted gateway answers with a 5xx and a Trial
+records it as an infrastructure error. Before any part of an Office file is read, its
+archive is refused (413) if it holds more than 2,000 entries, expands past 128 MiB, or
+expands more than 100 times its own size once past 1 MiB.
+
+XML is read in two layers. Each part is first decoded in the encoding its byte order
+mark, bytes, or declaration name (UTF-8, UTF-16 and UTF-32 in either byte order, ASCII,
+and the ISO-8859 and Windows code pages; any other encoding is refused with a 415), and
+refused with a 415 if the text declares a DTD or an entity. The text is then parsed by a
+parser configured to refuse those declarations itself, never to resolve an entity, and
+never to read a file or the network. Links to anything outside the file are never
 followed, macros and embedded objects are never read, and spreadsheet formulas are read
 as the values the spreadsheet last saved, never evaluated.
 

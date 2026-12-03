@@ -38,8 +38,9 @@ def run(header: dict[str, Any], data: bytes) -> dict[str, Any]:
 
     Returns:
         ``text``, ``pages``, and ``converter`` for a conversion, ``pages`` for
-        a page count, ``status`` and ``message`` for a refusal, or
-        ``configuration`` for a missing optional dependency.
+        a page count, ``status`` and ``message`` for a refusal, ``crash`` for
+        an unexpected error in the converter, or ``configuration`` for a
+        missing optional dependency.
     """
     from plural import files
     from plural.errors import ConfigurationError
@@ -60,9 +61,9 @@ def run(header: dict[str, Any], data: bytes) -> dict[str, Any]:
         mib = int(header["memory"]) // (1024 * 1024)
         refused = files._refuse(f"converting it needs more than {mib} MiB", 413, part)
     except RecursionError:
-        refused = files._refuse("it is nested too deeply to convert", 400, part)
+        refused = files._refuse("it is nested too deeply to convert", 413, part)
     except Exception as exc:
-        refused = files._refuse(f"the converter failed: {type(exc).__name__}", 422, part)
+        return {"crash": type(exc).__name__}
     return {"status": refused.status_code, "message": refused.message}
 
 
