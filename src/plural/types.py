@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Role(str, Enum):
@@ -61,15 +61,68 @@ class TextContent(BaseModel):
 class ImageContent(BaseModel):
     """An image content part (URL or base64 data URL).
 
+    OpenAI's nested form, ``{"type": "image_url", "image_url": {"url": ...}}``,
+    is accepted too, so a request any OpenAI client writes validates as is.
+
     Attributes:
         type: Discriminator; always ``"image_url"``.
         url: HTTP(S) URL or ``data:`` URL for the image.
         detail: Optional detail hint for vision models.
+
+    Examples:
+        >>> ImageContent.model_validate(
+        ...     {"type": "image_url", "image_url": {"url": "https://x/a.png"}}
+        ... ).url
+        'https://x/a.png'
     """
 
     type: Literal["image_url"] = "image_url"
     url: str
     detail: Literal["auto", "low", "high"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _openai_shape(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and isinstance(data.get("image_url"), Mapping):
+            nested = data["image_url"]
+            flat = {key: value for key, value in data.items() if key != "image_url"}
+            flat.setdefault("url", nested.get("url"))
+            if nested.get("detail") is not None:
+                flat.setdefault("detail", nested["detail"])
+            return flat
+        return data
+
+    def openai_part(self) -> dict[str, Any]:
+        """The part as OpenAI-compatible hosts expect it, with the URL nested.
+
+        Returns:
+            ``{"type": "image_url", "image_url": {"url": ..., "detail": ...}}``.
+        """
+        image: dict[str, Any] = {"url": self.url}
+        if self.detail is not None:
+            image["detail"] = self.detail
+        return {"type": "image_url", "image_url": image}
+
+    def inline(self) -> tuple[str, str] | None:
+        """The media type and base64 data of a ``data:`` URL.
+
+        Returns:
+            ``(media_type, base64_data)``, or ``None`` for a URL that is not
+            inline base64 data.
+
+        Examples:
+            >>> ImageContent(url="data:image/png;base64,iVBO").inline()
+            ('image/png', 'iVBO')
+            >>> ImageContent(url="https://x/a.png").inline() is None
+            True
+        """
+        if not self.url.startswith("data:"):
+            return None
+        header, sep, data = self.url[5:].partition(",")
+        media, _, encoding = header.partition(";")
+        if not sep or encoding.lower() != "base64":
+            return None
+        return (media.strip().lower() or "application/octet-stream"), data
 
 
 class AudioContent(BaseModel):
@@ -86,7 +139,79 @@ class AudioContent(BaseModel):
     format: str = "wav"
 
 
-ContentPart = TextContent | ImageContent | AudioContent
+class FileContent(BaseModel):
+    """A file content part: a document, an image, or a recording.
+
+    The bytes travel inline as base64 ``data`` or as a ``url``: a ``data:``
+    URL, or a ``plural-blob:sha256:<hex>`` reference to a project blob that the
+    hosted gateway resolves. A host that reads the file's type natively gets it
+    as is; anything else is converted to text by :mod:`plural.files` before it
+    is sent, or refused. OpenAI's shape, ``{"type": "file", "file":
+    {"filename": ..., "file_data": "data:..."}}``, is accepted too.
+
+    Attributes:
+        type: Discriminator; always ``"file"``.
+        name: File name, used to label converted text and by hosts that ask.
+        media_type: MIME type. Taken from a ``data:`` URL when not given.
+        data: Base64-encoded bytes.
+        url: A ``data:`` URL or ``plural-blob:`` reference, when ``data`` is
+            not set.
+
+    Examples:
+        >>> part = FileContent.model_validate(
+        ...     {
+        ...         "type": "file",
+        ...         "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,JVBE"},
+        ...     }
+        ... )
+        >>> part.name, part.inline()
+        ('a.pdf', ('application/pdf', 'JVBE'))
+    """
+
+    type: Literal["file"] = "file"
+    name: str | None = None
+    media_type: str | None = None
+    data: str | None = None
+    url: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _openai_shape(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and isinstance(data.get("file"), Mapping):
+            nested = data["file"]
+            flat = {key: value for key, value in data.items() if key != "file"}
+            if nested.get("filename") is not None:
+                flat.setdefault("name", nested["filename"])
+            if nested.get("file_data") is not None:
+                flat.setdefault("url", nested["file_data"])
+            return flat
+        return data
+
+    @model_validator(mode="after")
+    def _has_bytes(self) -> FileContent:
+        if (self.data is None) == (self.url is None):
+            msg = "a file part needs exactly one of 'data' or 'url'"
+            raise ValueError(msg)
+        if self.media_type is None and (inline := self.inline()) is not None:
+            self.media_type = inline[0]
+        if self.media_type is not None:
+            self.media_type = self.media_type.strip().lower()
+        return self
+
+    def inline(self) -> tuple[str, str] | None:
+        """The media type and base64 bytes, when they travel inline.
+
+        Returns:
+            ``(media_type, base64_data)``, or ``None`` for a blob reference.
+        """
+        if self.data is not None:
+            return (self.media_type or "application/octet-stream"), self.data
+        if self.url is None or not self.url.startswith("data:"):
+            return None
+        return ImageContent(url=self.url).inline()
+
+
+ContentPart = TextContent | ImageContent | AudioContent | FileContent
 
 
 class FunctionDefinition(BaseModel):
@@ -448,6 +573,34 @@ class Choice(BaseModel):
     finish_reason: FinishReason | str | None = None
 
 
+class FileRecord(BaseModel):
+    """How one file part of a request reached the host.
+
+    Attributes:
+        name: The file's name, when it had one.
+        media_type: The file's MIME type.
+        kind: What :mod:`plural.files` read it as, such as ``"pdf"`` or
+            ``"xlsx"``.
+        handling: ``"native"`` when the host read the file as sent,
+            ``"converted"`` when it received text converted from it.
+        sha256: Hex SHA-256 of the original bytes.
+        bytes: Size of the original bytes.
+        converted_sha256: Hex SHA-256 of the converted text, UTF-8 encoded.
+        converter: The converter and its version, such as ``"plural.files/1"``.
+        pages: Pages, sheets, or slides read, when the format has them.
+    """
+
+    name: str | None = None
+    media_type: str
+    kind: str
+    handling: Literal["native", "converted"]
+    sha256: str
+    bytes: int
+    converted_sha256: str | None = None
+    converter: str | None = None
+    pages: int | None = None
+
+
 class ChatResponse(BaseModel):
     """A normalized chat completion response.
 
@@ -463,6 +616,7 @@ class ChatResponse(BaseModel):
         raw: Original provider payload for debugging.
         latency_ms: End-to-end latency in milliseconds.
         attempts: Number of attempts (including retries/fallbacks) used.
+        files: How each file part of the request reached the host.
 
     Examples:
         >>> resp = ChatResponse(
@@ -484,6 +638,7 @@ class ChatResponse(BaseModel):
     raw: dict[str, Any] | None = None
     latency_ms: float | None = None
     attempts: int = 1
+    files: list[FileRecord] = Field(default_factory=list)
 
     @property
     def message(self) -> Message:
@@ -549,6 +704,8 @@ class StreamChunk(BaseModel):
         provider: Provider slug.
         region: Region of the host serving the stream.
         raw: Original provider chunk payload.
+        files: How each file part of the request reached the host; set on
+            the first chunk only.
     """
 
     id: str
@@ -559,6 +716,7 @@ class StreamChunk(BaseModel):
     provider: str | None = None
     region: str | None = None
     raw: dict[str, Any] | None = None
+    files: list[FileRecord] | None = None
 
     def to_openai(self) -> dict[str, Any]:
         """Serialize this chunk as an OpenAI Chat Completions SSE object.
@@ -618,3 +776,31 @@ def text_content(message: Message) -> str:
         if isinstance(part, TextContent):
             parts.append(part.text)
     return "".join(parts)
+
+
+def image_parts(message: Message) -> list[ImageContent]:
+    """The image parts of a message, in order.
+
+    Args:
+        message: The message to read.
+
+    Returns:
+        Its image parts; empty for plain text.
+    """
+    if not isinstance(message.content, list):
+        return []
+    return [part for part in message.content if isinstance(part, ImageContent)]
+
+
+def file_parts(message: Message) -> list[FileContent]:
+    """The file parts of a message, in order.
+
+    Args:
+        message: The message to read.
+
+    Returns:
+        Its file parts; empty for plain text.
+    """
+    if not isinstance(message.content, list):
+        return []
+    return [part for part in message.content if isinstance(part, FileContent)]

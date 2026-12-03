@@ -348,6 +348,7 @@ class Client:
                 name="plural",
                 default_headers=default_headers,
                 strip_model_prefix=False,
+                forward_files=True,
             )
         if providers:
             for name, value in providers.items():

@@ -28,6 +28,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import re
 import struct
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping
@@ -38,7 +39,8 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from plural.catalog.models import normalize_region
-from plural.errors import ConfigurationError, PluralError
+from plural.errors import ConfigurationError, InvalidRequestError, PluralError
+from plural.files import native_file
 from plural.providers.base import (
     ProviderConfig,
     araise_for_stream_status,
@@ -57,18 +59,23 @@ from plural.types import (
     ChatRequest,
     ChatResponse,
     Choice,
+    FileContent,
     FinishReason,
     FunctionCall,
+    ImageContent,
     Message,
     StreamChunk,
     StreamDelta,
     ToolCall,
     Usage,
+    file_parts,
+    image_parts,
     reasoning_tokens_of,
     text_content,
 )
 
 SERVICE = "bedrock"
+_IMAGE_FORMATS = frozenset({"png", "jpeg", "gif", "webp"})
 # A frame larger than this means the length prefix was misread; refuse to buffer.
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 PRELUDE_BYTES = 12
@@ -400,6 +407,7 @@ class BedrockProvider:
     """
 
     name: str = "bedrock"
+    file_kinds: frozenset[str] = frozenset({"pdf"})
 
     def __init__(
         self,
@@ -471,6 +479,48 @@ class BedrockProvider:
             session_token=session_token,
         )
 
+    def _image_block(self, part: ImageContent, model: str) -> dict[str, Any]:
+        """An image part as a Converse image block, which carries its bytes inline.
+
+        Returns:
+            The ``image`` block.
+
+        Raises:
+            InvalidRequestError: For a link, or a format Bedrock does not read.
+        """
+        inline = part.inline()
+        image_format = inline[0].removeprefix("image/") if inline else ""
+        if inline is None or image_format not in _IMAGE_FORMATS:
+            raise InvalidRequestError(
+                "Bedrock takes PNG, JPEG, GIF, or WebP images as inline data: send a "
+                "data: URL or a Plural file reference",
+                provider=self.name,
+                status_code=400,
+                model=model,
+            )
+        return {"image": {"format": image_format, "source": {"bytes": inline[1]}}}
+
+    def _document_block(self, part: FileContent, index: int) -> dict[str, Any]:
+        """A PDF part as a Converse document block.
+
+        Converse accepts only letters, digits, single spaces, hyphens,
+        parentheses, and square brackets in a document's name, and names must
+        be unique within a request.
+
+        Returns:
+            The ``document`` block.
+        """
+        _, _, data = native_file(part, self.file_kinds, self.name)
+        stem = (part.name or "document").rsplit(".", 1)[0]
+        name = " ".join(re.sub(r"[^A-Za-z0-9\s\-()\[\]]", " ", stem).split()) or "document"
+        return {
+            "document": {
+                "format": "pdf",
+                "name": f"{name} {index + 1}" if index else name,
+                "source": {"bytes": data},
+            }
+        }
+
     def _encode_request(self, request: ChatRequest) -> dict[str, Any]:
         system: list[dict[str, Any]] = []
         messages: list[dict[str, Any]] = []
@@ -525,7 +575,16 @@ class BedrockProvider:
                     )
                 messages.append({"role": "assistant", "content": content})
                 continue
-            messages.append({"role": msg.role, "content": [{"text": text_content(msg)}]})
+            text = text_content(msg)
+            images = image_parts(msg)
+            files = file_parts(msg)
+            if files and not text:
+                # Converse refuses a document block without a text block beside it.
+                text = "Attached: " + ", ".join(f.name or "document" for f in files)
+            content = [{"text": text}] if text or not images else []
+            content.extend(self._image_block(image, request.model) for image in images)
+            content.extend(self._document_block(file, index) for index, file in enumerate(files))
+            messages.append({"role": msg.role, "content": content})
 
         payload: dict[str, Any] = {"messages": messages}
         if wants_json_object(request):

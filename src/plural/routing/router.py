@@ -8,6 +8,7 @@ Examples:
 
 from __future__ import annotations
 
+import asyncio
 import random
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -20,9 +21,17 @@ from plural.errors import (
     PluralError,
     is_retryable,
 )
+from plural.files import FileRefused, fit_files
 from plural.providers.base import Provider
 from plural.routing.policies import Explicit, ModelRoute, RoutingPolicy
-from plural.types import ChatRequest, ChatResponse, StreamChunk, Usage
+from plural.types import (
+    ChatRequest,
+    ChatResponse,
+    FileRecord,
+    StreamChunk,
+    Usage,
+    file_parts,
+)
 
 
 class AttemptRecord:
@@ -153,10 +162,42 @@ class Router:
         return declared is None or declared == route.region
 
     def _route_request(
-        self, request: ChatRequest, route: ModelRoute, *, stream: bool
-    ) -> ChatRequest:
-        return request.model_copy(
+        self, request: ChatRequest, route: ModelRoute, provider: Provider, *, stream: bool
+    ) -> tuple[ChatRequest, list[FileRecord]]:
+        """The request as this route's host receives it, and how its files went.
+
+        A host that forwards file parts, such as the hosted gateway, gets them
+        as sent; any other host gets them fitted by :func:`plural.files.fit_files`.
+
+        Returns:
+            ``(request, files)``: the routed request and one record per file.
+
+        Raises:
+            FileRefused: When the host cannot receive one of the request's files.
+        """
+        routed = request.model_copy(
             update={"model": route.upstream_id or route.model, "stream": stream}
+        )
+        if getattr(provider, "forward_files", False):
+            return routed, []
+        return fit_files(routed, getattr(provider, "file_kinds", frozenset()))
+
+    async def _aroute_request(
+        self, request: ChatRequest, route: ModelRoute, provider: Provider, *, stream: bool
+    ) -> tuple[ChatRequest, list[FileRecord]]:
+        """:meth:`_route_request`, run off the event loop when files need fitting.
+
+        Returns:
+            ``(request, files)``, as :meth:`_route_request` returns them.
+        """
+        if not any(file_parts(message) for message in request.messages):
+            return self._route_request(request, route, provider, stream=stream)
+        return await asyncio.to_thread(self._route_request, request, route, provider, stream=stream)
+
+    @staticmethod
+    def _refusal(route: ModelRoute, exc: FileRefused) -> AttemptRecord:
+        return AttemptRecord(
+            route.model, route.provider, error=str(exc), status_code=exc.status_code
         )
 
     def _get_provider(self, route: ModelRoute) -> Provider:
@@ -249,13 +290,20 @@ class Router:
         for route in routes:
             self._check_budget(request, route)
             provider = self._get_provider(route)
-            route_request = self._route_request(request, route, stream=False)
+            try:
+                route_request, files = self._route_request(request, route, provider, stream=False)
+            except FileRefused as exc:
+                last_error = exc
+                attempts.append(self._refusal(route, exc))
+                continue
             for retry in range(self.max_retries + 1):
                 started = time.perf_counter()
                 try:
                     response = provider.chat(route_request)
                     response = self._annotate_cost(response, route)
                     response.attempts = len(attempts) + 1
+                    if files:
+                        response.files = files
                     attempts.append(
                         AttemptRecord(
                             route.model,
@@ -299,13 +347,22 @@ class Router:
         for route in routes:
             self._check_budget(request, route)
             provider = self._get_provider(route)
-            route_request = self._route_request(request, route, stream=False)
+            try:
+                route_request, files = await self._aroute_request(
+                    request, route, provider, stream=False
+                )
+            except FileRefused as exc:
+                last_error = exc
+                attempts.append(self._refusal(route, exc))
+                continue
             for retry in range(self.max_retries + 1):
                 started = time.perf_counter()
                 try:
                     response = await provider.achat(route_request)
                     response = self._annotate_cost(response, route)
                     response.attempts = len(attempts) + 1
+                    if files:
+                        response.files = files
                     attempts.append(
                         AttemptRecord(
                             route.model,
@@ -355,7 +412,13 @@ class Router:
         for route in routes:
             self._check_budget(request, route)
             provider = self._get_provider(route)
-            route_request = self._route_request(request, route, stream=True)
+            try:
+                route_request, files = self._route_request(request, route, provider, stream=True)
+            except FileRefused as exc:
+                last_error = exc
+                attempts.append(self._refusal(route, exc))
+                continue
+            first = True
             started = time.perf_counter()
             content_parts: list[str] = []
             usage = Usage()
@@ -370,13 +433,17 @@ class Router:
                         usage = chunk.usage
                     if chunk.finish_reason:
                         finish = chunk.finish_reason
-                    yield chunk.model_copy(
-                        update={
-                            "model": route.model,
-                            "provider": route.provider,
-                            "region": route.region,
-                        }
-                    )
+                    update: dict[str, Any] = {
+                        "model": route.model,
+                        "provider": route.provider,
+                        "region": route.region,
+                    }
+                    if first and files:
+                        update["files"] = files
+                    elif chunk.files:
+                        files = chunk.files
+                    first = False
+                    yield chunk.model_copy(update=update)
                 latency_ms = (time.perf_counter() - started) * 1000
                 attempts.append(AttemptRecord(route.model, route.provider, latency_ms=latency_ms))
                 from plural.types import Choice, Message
@@ -394,6 +461,7 @@ class Router:
                     provider=route.provider,
                     latency_ms=latency_ms,
                     attempts=len(attempts),
+                    files=files,
                 )
                 response = self._annotate_cost(response, route)
                 if on_complete:
@@ -436,7 +504,15 @@ class Router:
         for route in routes:
             self._check_budget(request, route)
             provider = self._get_provider(route)
-            route_request = self._route_request(request, route, stream=True)
+            try:
+                route_request, files = await self._aroute_request(
+                    request, route, provider, stream=True
+                )
+            except FileRefused as exc:
+                last_error = exc
+                attempts.append(self._refusal(route, exc))
+                continue
+            first = True
             started = time.perf_counter()
             content_parts: list[str] = []
             usage = Usage()
@@ -451,13 +527,17 @@ class Router:
                         usage = chunk.usage
                     if chunk.finish_reason:
                         finish = chunk.finish_reason
-                    yield chunk.model_copy(
-                        update={
-                            "model": route.model,
-                            "provider": route.provider,
-                            "region": route.region,
-                        }
-                    )
+                    update: dict[str, Any] = {
+                        "model": route.model,
+                        "provider": route.provider,
+                        "region": route.region,
+                    }
+                    if first and files:
+                        update["files"] = files
+                    elif chunk.files:
+                        files = chunk.files
+                    first = False
+                    yield chunk.model_copy(update=update)
                 latency_ms = (time.perf_counter() - started) * 1000
                 attempts.append(AttemptRecord(route.model, route.provider, latency_ms=latency_ms))
                 from plural.types import Choice, Message
@@ -475,6 +555,7 @@ class Router:
                     provider=route.provider,
                     latency_ms=latency_ms,
                     attempts=len(attempts),
+                    files=files,
                 )
                 response = self._annotate_cost(response, route)
                 if on_complete:
