@@ -649,6 +649,21 @@ def test_app_host_closes_apps_before_answering_stop(workspace: Path) -> None:
     assert (workspace / "closed").read_text() == "yes"
 
 
+@pytest.mark.parametrize("error", [ConnectionResetError, BrokenPipeError])
+def test_stopping_a_host_that_is_already_stopping_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError]
+) -> None:
+    def stopping(*_args: Any, **_kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(daemon, "running", lambda _root: True)
+    monkeypatch.setattr(daemon, "_request", stopping)
+    assert daemon.call("stop", root=tmp_path) is None
+    assert daemon.call("finish", root=tmp_path) is None
+    with pytest.raises(error):
+        daemon.call("query", root=tmp_path, app="wordle", action="remaining", arguments={})
+
+
 def test_app_host_refuses_queries_that_change_state(workspace: Path) -> None:
     daemon.call("reset", root=workspace)
     with pytest.raises(PermissionError, match="read-only"):

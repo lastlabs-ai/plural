@@ -833,9 +833,9 @@ def call(
     request = signed_request(token, operation, **fields) if token else {"op": operation, **fields}
     try:
         response = _request(base, request, timeout=timeout)
-    except (ConnectionRefusedError, FileNotFoundError):
+    except (ConnectionRefusedError, ConnectionResetError, BrokenPipeError, FileNotFoundError):
         if operation in {"stop", "finish"}:
-            # It stopped between the ping and this request.
+            # It stopped, or was stopping, between the ping and this request.
             return None
         raise
     if token and operation in _CONTROLLED:
