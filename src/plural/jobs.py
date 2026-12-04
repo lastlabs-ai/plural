@@ -819,9 +819,12 @@ class JobSpec(FrozenModel):
 
     @property
     def content_hash(self) -> str:
-        """Stable Job configuration digest, naming each local source by its content."""
-        exclude = {"run_id"} if self.run_id is None else set()
-        return content_hash(_without_local_paths(self.model_dump(mode="json", exclude=exclude)))
+        """What was run, naming each local source by its content.
+
+        Never the run's nonce, ``run_id``: identical runs have identical hashes and
+        different ids.
+        """
+        return content_hash(_without_local_paths(self.model_dump(mode="json", exclude={"run_id"})))
 
     @property
     def job_id(self) -> str:

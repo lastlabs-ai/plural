@@ -1779,12 +1779,14 @@ _SNAPSHOT_IGNORED = ("__pycache__", ".git", ".plural", ".DS_Store")
 
 
 def _load_local(workspace: Workspace, job_id: str) -> tuple[JobSpec, RunRecord]:
+    from plural.execution.store import read_job_spec
+
     directory = workspace.project.jobs_dir / job_id
     config = directory / "config.json"
     record_path = directory / RUN_RECORD
     if not config.is_file() or not record_path.is_file():
         raise ProjectError(f"No local Job {job_id!r} in {workspace.project.jobs_dir}.")
-    spec = JobSpec.model_validate_json(config.read_text("utf-8"))
+    spec = read_job_spec(config)
     record = RunRecord(**json.loads(record_path.read_text("utf-8")))
     return _rebind_checks(workspace, _relocate_sources(workspace, spec)), record
 

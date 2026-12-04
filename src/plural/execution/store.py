@@ -14,10 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from plural.atif import AGENT_TRACE_FILE
 from plural.common import ErrorCode, canonical_json
+from plural.errors import ConfigurationError
 from plural.jobs import (
     ArtifactManifest,
     ArtifactManifestEntry,
@@ -30,6 +31,26 @@ from plural.jobs import (
     TrialSpec,
 )
 from plural.sandbox import DownloadedFile, safe_relative_path
+
+
+def read_job_spec(path: Path) -> JobSpec:
+    """Read a local Job's ``config.json``.
+
+    Raises:
+        ConfigurationError: When the Job was written by a Plural before 1.0, whose
+            Job folders 1.0 does not read.
+    """
+    text = path.read_text(encoding="utf-8")
+    try:
+        return JobSpec.model_validate_json(text)
+    except ValidationError as exc:
+        if "portable" not in json.loads(text):
+            raise
+        raise ConfigurationError(
+            f"Local Job {path.parent.name} was written by a Plural before 1.0, and this "
+            "version can't open it. Run it again to get a Job this version reads; "
+            "its hosted record, if it was recorded, is unaffected."
+        ) from exc
 
 
 class JobStore:
@@ -72,7 +93,7 @@ class JobStore:
             self._write_model(lock_path, plan.lock)
         config_path = destination / "config.json"
         if config_path.exists():
-            existing_spec = JobSpec.model_validate_json(config_path.read_text(encoding="utf-8"))
+            existing_spec = read_job_spec(config_path)
             # In memory a Verifier check is a callable; on disk it is its source digest.
             if existing_spec.model_dump(mode="json") != spec.model_dump(mode="json"):
                 raise ValueError(ErrorCode.LOCK_INCOMPATIBLE.value)
@@ -82,9 +103,7 @@ class JobStore:
 
     def load_spec(self, job_id: str) -> JobSpec:
         """Load a persisted job config."""
-        return JobSpec.model_validate_json(
-            (self.job_path(job_id) / "config.json").read_text(encoding="utf-8")
-        )
+        return read_job_spec(self.job_path(job_id) / "config.json")
 
     def load_lock(self, job_id: str) -> JobLock:
         """Load a persisted reproducibility lock."""

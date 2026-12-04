@@ -182,6 +182,34 @@ def test_a_project_plans_the_same_job_in_any_folder(tmp_path: Path) -> None:
     assert ids[0] == ids[1]
 
 
+def test_identical_runs_share_a_content_hash_and_never_an_id(tmp_path: Path) -> None:
+    from plural.project.runs import RunRequest, plan_run
+
+    workspace = _quoting(tmp_path / "quoting")
+    request = RunRequest(task="quote-001", agent="quote-bot")
+    first, second = (plan_run(workspace, request, environ={}).spec for _ in range(2))
+    assert first.run_id != second.run_id
+    assert first.job_id != second.job_id
+    assert first.content_hash == second.content_hash
+    catalog = workspace.catalog
+    assert first.plan(catalog).spec_hash == second.plan(catalog).spec_hash
+
+
+def test_a_pre_1_0_job_folder_fails_with_an_error_naming_why(tmp_path: Path) -> None:
+    from plural.errors import ConfigurationError
+    from plural.execution.store import read_job_spec
+
+    workspace = _quoting(tmp_path / "quoting")
+    old = json.loads(_plan(workspace).spec.model_dump_json()) | {"portable": True}
+    config = tmp_path / "job_old" / "config.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps(old))
+    with pytest.raises(
+        ConfigurationError, match="Local Job job_old was written by a Plural before 1.0"
+    ):
+        read_job_spec(config)
+
+
 def test_a_job_built_without_the_project_is_named_by_content_too(tmp_path: Path) -> None:
     from plural.jobs import JobSpec
 
