@@ -85,7 +85,7 @@ class HarnessAgent:
         self.model = str(payload.get("model") or "")
         self.instructions = str(payload.get("instructions") or "")
         self.routing = dict(payload["routing"]) if isinstance(payload.get("routing"), dict) else {}
-        config = payload.get("harness_config", payload.get("harness_kwargs"))
+        config = payload.get("harness_config")
         self.harness_config = dict(config) if isinstance(config, dict) else {}
         context = payload.get("context")
         self.context: dict[str, Any] | None = dict(context) if isinstance(context, dict) else None
