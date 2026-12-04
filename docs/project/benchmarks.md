@@ -42,9 +42,7 @@ different exam.
 Tasks count more than others, what counts as a pass, and what happens when an attempt
 crashes. It can also declare *tracks*, the rules that make two results fair to
 compare, such as "same loop, no extra instructions, two attempts each". Only the
-Verifier score counts. Rewards (small per-step credit used for training) count only
-when a Verifier turns them into its score with
-[`check: total_reward`](verifiers.md#make-the-reward-the-score).
+Verifier score counts. Rewards, small per-step credit used for training, never do.
 
 **Publishing.** Everything you build and run stays private to your project. If you
 want others to see a release and its leaderboard, you publish it to the Hub in the
@@ -523,7 +521,7 @@ bootstrap over the Tasks both ran:
 
 Cost is USD per attempt and latency is seconds per attempt, each averaged over the
 attempts that reported them; the count of measured attempts is always shown. Per-step
-rewards are part of a score only through a Verifier whose `check` is `total_reward`.
+rewards are never part of a score.
 
 ### Integrity
 

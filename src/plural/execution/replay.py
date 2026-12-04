@@ -286,18 +286,20 @@ def replay_verifier(
     task: StepTask | None = None,
     trial_id: str = "",
     score: float | None = None,
+    rewards: bool = False,
 ) -> Replay:
     """Run ``verifier``'s hooks on one stored execution's artifacts.
 
-    A hook that cannot run on stored artifacts, or that raises, is reported in
-    ``problems`` and the others still run.
+    ``reward`` and ``hindsight`` run only with ``rewards``, for a training
+    Job's Trial. A hook that cannot run on stored artifacts, or that raises,
+    is reported in ``problems`` and the others still run.
 
     Returns:
         The rewards it gives, step and hindsight, and its check's output.
     """
     result = Replay()
     events = _jsonl(artifacts / "episode.jsonl")
-    if verifier.reward is not None:
+    if rewards and verifier.reward is not None:
         states = _jsonl(artifacts / STATES_FILE)
         if verifier.reward_fn is None:
             result.problems.append(f"reward {verifier.reward_ref} could not be imported.")
@@ -307,14 +309,14 @@ def replay_verifier(
                 "It ran before Plural recorded it, or its Apps do not snapshot each step."
             )
         else:
-            rewards, problems = _step_rewards(
+            step, problems = _step_rewards(
                 verifier,
                 events,
                 states,
                 task or StepTask(),
                 steps=_jsonl(artifacts / STEPS_FILE),
             )
-            result.rewards.extend(rewards)
+            result.rewards.extend(step)
             result.problems.extend(problems)
     if verifier.measure is not None:
         states = _jsonl(artifacts / STATES_FILE)
@@ -335,7 +337,7 @@ def replay_verifier(
             )
             result.metrics.extend(points)
             result.problems.extend(problems)
-    if verifier.hindsight is not None:
+    if rewards and verifier.hindsight is not None:
         fn = verifier.hindsight_fn
         if fn is None:
             result.problems.append(f"hindsight {verifier.hindsight_ref} could not be imported.")
@@ -387,7 +389,6 @@ def replay_verifier(
                 answer=outcome.get("response") if isinstance(outcome, dict) else None,
                 expected=task.expected if task is not None else None,
                 trajectory=events,
-                rewards=tuple(r.value for r in result.rewards if r.source == "step"),
                 metric_series={
                     name: tuple(points)
                     for name, points in series_by_metric(

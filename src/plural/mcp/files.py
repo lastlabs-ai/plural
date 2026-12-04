@@ -19,7 +19,7 @@ ends; its snapshot is every file written there, for Verifiers. The resource
 folders are never changed.
 
 To change what it offers, copy it into your Environment with
-``plural app add ENVIRONMENT --files-server --copy`` and edit it like any FastMCP
+``plural env app add ENVIRONMENT --files-server --copy`` and edit it like any FastMCP
 server.
 """
 

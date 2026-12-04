@@ -219,7 +219,7 @@ The rest of this page does both steps with two example conversations.
 ## 1. Create a project and add your traces
 
 ```bash
-plural project init support
+plural init support
 cd support
 ```
 
@@ -289,7 +289,7 @@ Save these two conversations as `conversations.json`:
 ## 2. Draft the Environment, Tasks, and a Benchmark
 
 ```bash
-plural app add support --traces conversations.json
+plural env app add support --traces conversations.json
 ```
 
 ```text
@@ -368,7 +368,7 @@ When your agent changes, such as gaining new tools, run the same command with th
 traces:
 
 ```bash
-plural app add support --traces newer.json
+plural env app add support --traces newer.json
 ```
 
 ```text

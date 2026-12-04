@@ -156,24 +156,8 @@ try:
         assert failed_quality["trials"][0]["score"] == 0, failed_quality
         ModelFixture.wrong = False
 
-        shutil.copytree(root / "verifiers/correct-category", root / "verifiers/progress")
-        progress_file = root / "verifiers/progress/verifier.yaml"
-        progress = yaml.safe_load(progress_file.read_text())
-        progress.update(name="progress", check="total_reward")
-        progress_file.write_text(yaml.safe_dump(progress, sort_keys=False))
-        shutil.copytree(root / "tasks/ticket-1", root / "tasks/progress-case")
-        task_file = root / "tasks/progress-case/task.yaml"
-        task = yaml.safe_load(task_file.read_text())
-        task.update(name="progress-case", verifiers=["progress"])
-        task_file.write_text(yaml.safe_dump(task, sort_keys=False))
-        by_reward = json.loads(_run("run", "-t", "progress-case", "-a", "careful", "--json"))
-        ledger = [
-            json.loads(line)
-            for path in (root / ".plural/jobs" / by_reward["job_id"]).rglob("rewards.jsonl")
-            for line in path.read_text().splitlines()
-        ]
-        total = sum(r["value"] for r in ledger if r["verifier"] == "progress")
-        assert total > 0 and by_reward["trials"][0]["score"] == total, (by_reward, ledger)
+        jobs = root / ".plural/jobs"
+        assert not list(jobs.rglob("rewards.jsonl")), "an evaluation Job keeps no rewards"
 
         _run("verifier", "init", "triage-review")
         (root / "verifiers/triage-review/verify.py").unlink()
@@ -204,10 +188,11 @@ try:
         task_file.write_text(yaml.safe_dump(task, sort_keys=False))
         pending = json.loads(_run("run", "-t", "review-case", "-a", "careful", "--json"))
         assert pending["status"] == "awaiting_review", pending
-        waiting = json.loads(_run("review", "list", "--json"))
+        waiting = json.loads(_run("trial", "review", "list", "--json"))
         trial_id = pending["trials"][0]["trial_id"]
         assert trial_id in json.dumps(waiting), waiting
         _run(
+            "trial",
             "review",
             "submit",
             trial_id,

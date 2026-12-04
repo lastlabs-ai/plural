@@ -495,4 +495,4 @@ def test_an_unregistered_directory_never_acts_on_a_different_scoped_project(
 
     assert code != 0
     assert "'other-desk', which is not registered" in output
-    assert "plural project init other-desk --push" in output
+    assert "plural init other-desk --push" in output

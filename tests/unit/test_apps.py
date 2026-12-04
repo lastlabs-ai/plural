@@ -401,7 +401,7 @@ def test_a_project_secret_fills_a_setting_you_have_not_exported(
 
         # An Agent's credential never falls back to a project secret of the same name.
         calls.clear()
-        with pytest.raises(MCPError, match="plural credential set"):
+        with pytest.raises(MCPError, match="plural secret set CRM_TOKEN --for agent"):
             expand("Bearer ${CRM_TOKEN}", credentials={"CRM_TOKEN"})
         assert calls == []
 

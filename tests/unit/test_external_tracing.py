@@ -114,7 +114,7 @@ def test_the_generated_config_explains_every_field_and_loads(tmp_path: Path) -> 
     assert overridden.agent.version == "2026.11.0"
     with pytest.raises(ConfigurationError, match="not one of end"):
         AgentConfig.load(path, environ={"PLURAL_TRACE_FLUSH": "sometimes"})
-    with pytest.raises(ConfigurationError, match="plural external init"):
+    with pytest.raises(ConfigurationError, match="plural agent init NAME --config"):
         AgentConfig.load(tmp_path / "missing.yaml", environ={})
 
 
@@ -553,21 +553,23 @@ def test_the_cli_writes_registers_and_checks_an_external_agent(
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
 
-    made = runner.invoke(app, ["external", "init", "takeoff", "--model", "acme/v3", "--url", url])
+    made = runner.invoke(
+        app, ["agent", "init", "takeoff", "--config", "--model", "acme/v3", "--external", url]
+    )
     assert made.exit_code == 0, made.output
     assert yaml.safe_load((tmp_path / "plural-agent.yaml").read_text())["agent"]["url"] == url
-    again = runner.invoke(app, ["external", "init", "takeoff"])
+    again = runner.invoke(app, ["agent", "init", "takeoff", "--config"])
     assert again.exit_code != 0 and "--force" in again.output
     assert "TAKEOFF_SIGNING_KEY" in made.output
 
-    registered = runner.invoke(app, ["external", "register", "--json"])
+    registered = runner.invoke(app, ["agent", "register", "--json"])
     assert registered.exit_code == 0, registered.output
     assert json.loads(registered.output)["agent_id"] == "ag_takeoff"
     [pushed] = client.agents.pushed
     assert pushed.external is not None
     assert (pushed.external.url, pushed.external.signing_key) == (url, "TAKEOFF_SIGNING_KEY")
 
-    checked = runner.invoke(app, ["external", "check", "--json"])
+    checked = runner.invoke(app, ["agent", "check", "--json"])
     assert checked.exit_code == 0, checked.output
     assert {item["check"]: item["ok"] for item in json.loads(checked.output)["checks"]} == {
         "config": True,

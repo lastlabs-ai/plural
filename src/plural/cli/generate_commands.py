@@ -1,4 +1,4 @@
-"""``plural app add`` and ``plural env serve``: add your systems to an Environment and try them.
+"""``plural env app add`` and ``plural env serve``: add your systems to an Environment and try them.
 
 ``add`` writes ordinary project files, then loads the Environment the way
 ``plural env validate`` does, which is when an MCP server's tools and an API's
@@ -13,7 +13,15 @@ from typing import Any
 
 import typer
 
-from plural.cli.common import JSON_OPTION, alias, deprecated, emit, handled, relative, workspace
+from plural.cli.common import (
+    JSON_OPTION,
+    emit,
+    handled,
+    relative,
+    removed,
+    removed_command,
+    workspace,
+)
 from plural.cli.secret_commands import secret_status
 from plural.mcp import PORT
 from plural.project import ProjectError, ResourceRef, Workspace, check_name
@@ -117,7 +125,7 @@ def _write(generated: Generated, *, as_json: bool) -> None:
         if generated.credentials:
             typer.echo(
                 "\nAn Agent supplies each credential. List them under credentials: in its "
-                "agent.yaml, save your value of each with `plural credential set NAME`, "
+                "agent.yaml, save your value of each with `plural secret set NAME --for agent`, "
                 "and run with --agent."
             )
         if problem:
@@ -184,39 +192,7 @@ def _files_app(app: str, *, copy: bool) -> AppDraft:
 
 
 def add_generators(app: typer.Typer) -> None:
-    """Register ``serve``, and the deprecated ``add`` and ``eject-files``, on ``plural env``."""
-
-    @app.command("eject-files")
-    @handled
-    def env_eject_files(
-        name: str = typer.Argument(help="Environment to copy the files server into."),
-        filename: str = typer.Option(
-            "files_server.py", "--as", help="File to write, in the Environment folder."
-        ),
-        as_json: bool = JSON_OPTION,
-    ) -> None:
-        """Copy Plural's ready-made files server into an Environment, to change what it offers."""
-        import plural.mcp.files
-
-        space = workspace()
-        directory = space.project.resource_dir(ResourceRef(ENVIRONMENT.name, name))
-        if not directory.is_dir():
-            raise ProjectError(f"No Environment {name}. Create it with `plural env init {name}`.")
-        target = directory / filename
-        if target.suffix != ".py" or target.parent != directory:
-            raise ProjectError("--as must be a .py file name, such as files_server.py.")
-        if target.exists():
-            raise ProjectError(f"{relative(target, space.project.root)} already exists.")
-        source = Path(plural.mcp.files.__file__).read_text(encoding="utf-8")
-        target.write_text(source, encoding="utf-8")
-        reference = f"{filename}:server"
-        payload = {"file": relative(target, space.project.root), "server": reference}
-
-        def text() -> None:
-            typer.echo(f"Wrote {payload['file']}. Point the App at it in environment.yaml:")
-            typer.echo(f"  - name: files\n    mcp:\n      server: {reference}")
-
-        emit(payload, as_json=as_json, text=text)
+    """Register ``serve`` on ``plural env``, and errors for its removed commands."""
 
     @app.command("serve")
     @handled
@@ -278,9 +254,12 @@ def add_generators(app: typer.Typer) -> None:
         )
         serve_http(server, port)
 
-    app.command("add", hidden=True)(alias(app_add, "plural env add", "plural app add"))
-    app.command("eject-files", hidden=True)(
-        alias(env_eject_files, "plural env eject-files", "plural app add ENV --files-server --copy")
+    removed_command(app, "add", "plural env add", "use `plural env app add`")
+    removed_command(
+        app,
+        "eject-files",
+        "plural env eject-files",
+        "use `plural env app add ENV --files-server --copy`",
     )
 
 
@@ -357,8 +336,7 @@ def app_add(
     tools, systems, and Tasks; existing Tasks are kept.
     """
     if env:
-        deprecated("--env", "--server-env")
-    server_env = [*server_env, *env]
+        removed("--env", "use --server-env")
     sources = [
         flag
         for flag, value in (

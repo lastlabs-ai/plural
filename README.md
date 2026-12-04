@@ -44,7 +44,7 @@ which model calls go through.
 pip install "plural[mcp]"
 plural auth login
 
-plural project init my-eval && cd my-eval
+plural init my-eval && cd my-eval
 plural env init support-desk
 plural run --task support-desk-first --model openai/gpt-5.6-luna
 ```
@@ -142,7 +142,7 @@ and to rank models on a Benchmark's leaderboard. Jobs still run on your machine,
 nothing is ever made public.
 
 ```bash
-plural project init my-eval --push         # from inside my-eval
+plural init my-eval --push         # from inside my-eval
 plural run --task support-desk-first --model openai/gpt-5.6-luna --record
 ```
 

@@ -23,7 +23,7 @@ You need Plural installed; see [Install](../getting-started.md#1-install).
 A project is the folder that holds everything you build.
 
 ```bash
-plural project init support-queue
+plural init support-queue
 cd support-queue
 ```
 
@@ -106,6 +106,6 @@ as cases and write them all with
 [`plural task cases`](../project/tasks.md#write-many-tasks-from-a-list-of-cases).
 
 When you want to see runs in the web app, register the project with
-`plural project init support-queue --push` and add `--record` to `plural run`. The
+`plural init support-queue --push` and add `--record` to `plural run`. The
 [support queue tutorial](support-queue.md#push-it-and-record-runs) covers both. Pushing
 never makes anything public.

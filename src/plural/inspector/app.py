@@ -254,7 +254,7 @@ class InspectorApp(App[InspectorState]):
     @_tool()
     def steps(self, start: int = 1, end: int | None = None) -> list[dict[str, Any]]:
         """Steps start to end (inclusive): each action, its arguments, what the Agent saw
-        back, any error, and the reward.
+        back, and any error.
         """
         return self._trial().step_view(start, end)
 
@@ -291,11 +291,6 @@ class InspectorApp(App[InspectorState]):
     def metrics(self) -> dict[str, Any]:
         """The Trial's final metric values, and running metrics after each step."""
         return self._trial().metric_series()
-
-    @_tool()
-    def rewards(self) -> dict[str, Any]:
-        """The reward on each step, and the total."""
-        return self._trial().rewards()
 
     @_tool()
     def verifier_output(self) -> list[dict[str, Any]]:

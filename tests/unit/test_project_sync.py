@@ -498,9 +498,6 @@ def test_a_retained_version_is_callable_by_name(hosted: Hosted) -> None:
     code, output = hosted.cli("task", "pull", "refund@9")
     assert code == 1
     assert "has no revision 9" in output
-    code, output = hosted.cli("task", "pull", "refund@1", "--revision", "2")
-    assert code == 1
-    assert "different revisions" in output
     code, output = hosted.cli("task", "validate", "refund@1")
     assert code == 1
     assert "plural task pull refund@1" in output

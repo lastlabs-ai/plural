@@ -1,4 +1,4 @@
-"""``plural project``: create a project and register it with a hosted project."""
+"""``plural init`` creates a project; ``plural project`` registers and inspects it."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from plural.cli.common import (
     handled,
     note,
     relative,
+    removed_command,
     rows,
     session,
     signed_in,
@@ -42,10 +43,12 @@ from plural.project.sync import (
 )
 from plural.project.templates import project_scaffold
 
-project_app = typer.Typer(help="Create, register, and inspect projects.", no_args_is_help=True)
+project_app = typer.Typer(
+    help="Register and inspect projects. `plural init` creates one.", no_args_is_help=True
+)
+removed_command(project_app, "init", "plural project init", "use `plural init`")
 
 
-@project_app.command("init")
 @handled
 def init(
     name: str = typer.Argument(help="Project name: lowercase letters, digits, and hyphens."),

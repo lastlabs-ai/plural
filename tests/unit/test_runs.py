@@ -176,7 +176,7 @@ def test_an_app_credential_comes_from_the_agent_that_runs(
     monkeypatch.delenv("QUEUE_TOKEN")
     code, output, _ = cli("run", "--task", "refund", "--agent", "baseline")
     assert code == 1
-    assert "plural credential set NAME" in output
+    assert "plural secret set NAME --for agent" in output
 
     monkeypatch.setenv("QUEUE_TOKEN", "queue-token-value")
     code, output, job = cli("run", "--task", "refund", "--agent", "baseline", "--json")
@@ -358,8 +358,24 @@ def test_a_verifier_tries_and_applies_its_rewards_on_a_stored_trial(
         "    for step in trial.steps('submit'):\n"
         "        yield trial.credit(RewardTarget.step(step['event_id']), trial.score or 0)\n"
     )
-    ledger_before = cli("reward", "show", trial["trial_id"], "--json")[2]
+    # An evaluation Trial has no rewards: try and apply run only check and measure.
+    code, output, tried = cli("verifier", "try", "resolved", "--trial", trial["trial_id"], "--json")
+    assert code == 0, output
+    [result] = tried["trials"]
+    assert (result["score"], result["rewards"], result["problems"]) == (1.0, [], [])
+    code, output, applied = cli(
+        "verifier", "apply", "resolved", "--trial", trial["trial_id"], "--json"
+    )
+    assert code == 0, output
+    assert (applied["trials"][0]["training"], applied["trials"][0]["new_records"]) == (False, 0)
+    code, output, _ = cli("trial", "reward", trial["trial_id"])
+    assert code == 1 and "evaluation Job, which has no rewards" in output
+    code, output, _ = cli("job", "export", job["job_id"], "--rewards")
+    assert code == 1 and "evaluation Job, which has no rewards" in output
 
+    # A training Job's Trial gets them.
+    config = project.root / ".plural/jobs" / job["job_id"] / "config.json"
+    config.write_text(config.read_text().replace('"mode":"eval"', '"mode":"train"'))
     code, output, tried = cli("verifier", "try", "resolved", "--trial", trial["trial_id"], "--json")
     assert code == 0, output
     [result] = tried["trials"]
@@ -367,7 +383,7 @@ def test_a_verifier_tries_and_applies_its_rewards_on_a_stored_trial(
     assert result["score"] == 1.0
     assert result["step_total"] == 0.5
     assert result["hindsight_total"] == 1.0
-    assert cli("reward", "show", trial["trial_id"], "--json")[2] == ledger_before
+    assert cli("trial", "reward", trial["trial_id"], "--json")[2] == []
 
     code, output, applied = cli(
         "verifier", "apply", "resolved", "--trial", trial["trial_id"], "--json"
@@ -375,13 +391,11 @@ def test_a_verifier_tries_and_applies_its_rewards_on_a_stored_trial(
     assert code == 0, output
     assert applied["version"] == "0.2.0"
     assert applied["trials"][0]["new_records"] == 2
-    code, output, ledger = cli("reward", "show", trial["trial_id"], "--json")
+    code, output, ledger = cli("trial", "reward", trial["trial_id"], "--json")
     assert [(item["source"], item["version"], item["value"]) for item in ledger] == [
-        ("step", "0.1.0", 1.0),
         ("step", "0.2.0", 0.5),
         ("hindsight", "0.2.0", 1.0),
     ]
-    assert ledger[0]["target"] == ledger[1]["target"] == ledger[2]["target"]
 
     code, output, again = cli(
         "verifier", "apply", "resolved", "--trial", trial["trial_id"], "--json"
@@ -392,10 +406,10 @@ def test_a_verifier_tries_and_applies_its_rewards_on_a_stored_trial(
 
     out = project.root / "train.jsonl"
     code, output, _ = cli(
-        "reward",
+        "job",
         "export",
-        "--job",
         job["job_id"],
+        "--rewards",
         "--verifier",
         "resolved@0.2.0",
         "--out",

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeProvider
+from fakes import FakeProvider, training
 from pydantic import ValidationError
 
 from plural import DeterministicVerifier, Episode
@@ -28,7 +28,7 @@ from plural.rewards import (
     training_export,
 )
 from plural.sandbox import ExecRequest, ExecResult, SandboxHandle
-from plural.verifiers import Step, WeightedVerifier, total_reward
+from plural.verifiers import Step, WeightedVerifier
 
 EPISODE: list[dict[str, Any]] = [
     {"sequence": 1, "event_id": "e1", "kind": "environment.reset", "turn": None},
@@ -305,12 +305,15 @@ async def test_a_job_writes_step_and_hindsight_rewards_to_the_trial_ledger(
             )
         }
     )
-    spec = JobSpec(
+    evaluation = JobSpec(
         source=TaskJobSource(task=task),
         agents=(AgentBinding(agent=AgentDefinition(name="agent", model="test/model")),),
     )
+    spec = training(evaluation, tmp_path / "harness")
     store = JobStore(tmp_path / "jobs")
-    result = await JobRunner(spec, provider=_StepProvider("docker"), store=store).run()
+    provider = _StepProvider("docker")
+    provider.episode_with_tito = True
+    result = await JobRunner(spec, provider=provider, store=store).run()
 
     assert result.status == "succeeded"
     trial = spec.plan().trials[0]
@@ -323,6 +326,15 @@ async def test_a_job_writes_step_and_hindsight_rewards_to_the_trial_ledger(
     events = (store.job_path(spec.job_id) / "events.jsonl").read_text()
     assert "bad label" in events
     assert result.trials[0].score == 1.0
+
+    # An evaluation Job runs neither reward nor hindsight hooks.
+    result = await JobRunner(evaluation, provider=_StepProvider("docker"), store=store).run()
+    assert result.status == "succeeded"
+    assert result.trials[0].score == 1.0
+    assert result.trials[0].step_reward_total is None
+    trial = evaluation.plan().trials[0]
+    assert not (store.trial_path(trial) / "executions/0/artifacts" / LEDGER_FILE).exists()
+    assert "bad label" not in (store.job_path(evaluation.job_id) / "events.jsonl").read_text()
 
 
 def test_a_verifier_may_give_only_hindsight_credit() -> None:
@@ -338,37 +350,16 @@ def _progress(step: Step) -> float:
     return 0.25
 
 
-async def test_total_reward_scores_a_trial_by_its_own_verifiers_rewards(tmp_path: Path) -> None:
-    from test_package_execution import make_task
-
-    verifier = DeterministicVerifier(name="progress", check=total_reward, reward=_progress)
-    task = make_task("one", "docker").model_copy(
-        update={"verifiers": (WeightedVerifier(verifier=verifier),)}
-    )
-    spec = JobSpec(
-        source=TaskJobSource(task=task),
-        agents=(AgentBinding(agent=AgentDefinition(name="agent", model="test/model")),),
-    )
-    result = await JobRunner(
-        spec, provider=_StepProvider("docker"), store=JobStore(tmp_path / "jobs")
-    ).run()
-
-    assert result.status == "succeeded"
-    # The episode also holds 0.25 from another Verifier, "careful", which is not counted.
-    assert result.trials[0].score == 0.25
-
-
-def test_total_reward_is_a_builtin_check_that_needs_a_reward() -> None:
-    verifier = DeterministicVerifier(name="return", check="total_reward", reward=_progress)
-    assert verifier.check is total_reward
-    assert verifier.model_dump(mode="json")["check"] == {"builtin": "total_reward"}
-    restored = DeterministicVerifier.model_validate(
-        {**verifier.model_dump(mode="json"), "reward": _progress}
-    )
-    assert restored.check is total_reward
-    assert total_reward(Episode(rewards=(0.25, -0.1, 1.0))).score == pytest.approx(1.15)
-    with pytest.raises(ValueError, match="needs a reward function too"):
-        DeterministicVerifier(name="return", check=total_reward)
+@pytest.mark.parametrize("check", ["total_reward", {"builtin": "total_reward"}])
+def test_total_reward_is_refused_because_a_reward_never_becomes_a_score(check: Any) -> None:
+    with pytest.raises(ValueError, match="check: total_reward was removed; rewards never become"):
+        DeterministicVerifier.model_validate(
+            {"name": "return", "check": check, "reward": _progress}
+        )
+    with pytest.raises(AttributeError, match="Episode.rewards was removed"):
+        _ = Episode().rewards
+    with pytest.raises(AttributeError, match="EpisodeOutcome.total_reward was removed"):
+        _ = Episode().outcome.total_reward
 
 
 def test_a_verifier_needs_a_check_a_reward_or_both() -> None:
@@ -396,10 +387,14 @@ def test_replaying_a_verifier_reports_what_a_stored_trial_cannot_support(tmp_pat
     (tmp_path / "episode.jsonl").write_text(
         json.dumps({"kind": "environment.step", "event_id": "e1", "action": "guess"}) + "\n"
     )
-    replay = replay_verifier(
-        DeterministicVerifier(name="solved", check=["true"], reward=lambda step: 1.0),
-        tmp_path,
-    )
+    verifier = DeterministicVerifier(name="solved", check=["true"], reward=lambda step: 1.0)
+    # On an evaluation Trial reward never runs, so it has nothing to report.
+    assert replay_verifier(verifier, tmp_path).problems == [
+        item
+        for item in replay_verifier(verifier, tmp_path, rewards=True).problems
+        if "no recorded State per step" not in item
+    ]
+    replay = replay_verifier(verifier, tmp_path, rewards=True)
 
     assert replay.rewards == []
     assert replay.output is None

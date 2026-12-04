@@ -48,7 +48,7 @@ refer to one another by name, for example `environment: support-queue` in a
 
 | Before | Now |
 | --- | --- |
-| `plural init <dir>` | `plural project init <name>` |
+| `plural init <dir>` | `plural init <name>` |
 | `plural validate <file>` | `plural <kind> validate <name>` |
 | `plural inspect`, `plural export` | `plural <kind> show <name> --json` |
 | `plural run job.yaml` | `plural run -b <benchmark> -a <agent>` |
@@ -57,7 +57,7 @@ refer to one another by name, for example `environment: support-queue` in a
 | `plural job submit`, `plural job watch` | `plural run --record`; every Job runs from your machine |
 | `plural trial list`, `plural trial watch` | `plural job show <job>`, `plural trial show <trial> --follow` |
 | `plural benchmarks show\|export` | `plural benchmark show [--json]`; `benchmarks diff` is removed |
-| `plural review hosted-list\|hosted-submit` | `plural review list\|submit` |
+| `plural review hosted-list\|hosted-submit` | `plural trial review list\|submit` |
 | `plural models show` | `plural model list [--provider]` |
 | `plural schemas`, `plural harness schema` | `plural.project.manifest_schemas()` in Python, or download [project-schemas.json](../assets/project-schemas.json) |
 | `plural login`, `plural logout`, `plural status` | `plural auth login`, `plural auth logout`, `plural auth status` |
@@ -113,7 +113,7 @@ under `.plural/backups/`.
   `--account`) or one hosted project (`-p <name>`). The new scope is checked with the
   service before it is saved; a failed check keeps the previous scope. Scope selects a
   destination only. It never changes what your credential is allowed to do.
-- `plural project init <name> --push` creates the hosted project privately, or connects
+- `plural init <name> --push` creates the hosted project privately, or connects
   to an existing one, records the binding in `.plural/project.json`, and selects
   project scope.
 - A push is refused when your scope names a different project than the one the
@@ -182,7 +182,7 @@ Follow these steps in order. Validation in step 5 reports anything you missed.
 
 1. Upgrade: `python -m pip install --upgrade "plural>=0.18.0"`, or `uv add "plural>=0.18.0"`
    in a uv-managed project.
-2. Create the project: `plural project init <name>` makes `./<name>` with the standard
+2. Create the project: `plural init <name>` makes `./<name>` with the standard
    files. Run the remaining commands inside it.
 3. For each resource, run `plural <kind> init <name>` and move its definition into the
    generated directory. Until you fill a template in, `validate` reports what is still
@@ -199,7 +199,7 @@ Follow these steps in order. Validation in step 5 reports anything you missed.
 7. Delete `job.yaml`, `job.py`, and any script that called `Resolver`, `dump`, or
    `publish`.
 8. To use a hosted project, run `plural auth login`, then
-   `plural project init <name> --push` (with the name from `project.yaml`) and
+   `plural init <name> --push` (with the name from `project.yaml`) and
    `plural benchmark push <name> --with-deps`. Commit `plural.lock`.
 
 The [support queue](../tutorials/support-queue.md) and [Wordle](../tutorials/wordle.md)

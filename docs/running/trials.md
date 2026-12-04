@@ -101,7 +101,7 @@ contributes to the score. See
 
 Plural's native loop always reports these values. A custom Harness reports them
 by returning `HarnessResult(metadata={"stop_reason": ..., "terminated": ...,
-"truncated": ..., "turns": ..., "total_reward": ...})`; without them, its Trials
+"truncated": ..., "turns": ...})`; without them, its Trials
 have no stop reason, and a value not in `plural.STOP_REASONS` is treated as
 unreported.
 

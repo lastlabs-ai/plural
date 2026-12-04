@@ -39,6 +39,7 @@ from plural.jobs import (
     AgentAggregate,
     BenchmarkJobSource,
     IntegrityFinding,
+    JobMode,
     JobSpec,
     SeatAggregate,
     SeatResult,
@@ -131,11 +132,14 @@ def _metered_cost(
     return metered.cost_usd if metered.cost_usd is not None else cost_usd
 
 
-def _episode_totals(artifacts: Sequence[DownloadedFile], *, failed: bool) -> dict[str, Any]:
+def _episode_totals(
+    artifacts: Sequence[DownloadedFile], *, failed: bool, training: bool = False
+) -> dict[str, Any]:
     """How the episode ended, its per-step reward total, and its turns, for the TrialResult.
 
     Returns:
-        ``stop_reason``, ``step_reward_total``, ``reward_failures``, and ``turns``.
+        ``stop_reason``, ``step_reward_total`` (``None`` outside a training Job),
+        ``reward_failures``, and ``turns``.
     """
     outcome = _episode_outcome(artifacts)
     ledger = next((item for item in artifacts if item.path == LEDGER_FILE), None)
@@ -144,7 +148,9 @@ def _episode_totals(artifacts: Sequence[DownloadedFile], *, failed: bool) -> dic
         "stop_reason": outcome.stop_reason or ("error" if failed else ""),
         "step_reward_total": math.fsum(
             record.value * record.weight for record in records if record.source == "step"
-        ),
+        )
+        if training
+        else None,
         "reward_failures": reward_failures(_episode_records(artifacts)),
         "turns": max(outcome.turns, 0),
     }
@@ -246,7 +252,9 @@ def _seat_results(
         },
         scores=scores,
         steps=report.steps,
-        ledger=parse_ledger(ledger_file.data) if ledger_file is not None else [],
+        ledger=(parse_ledger(ledger_file.data) if ledger_file is not None else [])
+        if self.job_spec.mode is JobMode.TRAIN
+        else None,
         traces={
             str(item.seat): item.execution.trace_id if item.execution is not None else None
             for item in players
@@ -504,7 +512,7 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
         ),
     )
     status: Literal["succeeded", "awaiting_review"] = "awaiting_review" if awaiting else "succeeded"
-    totals = _episode_totals(artifacts, failed=False)
+    totals = _episode_totals(artifacts, failed=False, training=self.job_spec.mode is JobMode.TRAIN)
     attempt.cost_usd = _metered_cost(attempt.cost_usd, totals, metered)
     totals["turns"] = self._carried_turns(totals["turns"])
     if host_report.clock.get("horizon_reached"):
@@ -585,7 +593,11 @@ async def _failed(self: TrialRunner, attempt: _Attempt, exc: BaseException) -> T
             )
     artifacts = attempt.artifacts
     metered = await self._metered(attempt.execution_id)
-    totals = _episode_totals(artifacts, failed=code is not ErrorCode.CANCELLED)
+    totals = _episode_totals(
+        artifacts,
+        failed=code is not ErrorCode.CANCELLED,
+        training=self.job_spec.mode is JobMode.TRAIN,
+    )
     cost_usd = _metered_cost(attempt.cost_usd, totals, metered)
     receipt = self._receipt(
         execution_id=attempt.execution_id,

@@ -1,4 +1,4 @@
-"""``plural app add|list|remove``: the Apps in an Environment.
+"""``plural env app add|list|remove``: the Apps in an Environment.
 
 An App is one system the Agent works with. ``add`` connects an MCP server, an
 OpenAPI document, recorded traces, or Plural's files server; ``remove`` takes
@@ -39,7 +39,7 @@ def _manifest(name: str) -> tuple[Path, Path, dict[str, Any]]:
     if not path.is_file():
         raise ProjectError(
             f"No Environment {name}. Create it with `plural env init {name}`, or add a "
-            f"system to a new one with `plural app add {name} --mcp URL_OR_COMMAND`."
+            f"system to a new one with `plural env app add {name} --mcp URL_OR_COMMAND`."
         )
     try:
         payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -104,7 +104,7 @@ def app_list(
         if not items:
             typer.echo(
                 f"Environment {environment} has no Apps. Add one with "
-                f"`plural app add {environment} --mcp URL_OR_COMMAND`."
+                f"`plural env app add {environment} --mcp URL_OR_COMMAND`."
             )
             return
         rows(
@@ -215,7 +215,7 @@ def app_remove(
     if len(entries) == 1 and not payload.get("python"):
         raise ProjectError(
             f"App {app} is the only App in Environment {environment}, and an Environment "
-            f"needs one. Add another with `plural app add {environment}` first, or delete "
+            f"needs one. Add another with `plural env app add {environment}` first, or delete "
             f"the Environment with `plural env delete {environment}`."
         )
     raw = payload.get("apps") or []

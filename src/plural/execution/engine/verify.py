@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
-import math
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -186,14 +185,17 @@ def _with_ledger(
     score: float | None,
     hindsight: bool = True,
 ) -> tuple[DownloadedFile, ...]:
-    """Add the reward ledger to the artifacts, and stream it for training.
+    """Add the reward ledger to a training Job's artifacts, and stream it.
 
-    Without ``hindsight``, as for a Trial awaiting review, hindsight hooks
-    wait until the review has scored it.
+    An evaluation Job has no rewards: its ``hindsight`` hooks never run. Without
+    ``hindsight``, as for a Trial awaiting review, hindsight hooks wait until
+    the review has scored it.
 
     Returns:
         The artifacts, with ``rewards.jsonl`` when there are any rewards.
     """
+    if self.job_spec.mode is not JobMode.TRAIN:
+        return artifacts
     ledger = self._reward_ledger(artifacts, apps=apps, score=score, hindsight=hindsight)
     if ledger:
         artifacts = _with_artifact(
@@ -204,13 +206,7 @@ def _with_ledger(
 
 
 def _emit_rewards(self: TrialRunner, ledger: Sequence[RewardRecord]) -> None:
-    """Publish reward records as training signal.
-
-    Rewards are recorded on every Trial. Only train-mode Jobs stream them
-    as events, because only training consumes them.
-    """
-    if self.job_spec.mode is not JobMode.TRAIN:
-        return
+    """Publish a training Job's reward records as events."""
     for record in ledger:
         self.store.emit(
             self.spec.job_id,
@@ -357,30 +353,10 @@ def _episode(
                 continue
             break
     outcome = _episode_outcome(artifacts)
-    own = (
-        [
-            record
-            for record in online_records(_episode_records(artifacts))
-            if record.verifier == verifier
-        ]
-        if verifier
-        else []
-    )
-    rewards = tuple(record.value for record in own)
-    seat_rewards = {
-        seat: tuple(record.value for record in own if record.seat == seat)
-        for seat in self.seat_names
-    }
     if hosted:
         # The Harness reports these; with Apps the host saw what happened.
         terminated, truncated = episode_terminated(_jsonl_artifact(artifacts, STEPS_FILE))
-        outcome = outcome.model_copy(
-            update={
-                "total_reward": math.fsum(rewards),
-                "terminated": terminated,
-                "truncated": truncated,
-            }
-        )
+        outcome = outcome.model_copy(update={"terminated": terminated, "truncated": truncated})
     episode = Episode.from_apps(
         apps or {},
         observation=view_observation,
@@ -393,9 +369,7 @@ def _episode(
             cost_usd=self._cost_usd,
         ),
         outcome=outcome,
-        rewards=rewards,
         seats=self.seat_names,
-        seat_rewards=seat_rewards,
         metric_series={
             key: tuple(points) for key, points in series_by_metric(metric_lines(artifacts)).items()
         },

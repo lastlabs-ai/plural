@@ -138,7 +138,7 @@ Supply other secrets when the Job runs:
 
 - **Credentials.** An App's credentials, such as a CRM token, belong to the
   person running the Agent. Each person saves their own with
-  `plural credential set` or on their Profile; values are encrypted, and only
+  `plural secret set --for agent` or on their Profile; values are encrypted, and only
   that person's own sign-in can use them. A project API key, as in CI, cannot,
   so CI exports them instead. Like secrets, they reach only the App host.
 - **App secrets.** Each App declares the names of the secrets it needs, such as

@@ -245,10 +245,10 @@ def fewer_guesses(trial: HindsightTrial):
         yield trial.credit(guesses[-1]["event_id"], round(1.0 - 0.1 * (len(guesses) - 1), 2))
 ```
 
-Both go to the Trial's reward ledger, `rewards.jsonl`. They never change the score, and
-the AI never sees them. To try a changed reward on games you already played, run
-`plural verifier try solved --job JOB_ID`; see
-[Label stored Trials](../running/training.md#label-stored-trials).
+Both run only in a training Job, and go to its Trial's reward ledger,
+`rewards.jsonl`. They never change the score, and the AI never sees them. `plural run`
+is an evaluation, so it runs neither; see
+[Training and RL](../running/training.md#4-add-rewards-where-needed).
 :::
 
 ### The Agent
@@ -416,10 +416,6 @@ After the instructions, this game went:
 {"role": "tool", "content": "nymph  + + + + +\nsolved"}
 ```
 
-The reward ledger, `rewards.jsonl`, tells the same story guess by guess: `night`
-placed the `n` (0.2), `nymph` placed the other four letters (0.8), and once the game
-was won, `fewer_guesses` credited that guess with 0.8.
-
 If two games score differently, read the messages before you change the model or the
 instructions. `plural job rerun <job-id>` repeats a Job with exactly the inputs it
 pinned.
@@ -429,7 +425,6 @@ pinned.
 - `episode.jsonl` and `steps.jsonl`: each guess, and what the AI saw after it.
 - `apps.json` and `state.json`: the game's State, which is what the Verifier read.
 - `states.jsonl`: the State after every guess, so you can replay rewards later.
-- `rewards.jsonl`: the reward ledger.
 - `view.json`: the board the run viewer draws.
 - `result.json`: the score, the `guesses` sub-score, and the evidence.
 :::
@@ -441,7 +436,7 @@ record the run with `--record`. This needs a Plural account:
 
 ```bash
 plural auth login
-plural project init wordle --push
+plural init wordle --push
 plural run --benchmark wordle --agent luna --record
 ```
 

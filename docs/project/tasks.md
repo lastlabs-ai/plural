@@ -253,7 +253,7 @@ The rest of this section builds a small project that uses both initial State and
 files. Create it with:
 
 ```bash
-plural project init support-eval
+plural init support-eval
 cd support-eval
 plural env init ticket-triage --python --bare
 plural verifier init correct-team

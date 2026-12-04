@@ -27,7 +27,7 @@ Connect the project folder to a private hosted project once. Run this inside the
 folder; it registers the project as it is and overwrites nothing:
 
 ```bash
-plural project init my-eval --push
+plural init my-eval --push
 ```
 
 Then add `--record` to any run:
@@ -103,7 +103,7 @@ Apps declare the names of the values they need, and a run fills them in. No valu
 reaches the model or its Harness.
 
 - A **credential** belongs to whoever runs the Agent, such as their own GitHub token.
-  Store yours once with `plural credential set NAME`. Each Trial records whose
+  Store yours once with `plural secret set NAME --for agent`. Each Trial records whose
   credential acted.
 - A **secret** belongs to the project, for setup such as a reset command or a
   Verifier's database password. Store it in the hosted project with

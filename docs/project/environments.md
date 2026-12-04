@@ -204,10 +204,10 @@ limits:
 ```
 
 To connect an existing system instead of writing one, add it:
-`plural app add NAME --mcp URL_OR_COMMAND`, `--openapi SPEC`, `--traces FILE`, or
+`plural env app add NAME --mcp URL_OR_COMMAND`, `--openapi SPEC`, `--traces FILE`, or
 `--files-server` creates the folder, or adds an App to an Environment you already have.
-Run it once per system. `plural app list NAME` lists an Environment's Apps, and
-`plural app remove NAME APP` takes one App's entry out of `environment.yaml`, leaving
+Run it once per system. `plural env app list NAME` lists an Environment's Apps, and
+`plural env app remove NAME APP` takes one App's entry out of `environment.yaml`, leaving
 its files in place. See [Start from a system](../start/from-a-system.md).
 
 What each field means:
@@ -805,7 +805,7 @@ A Job checks before it starts anything that the Agent declares every credential 
 has a value for each, and that every secret has a value, and fails at once, naming the
 App and the name. The Agent lists its credentials, with their scopes, in its
 `agent.yaml`, and each person who runs it saves their own value with
-`plural credential set NAME`. A secret comes from your
+`plural secret set NAME --for agent`. A secret comes from your
 shell when you exported it, and otherwise from the hosted project, where
 `plural secret set NAME` stores it encrypted. Values go only to the process that runs
 the Apps and to Verifier queries, never to the model or its Harness. See

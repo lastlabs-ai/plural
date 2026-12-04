@@ -465,7 +465,7 @@ def test_the_cli_writes_keys_and_tests_an_external_agent(
 
     runner = CliRunner()
     monkeypatch.chdir(tmp_path)
-    assert runner.invoke(app, ["project", "init", "takeoffs"]).exit_code == 0
+    assert runner.invoke(app, ["init", "takeoffs"]).exit_code == 0
     monkeypatch.chdir(tmp_path / "takeoffs")
 
     made = runner.invoke(

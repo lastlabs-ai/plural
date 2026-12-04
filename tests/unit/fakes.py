@@ -6,9 +6,19 @@ import asyncio
 import base64
 import json
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
+from plural.agents import AgentBinding, AgentDefinition
 from plural.apps import daemon
+from plural.common import (
+    FileDeclaration,
+    HarnessBinding,
+    HarnessPackage,
+    HarnessProtocol,
+    PackageSource,
+)
+from plural.jobs import JobMode, JobSpec
 from plural.sandbox import (
     AppIsolation,
     DownloadedFile,
@@ -22,6 +32,67 @@ from plural.sandbox import (
     SandboxProvider,
     SandboxRequirements,
 )
+
+TITO = (
+    json.dumps(
+        {
+            "schema_version": "1",
+            "step": 0,
+            "tokenizer": "test",
+            "model": "test/model",
+            "input_token_ids": [1],
+            "output_token_ids": [2],
+            "observation_token_ids": [3],
+            "output_logprobs": [-0.1],
+            "output_top_logprobs": [{"ok": -0.1}],
+            "output_text": "ok",
+            "assistant_message": {"role": "assistant", "content": "ok"},
+            "input_len": 1,
+            "output_len": 1,
+            "observation_len": 1,
+        }
+    )
+    + "\n"
+).encode()
+"""One exact TITO record, as a Harness that captures TITO writes it."""
+
+
+def training(spec: JobSpec, source: Path) -> JobSpec:
+    """``spec`` as a training Job, its Agents on a Harness in ``source`` that captures TITO.
+
+    Only a training Job runs ``reward`` and ``hindsight`` hooks, and training needs TITO.
+    """
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "run.py").write_text("pass\n", encoding="utf-8")
+    package = HarnessPackage(
+        definition=HarnessProtocol(
+            name="tito",
+            implementation="runnable",
+            command=("python", "run.py"),
+            outputs=(FileDeclaration(path="result.json"),),
+            artifacts=(
+                FileDeclaration(path="tito.jsonl"),
+                FileDeclaration(path="episode.jsonl", required=False),
+            ),
+            supports_tito=True,
+            tito_path="tito.jsonl",
+        ),
+        source=PackageSource(kind="local", uri=str(source), unsafe_local=True),
+    )
+    agents = tuple(
+        AgentBinding(
+            agent=AgentDefinition(
+                **{
+                    **dict(item.agent),
+                    "harness": HarnessBinding.from_package(package),
+                    "harness_package": package,
+                }
+            )
+        )
+        for item in spec.agents
+    )
+    return JobSpec(**{**dict(spec), "agents": agents, "mode": JobMode.TRAIN})
+
 
 _EPISODE = "".join(
     json.dumps(record) + "\n"
@@ -65,6 +136,8 @@ class FakeProvider(SandboxProvider):
         self.host_calls: list[ExecRequest] = []
         self.harness_requests: list[ExecRequest] = []
         self.bootstraps: dict[str, dict[str, Any]] = {}
+        self.episode_with_tito = False
+        """Whether a Harness capturing TITO also reports its episode, as ``training`` declares."""
         self.environments: dict[str, dict[str, Any]] = {}
         self.control_requests: list[dict[str, Any]] = []
         self.host_steps: list[dict[str, Any]] = []
@@ -146,31 +219,11 @@ class FakeProvider(SandboxProvider):
                 raise AssertionError("mode must not be injected into Environment payload")
             artifact_paths = ["episode.jsonl"]
             if payload["capture_tito"]:
-                self.files[handle.sandbox_id]["tito.jsonl"] = (
-                    json.dumps(
-                        {
-                            "schema_version": "1",
-                            "step": 0,
-                            "tokenizer": "test",
-                            "model": "test/model",
-                            "input_token_ids": [1],
-                            "output_token_ids": [2],
-                            "observation_token_ids": [3],
-                            "output_logprobs": [-0.1],
-                            "output_top_logprobs": [{"ok": -0.1}],
-                            "output_text": "ok",
-                            "assistant_message": {
-                                "role": "assistant",
-                                "content": "ok",
-                            },
-                            "input_len": 1,
-                            "output_len": 1,
-                            "observation_len": 1,
-                        }
-                    )
-                    + "\n"
-                ).encode()
-                artifact_paths = ["tito.jsonl"]
+                self.files[handle.sandbox_id]["tito.jsonl"] = TITO
+                artifact_paths = [
+                    "tito.jsonl",
+                    *(["episode.jsonl"] if self.episode_with_tito else []),
+                ]
             event = {
                 "protocol": "plural-harness-v1",
                 "type": "result",

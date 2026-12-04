@@ -304,12 +304,12 @@ def _host_steps(artifacts: Path) -> list[dict[str, Any]] | None:
     return steps
 
 
-def _outcome(artifacts: Path, records: list[dict[str, Any]]) -> dict[str, Any]:
+def _outcome(artifacts: Path) -> dict[str, Any]:
     """How the episode ended.
 
     The stop reason is the Harness's, from ``result.json``. With Apps, whether
-    the Environment ended and the step reward total come from the App host's
-    ``steps.jsonl``, since the Harness is the code under test.
+    the Environment ended comes from the App host's ``steps.jsonl``, since the
+    Harness is the code under test.
     """
     path = artifacts / "result.json"
     reported: dict[str, Any] = {}
@@ -321,22 +321,11 @@ def _outcome(artifacts: Path, records: list[dict[str, Any]]) -> dict[str, Any]:
         if isinstance(raw, dict):
             reported = raw
     outcome: dict[str, Any] = {
-        key: reported[key]
-        for key in ("stop_reason", "terminated", "truncated", "total_reward")
-        if key in reported
+        key: reported[key] for key in ("stop_reason", "terminated", "truncated") if key in reported
     }
-    rewards = [
-        record["reward"]
-        for record in records
-        if record.get("kind") == "environment.step"
-        and isinstance(record.get("reward"), (int, float))
-    ]
-    if "total_reward" not in outcome and rewards:
-        outcome["total_reward"] = float(sum(rewards))
     steps = _host_steps(artifacts)
     if steps is not None:
         outcome["terminated"], outcome["truncated"] = episode_terminated(steps)
-        outcome["total_reward"] = float(sum(float(step.get("reward") or 0) for step in steps))
     return outcome
 
 
@@ -490,7 +479,7 @@ def _report(
     elif receipt.cost_usd is not None:
         usage["agent"] = {"cost_usd": receipt.cost_usd}
     report: dict[str, Any] = {
-        **_outcome(artifacts_root, records),
+        **_outcome(artifacts_root),
         "credentials": [item.model_dump(mode="json") for item in result.credentials],
         "usage": usage,
         "phases": [phase.model_dump(mode="json") for phase in receipt.phases],

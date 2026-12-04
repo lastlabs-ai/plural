@@ -46,7 +46,7 @@ plural run --benchmark support-triage --agent careful
 
 ```bash
 plural auth login
-plural project init support-queue --push       # creates a private hosted project
+plural init support-queue --push       # creates a private hosted project
 plural benchmark push support-triage --with-deps
 plural agent push scripted --with-deps
 plural run --benchmark support-triage --agent scripted --hosted

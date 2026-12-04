@@ -43,8 +43,7 @@ A few rules that matter:
   `HarnessDefinition` is the flattened public schema that describes a packaged Harness
   in YAML and the API.
 - **Benchmark:** it ranks on `primary_metric`: the Verifier `score` by default, or a
-  metric a Verifier declares, in that metric's direction. Rewards count only through a
-  Verifier whose `check` is `total_reward`.
+  metric a Verifier declares, in that metric's direction. Rewards never count.
 
 ## Versions and strict fields
 

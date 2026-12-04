@@ -1,135 +1,32 @@
-"""``plural credential``: your values for the credentials Agents carry.
+"""Your saved values for the credentials Agents carry, supplied to a run.
 
 An App names the credentials it needs, such as ``SALESFORCE_TOKEN``. An Agent
 lists the ones it carries, with their scopes, in its ``agent.yaml``. The values
 are yours: you save each one once, encrypted in your Plural account, and every
 Agent you run that carries that name acts with it. A coworker running the same
-Agent supplies their own. `plural run` passes each value only to the App host,
-never to the Harness or the model.
+Agent supplies their own. `plural secret set NAME --for agent` saves one, and
+`plural run` passes each value only to the App host, never to the Harness or the
+model.
 """
 
 from __future__ import annotations
 
-import os
-import sys
 from collections.abc import Callable
 from datetime import datetime
 
 import httpx
 import typer
 
-from plural.apps.definition import SecretReference
-from plural.cli.common import (
-    JSON_OPTION,
-    alias,
-    emit,
-    fail,
-    handled,
-    rows,
-    session,
-    signed_in,
-    success,
-)
+from plural.cli.common import session, signed_in
 from plural.credentials import CredentialValue
 from plural.errors import PluralError
 from plural.hosted import Client
 from plural.jobs import JobSpec
 from plural.project import ProjectError
 
-credential_app = typer.Typer(
-    help=(
-        "Save your own values for the credentials Agents carry, such as your CRM token.\n\n"
-        "Credentials are yours, not the project's. An App declares the credentials it "
-        "needs; the Agent that runs supplies them, with the scopes it lists under "
-        "credentials: in its agent.yaml. Save your value once with "
-        "`plural credential set NAME`; every Agent you run that carries NAME uses it, "
-        "and your coworkers save their own. For project setup values, use `plural secret`."
-    ),
-    no_args_is_help=True,
-)
-
-
-def _name(value: str) -> str:
-    try:
-        return SecretReference(name=value).name
-    except ValueError as exc:
-        fail(
-            f"{value!r} is not a usable credential name. Use upper-case letters, digits, "
-            "and underscores, such as SALESFORCE_TOKEN.",
-            [str(exc).splitlines()[-1].strip()],
-        )
-
 
 def _client() -> Client:
     return signed_in(session()).client(project=False)
-
-
-@credential_app.command("list")
-@handled
-def credential_list(as_json: bool = JSON_OPTION) -> None:
-    """List the credentials you saved, never their values."""
-    items = _client().credentials.list()
-    emit(
-        items,
-        as_json=as_json,
-        text=lambda: (
-            rows(
-                ((item["name"], item["hint"], item["updated_at"]) for item in items),
-                ("NAME", "ENDS WITH", "UPDATED"),
-            )
-            if items
-            else typer.echo("You have not saved any credentials.")
-        ),
-    )
-
-
-@credential_app.command("set")
-@handled
-def credential_set(
-    name: str = typer.Argument(help="The credential's name, as the App declares it."),
-    from_env: bool = typer.Option(
-        False, "--from-env", help="Read the value from the environment variable of that name."
-    ),
-    as_json: bool = JSON_OPTION,
-) -> None:
-    """Save your value for a credential. Prompts without echoing."""
-    name = _name(name)
-    if from_env:
-        value = os.environ.get(name, "")
-        if not value:
-            fail(f"{name} is not set in your environment.")
-    elif sys.stdin.isatty():
-        value = typer.prompt(f"Your value of {name}", hide_input=True)
-    else:
-        value = sys.stdin.read().rstrip("\n")
-    if not value:
-        fail(f"{name} needs a value.")
-    item = _client().credentials.set(name, value)
-    emit(
-        item,
-        as_json=as_json,
-        text=lambda: success(f"Saved {name} to your account (ends {item['hint']})."),
-    )
-
-
-@credential_app.command("delete")
-@handled
-def credential_delete(
-    name: str = typer.Argument(help="The credential to delete."),
-    as_json: bool = JSON_OPTION,
-) -> None:
-    """Delete one of your saved credentials."""
-    _client().credentials.delete(_name(name))
-    emit(
-        {"name": name, "deleted": True},
-        as_json=as_json,
-        text=lambda: success(f"Deleted {name} from your account."),
-    )
-
-
-credential_app.command("unset", hidden=True)(
-    alias(credential_delete, "plural credential unset", "plural credential delete")
-)
 
 
 def stored_credentials(
@@ -205,4 +102,4 @@ def _resolve(client: Client, names: list[str]) -> dict[str, CredentialValue]:
     return out
 
 
-__all__ = ["account_credential_source", "credential_app", "stored_credentials"]
+__all__ = ["account_credential_source", "stored_credentials"]

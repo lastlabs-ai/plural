@@ -146,7 +146,7 @@ def resolve(
         raise CredentialError(
             f"Agent {agent.name!r} declares {', '.join(missing)} but has no value for "
             + ("it" if len(missing) == 1 else "them")
-            + ". Save your value of each with `plural credential set NAME`, or "
+            + ". Save your value of each with `plural secret set NAME --for agent`, or "
             "export it for a local run."
         )
     uses = tuple(

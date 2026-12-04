@@ -23,7 +23,12 @@ from pydantic import (
     model_validator,
 )
 
-from plural._renamed import refuse_renamed_keys, renamed_attribute
+from plural._renamed import (
+    module_getattr,
+    refuse_renamed_keys,
+    removed_attribute,
+    renamed_attribute,
+)
 from plural.apps.definition import SecretReference
 from plural.catalog import ModelCatalog
 from plural.common import FrozenModel, RoutingSpec, described
@@ -36,6 +41,11 @@ from plural.sandbox.models import (
     NetworkMode,
     ResourceRequirements,
     runtime_hash_payload,
+)
+
+NO_REWARD_SCORE = (
+    "rewards never become a score: they are only for training Jobs. Score the finished "
+    "episode with a check, such as check: verify.py:check"
 )
 
 
@@ -144,7 +154,7 @@ class EpisodeOutcome(FrozenModel):
     terminated: bool = False
     truncated: bool = False
     turns: int = 0
-    total_reward: float = 0
+    total_reward = removed_attribute("total_reward", NO_REWARD_SCORE)
 
     @property
     def completed(self) -> bool:
@@ -372,15 +382,12 @@ class Episode(FrozenModel):
     answer it gave, which is all there is to check in an Environment with no
     Apps. ``expected`` is the Task's answer key, which the Agent never sees.
     ``workspace`` reads the Agent's workspace as it was at the end
-    (``read``, ``list``, ``exists``). ``rewards`` are the values this
-    Verifier's ``reward`` gave each step, in order; :func:`total_reward` sums
-    them. ``metric_series`` holds each running metric's points, and ``answer``
-    may be ``None``: an episode that runs a business for a simulated year has
-    no final answer to check.
+    (``read``, ``list``, ``exists``). ``metric_series`` holds each running
+    metric's points, and ``answer`` may be ``None``: an episode that runs a
+    business for a simulated year has no final answer to check.
 
     When several Agents share the episode, ``seats`` names them, each step in
-    ``trajectory`` carries the ``seat`` that took it, and ``seat_rewards`` holds
-    this Verifier's rewards for each seat. Return each seat's score in
+    ``trajectory`` carries the ``seat`` that took it. Return each seat's score in
     :attr:`VerifierOutput.seats`.
     """
 
@@ -393,12 +400,12 @@ class Episode(FrozenModel):
     artifacts: dict[str, Any] = Field(default_factory=dict)
     usage: EpisodeUsage = Field(default_factory=EpisodeUsage)
     outcome: EpisodeOutcome = Field(default_factory=EpisodeOutcome)
-    rewards: tuple[float, ...] = ()
     seats: tuple[str, ...] = ()
-    seat_rewards: dict[str, tuple[float, ...]] = Field(default_factory=dict)
     metric_series: dict[str, tuple[tuple[int, float], ...]] = Field(default_factory=dict)
     """Each running metric's points so far, ``(step, value)``, from every
     Verifier's ``measure`` hook, so ``check`` can use them."""
+    rewards = removed_attribute("rewards", NO_REWARD_SCORE)
+    seat_rewards = removed_attribute("seat_rewards", NO_REWARD_SCORE)
     workspace: EpisodeWorkspace = Field(default_factory=EpisodeWorkspace, exclude=True)
     """The Agent's workspace as the episode left it, read-only."""
 
@@ -504,8 +511,8 @@ class VerifierOutput(FrozenModel):
 
     ``score`` is the headline number for the Task; ``scores`` holds any named
     sub-metrics behind it. Step rewards are separate: a ``reward`` hook returns a
-    number per action, which goes to the reward ledger. It reaches a score only
-    when ``check`` is :func:`total_reward`.
+    number per action, which goes to a training Job's reward ledger and never
+    reaches a score.
 
     For a Task with seats, ``seats`` gives each seat's score, and ``score`` the
     episode's, such as their mean. Each Agent is ranked by its seats' scores.
@@ -888,8 +895,8 @@ class DeterministicVerifier(Verifier):
     ``reward`` rewards each action while the episode runs. It is a function of
     one :class:`Step`, or a ``{"python": "verify.py:reward"}`` reference, and
     runs in the Runtime beside the Apps, so it can read every App. What it
-    returns goes to the Trial's reward ledger. Rewards reach the score only
-    when ``check`` is :func:`total_reward`.
+    returns goes to the Trial's reward ledger. It runs only in training Jobs,
+    and a reward never reaches the score.
 
     ``hindsight`` credits the finished trajectory as a whole: a function of a
     :class:`~plural.rewards.HindsightTrial` that returns
@@ -941,17 +948,14 @@ class DeterministicVerifier(Verifier):
         if "check" not in payload and "command" in payload:
             payload["check"] = payload.pop("command")
         check = payload.get("check")
-        if isinstance(check, dict) and "reward" in check:
+        if (isinstance(check, dict) and ("reward" in check or "builtin" in check)) or (
+            check == "total_reward"
+        ):
             raise ValueError(
                 f"Cannot create DeterministicVerifier {payload.get('name')!r}.\n"
-                "check: {reward: ...} was removed. Score by this Verifier's own "
-                "rewards with:\n"
-                "  check: total_reward\n"
-                "  reward: verify.py:progress"
+                f"check: total_reward was removed; {NO_REWARD_SCORE}."
             )
-        if check == TOTAL_REWARD or check == {"builtin": TOTAL_REWARD}:
-            payload["check"] = total_reward
-        elif isinstance(check, str):
+        if isinstance(check, str):
             payload["check"] = (
                 {"python": check} if _looks_like_reference(check) else tuple(shlex.split(check))
             )
@@ -995,16 +999,10 @@ class DeterministicVerifier(Verifier):
             raise ValueError(
                 f"Cannot create DeterministicVerifier {self.name!r}.\n"
                 "check must be a function that accepts the finished Episode, a "
-                "'verify.py:check' reference, a command, or total_reward.\n"
+                "'verify.py:check' reference, or a command.\n"
                 "Define it like:\n"
                 "  def check(episode: Episode) -> VerifierOutput: ...\n"
                 f"Got {type(check).__name__}: {check!r}."
-            )
-        if check is total_reward and self.reward is None:
-            raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "check=total_reward scores the episode by this Verifier's own rewards, "
-                "so it needs a reward function too."
             )
         reward = self.reward
         if reward is not None and not (
@@ -1057,8 +1055,6 @@ class DeterministicVerifier(Verifier):
 
     @field_serializer("check", "reward", "hindsight", "measure")
     def _serialize_hook(self, hook: Any) -> Any:
-        if hook is total_reward:
-            return {"builtin": TOTAL_REWARD}
         if callable(hook):
             return self._callable_reference(hook)
         if isinstance(hook, tuple):
@@ -1215,9 +1211,6 @@ def hindsight_hooks(verifiers: Iterable[Any]) -> list[HindsightVerifier]:
     return hooks
 
 
-TOTAL_REWARD = "total_reward"
-
-
 def _without_empty_metrics(payload: dict[str, Any]) -> dict[str, Any]:
     # A Verifier with no metrics hashes as it did before metrics existed, and a
     # metric with no gate or target as it did before those fields existed.
@@ -1234,33 +1227,6 @@ def _without_empty_metrics(payload: dict[str, Any]) -> dict[str, Any]:
         metrics.append(item)
     payload["metrics"] = metrics
     return payload
-
-
-def total_reward(episode: Episode) -> VerifierOutput:
-    """Score an episode by the sum of its Verifier's own rewards.
-
-    Use it as a Verifier's ``check`` to make the reward the score:
-    ``DeterministicVerifier(name="return", check=total_reward, reward=progress)``,
-    or ``check: total_reward`` in ``verifier.yaml``.
-
-    With seats, each seat scores the total of its own rewards, and the
-    episode the mean of those.
-
-    Returns:
-        The total of ``episode.rewards`` as the score.
-    """
-    if episode.seats:
-        seats = {seat: math.fsum(episode.seat_rewards.get(seat, ())) for seat in episode.seats}
-        mean = math.fsum(seats.values()) / len(seats)
-        return VerifierOutput(
-            score=mean,
-            seats=seats,
-            evidence=tuple(f"{seat}: rewards totalling {value:g}" for seat, value in seats.items()),
-        )
-    total = float(sum(episode.rewards))
-    return VerifierOutput(
-        score=total, evidence=(f"{len(episode.rewards)} step rewards totalling {total:g}",)
-    )
 
 
 def _looks_like_reference(value: str) -> bool:
@@ -1348,6 +1314,10 @@ class WeightedVerifier(FrozenModel):
     verifier: VerifierDefinition
     weight: float = Field(default=1, gt=0)
 
+
+__getattr__ = module_getattr(
+    "plural.verifiers", {"total_reward": "a Verifier's own check; rewards never become a score"}
+)
 
 __all__ = [
     "EPISODE_WORKSPACE",

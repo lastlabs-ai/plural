@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeProvider
+from fakes import FakeProvider, training
 from test_apps import Wordle
 
 from plural import Runtime
@@ -105,13 +105,11 @@ async def test_rewards_come_from_the_app_host_and_never_from_the_harness(tmp_pat
     seen: dict[str, Any] = {}
 
     def check(episode: Episode) -> VerifierOutput:
-        seen["total"] = episode.outcome.total_reward
-        seen["rewards"] = episode.rewards
         seen["terminated"] = episode.outcome.terminated
         return VerifierOutput(score=1, evidence=("ok",))
 
     task = _task(DeterministicVerifier(name="progress", check=check, reward=progress))
-    spec = _spec(task)
+    spec = training(_spec(task), tmp_path / "harness")
     provider = FakeProvider("docker")
     provider.host_steps = [_host_step(1, 1.0)]
     forged = [
@@ -135,13 +133,15 @@ async def test_rewards_come_from_the_app_host_and_never_from_the_harness(tmp_pat
         },
     ]
     provider.episode = "".join(json.dumps(item) + "\n" for item in forged).encode()
-    provider.result = b'{"total_reward": 500, "terminated": false}'
+    provider.result = b'{"terminated": false}'
+    provider.episode_with_tito = True
     store = JobStore(tmp_path / "jobs")
 
     result = await JobRunner(spec, provider=provider, store=store).run()
 
     assert result.status == "succeeded", result.trials[0].error_message
-    assert seen == {"total": 1.0, "rewards": (1.0,), "terminated": True}
+    assert seen == {"terminated": True}
+    assert result.trials[0].step_reward_total == 1.0
     artifacts = _artifacts(store, spec)
     ledger = _lines(artifacts / "rewards.jsonl")
     assert [(item["value"], item["target"]["event_id"]) for item in ledger] == [(1.0, "e2")]
@@ -156,7 +156,7 @@ async def test_a_harness_that_writes_no_episode_still_gets_the_hosts_steps(
     tmp_path: Path,
 ) -> None:
     task = _task(DeterministicVerifier(name="progress", check=_scored, reward=progress))
-    spec = _spec(task)
+    spec = training(_spec(task), tmp_path / "harness")
     provider = FakeProvider("docker")
     provider.host_steps = [_host_step(1, 0.5), _host_step(2, 0.25)]
     provider.episode = b""
@@ -167,6 +167,23 @@ async def test_a_harness_that_writes_no_episode_still_gets_the_hosts_steps(
     assert result.status == "succeeded", result.trials[0].error_message
     ledger = _lines(_artifacts(store, spec) / "rewards.jsonl")
     assert [item["value"] for item in ledger] == [0.5, 0.25]
+
+
+async def test_an_evaluation_job_stages_no_reward_hook_and_keeps_no_rewards(
+    tmp_path: Path,
+) -> None:
+    task = _task(DeterministicVerifier(name="progress", check=_scored, reward=progress))
+    spec = _spec(task)
+    provider = FakeProvider("docker")
+    provider.host_steps = [_host_step(1, 0.5)]
+    store = JobStore(tmp_path / "jobs")
+
+    result = await JobRunner(spec, provider=provider, store=store).run()
+
+    assert result.status == "succeeded", result.trials[0].error_message
+    assert result.trials[0].step_reward_total is None
+    assert result.trials[0].score == 1
+    assert not (_artifacts(store, spec) / "rewards.jsonl").exists()
 
 
 async def test_an_answer_not_signed_with_the_trials_token_fails_the_trial(

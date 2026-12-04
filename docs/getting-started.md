@@ -45,7 +45,7 @@ To use the Python SDK from a uv project, run `uv add "plural[mcp]>=0.22.1"` insi
 A project is a folder that holds everything you build:
 
 ```bash
-plural project init wordle
+plural init wordle
 cd wordle
 plural env init wordle --python --bare
 ```
@@ -282,7 +282,7 @@ one. Dig in:
 ```bash
 plural job show <job-id>        # each Trial, its status and score
 plural trial show <trial-id>    # the score, the Verifier's evidence, and the logs
-plural reward show <trial-id>  # the per-step credit reward gave the winning guess
+plural trial reward <trial-id>  # the per-step credit reward gave the winning guess
 ```
 
 Browse other models with `plural model list`, and add `--dry-run` to see what a run
@@ -296,7 +296,7 @@ with your team, connect this folder to a private hosted project once, then run w
 `--record`:
 
 ```bash
-plural project init wordle --push
+plural init wordle --push
 plural run --benchmark wordle --model openai/gpt-5.6-luna --record
 ```
 

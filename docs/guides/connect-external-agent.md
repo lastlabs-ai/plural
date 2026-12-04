@@ -32,8 +32,8 @@ On the agent's side, install the package and generate its config:
 
 ```bash
 pip install "plural[external]"
-plural external init support-bot --model acme/support-v3 \
-  --url http://localhost:8765/plural
+plural agent init support-bot --config --model acme/support-v3 \
+  --external http://localhost:8765/plural
 ```
 
 `plural-agent.yaml` holds the agent's name, version, and URL, and what its traces
@@ -95,7 +95,7 @@ shell. The two names differ on purpose: the service reads `PLURAL_SIGNING_KEY`, 
 the project keeps a secret per Agent.
 
 The agent's owner can register it in a hosted project instead, from the service, with
-`plural external register` (see [External tracing](../project/external-tracing.md#2-register-the-agent)).
+`plural agent register` (see [External tracing](../project/external-tracing.md#2-register-the-agent)).
 Then bring it into your project with `plural agent pull support-bot` before you run
 it, and store the key as above.
 

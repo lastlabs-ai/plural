@@ -34,31 +34,43 @@ def _hidden(group: TyperGroup) -> set[str]:
 
 def test_top_level_commands_are_the_documented_set() -> None:
     root = _root()
-    assert _visible(root) == {
-        "auth",
-        "credential",
+    assert _visible(root) == {"init", "run", "job", "trial", *RESOURCE_GROUPS, "model", "auth"}
+    assert _hidden(root) == {
         "project",
+        "secret",
+        "runtime",
         "app",
-        *RESOURCE_GROUPS,
-        "run",
-        "job",
-        "trial",
         "review",
         "reward",
-        "model",
-        "runtime",
-        "secret",
+        "rewards",
+        "models",
+        "credential",
         "external",
+        "session",
     }
-    assert _hidden(root) == {"rewards", "models", "session"}
+
+
+def test_help_all_also_lists_project_secret_and_runtime() -> None:
+    runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "120"})
+
+    def listed(args: list[str]) -> set[str]:
+        text = re.sub(r"\x1b\[[0-9;]*m", "", runner.invoke(app, args).stdout)
+        return {line.strip("│ ").split(" ")[0] for line in text.splitlines()}
+
+    core = {"init", "run", "job", "trial", *RESOURCE_GROUPS, "model", "auth"}
+    more = {"project", "secret", "runtime"}
+    assert core <= listed(["--help"])
+    assert not more & listed(["--help"])
+    assert core | more <= listed(["--help-all"])
+    assert not {"app", "review", "credential", "external", "session"} & listed(["--help-all"])
 
 
 def test_resource_groups_share_one_verb_set_and_nothing_publishes() -> None:
     root = _root()
     extras = {
-        "agent": {"key", "test", "revise"},
+        "agent": {"key", "test", "revise", "check", "register"},
         "benchmark": {"add", "remove"},
-        "env": {"serve"},
+        "env": {"serve", "app"},
         "task": {"cases"},
         "verifier": {"try", "apply"},
     }
@@ -71,19 +83,21 @@ def test_resource_groups_share_one_verb_set_and_nothing_publishes() -> None:
 
 
 @pytest.mark.parametrize(
-    ("group", "verbs"),
+    ("path", "verbs"),
     [
-        ("auth", {"login", "logout", "status", "scope"}),
-        ("project", {"init", "push", "show"}),
-        ("app", {"add", "list", "remove"}),
-        ("job", {"show", "list", "rerun", "record", "inspect", "report"}),
-        ("trial", {"show", "rerun", "resume", "checkpoint", "fork", "ask"}),
-        ("reward", {"show", "export"}),
-        ("model", {"list"}),
-        ("secret", {"list", "set", "delete"}),
-        ("credential", {"list", "set", "delete"}),
+        (("auth",), {"login", "logout", "status", "scope"}),
+        (("project",), {"push", "show"}),
+        (("env", "app"), {"add", "list", "remove"}),
+        (("job",), {"show", "list", "rerun", "record", "inspect", "report", "export"}),
         (
-            "runtime",
+            ("trial",),
+            {"show", "rerun", "resume", "checkpoint", "fork", "ask", "review", "reward", "export"},
+        ),
+        (("trial", "review"), {"list", "submit"}),
+        (("model",), {"list"}),
+        (("secret",), {"list", "set", "delete"}),
+        (
+            ("runtime",),
             {
                 "providers",
                 "provider",
@@ -101,45 +115,60 @@ def test_resource_groups_share_one_verb_set_and_nothing_publishes() -> None:
         ),
     ],
 )
-def test_auth_project_job_and_model_verbs(group: str, verbs: set[str]) -> None:
-    command = _root().commands[group]
+def test_each_group_has_its_verbs(path: tuple[str, ...], verbs: set[str]) -> None:
+    command: object = _root()
+    for name in path:
+        assert isinstance(command, TyperGroup)
+        command = command.commands[name]
     assert isinstance(command, TyperGroup)
     assert _visible(command) == verbs
 
 
 @pytest.mark.parametrize(
-    ("args", "new"),
+    ("args", "old", "new"),
     [
-        (["job", "push", "j1"], "plural job record"),
-        (["credential", "unset", "TOKEN"], "plural credential delete"),
-        (["env", "add", "desk", "--mcp", "x"], "plural app add"),
-        (["env", "eject-files", "desk"], "plural app add ENV --files-server --copy"),
-        (["models", "list", "--help"], "plural model"),
-        (["rewards", "show", "--help"], "plural reward"),
-        (["auth", "scope", "."], "plural auth scope --account"),
+        (["project", "init", "desk"], "plural project init", "plural init"),
+        (["app", "add", "desk", "--mcp", "x"], "plural app", "plural env app add"),
+        (["review", "list"], "plural review", "plural trial review list"),
+        (["reward", "show", "t1"], "plural reward", "plural trial reward TRIAL"),
+        (["rewards", "show", "--help"], "plural rewards", "plural job export JOB --rewards"),
+        (["models", "list", "--help"], "plural models", "plural model list"),
+        (["credential", "set", "TOKEN"], "plural credential", "--for agent"),
+        (["credential", "unset", "TOKEN"], "plural credential", "--for agent"),
+        (["external", "init", "acme"], "plural external", "plural agent init NAME --config"),
+        (["job", "push", "j1"], "plural job push", "plural job record"),
+        (["env", "add", "desk", "--mcp", "x"], "plural env add", "plural env app add"),
+        (["env", "eject-files", "desk"], "plural env eject-files", "--files-server --copy"),
+        (["auth", "scope", "."], "plural auth scope .", "plural auth scope --account"),
     ],
 )
-def test_deprecated_names_still_work_and_name_the_new_form(
-    args: list[str], new: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
+def test_removed_names_fail_and_name_the_replacement(
+    args: list[str],
+    old: str,
+    new: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    home: Path,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(app, args)
-    assert f"use `{new}`" in result.stderr
-    assert "deprecated" in result.stderr
+    assert result.exit_code == 2
+    assert f"`{old}` was removed; " in result.stderr
+    assert new in result.stderr
 
 
-def test_hidden_aliases_stay_out_of_help() -> None:
+def test_removed_names_stay_out_of_help() -> None:
     runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "120"})
     root = re.sub(r"\x1b\[[0-9;]*m", "", runner.invoke(app, ["--help"]).stdout)
-    listed = {line.strip("│ ").split(" ")[0] for line in root.splitlines()}
-    assert {"model", "reward", "app"} <= listed
-    assert not {"models", "rewards"} & listed
     assert "Objects:" in root
     env = runner.invoke(app, ["env", "--help"]).stdout
     assert "eject-files" not in env
-    assert "--server-env" in runner.invoke(app, ["app", "add", "--help"]).stdout
+    add = runner.invoke(app, ["env", "app", "add", "--help"]).stdout
+    assert "--server-env" in add
+    assert "--env " not in add
     pull = runner.invoke(app, ["task", "pull", "--help"]).stdout
     assert "--revision" not in pull
+    assert "--track" not in runner.invoke(app, ["run", "--help"]).stdout
     assert "-t" not in runner.invoke(app, ["runtime", "create", "--help"]).stdout.split()
     assert "-v" not in runner.invoke(app, ["task", "init", "--help"]).stdout.split()
 
@@ -188,14 +217,33 @@ def test_old_environment_manifests_fail_with_the_unknown_fields(
     assert "verifier" in result.output
 
 
-def test_track_is_a_deprecated_spelling_of_record(capsys: pytest.CaptureFixture[str]) -> None:
-    from plural.cli.run_commands import _recording
-
-    assert _recording(False, True) is True
-    assert "`--track` is deprecated" in capsys.readouterr().err
-    assert _recording(True, False) is True
-    assert _recording(False, False) is False
-    assert capsys.readouterr().err == ""
+@pytest.mark.parametrize(
+    ("args", "old", "new"),
+    [
+        (["run", "--track", "-t", "refund"], "--track", "use --record"),
+        (
+            ["env", "app", "add", "desk", "--mcp", "x", "--env", "A=1"],
+            "--env",
+            "--server-env",
+        ),
+        (["task", "pull", "refund", "--revision", "3"], "--revision", "refund@REF"),
+        (["task", "pull", "refund", "--version", "1.0.0"], "--version", "refund@REF"),
+    ],
+)
+def test_removed_options_fail_and_name_the_replacement(
+    args: list[str],
+    old: str,
+    new: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    home: Path,
+) -> None:
+    project = write_project(tmp_path / "support-desk")
+    monkeypatch.chdir(project.root)
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 2
+    assert f"`{old}` was removed; " in result.stderr
+    assert new in result.stderr
 
 
 def test_version_prints_the_installed_release() -> None:
@@ -270,3 +318,4 @@ def test_plural_session_is_gone_and_points_to_checkpoints() -> None:
     assert result.exit_code == 2
     assert "`plural session` was removed" in result.output
     assert "plural trial checkpoint" in result.output
+    assert "plural trial export" in result.output

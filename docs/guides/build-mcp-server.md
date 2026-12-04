@@ -214,7 +214,7 @@ apps:
   file's tables are `<file>.<table>`. When the Environment and the Task both have a file
   with the same name, the tables are `environment_resources_<name>` and
   `task_resources_<name>`.
-- **Your own copy.** `plural app add support-desk --files-server --copy` copies the server into
+- **Your own copy.** `plural env app add support-desk --files-server --copy` copies the server into
   your Environment as `files_server.py`, to edit like your own, and points the App
   at `server: files_server.py:server`.
 :::

@@ -761,7 +761,7 @@ async def test_an_agent_that_declares_a_credential_needs_its_value(tmp_path: Pat
         agents=(AgentBinding(agent=agent),),
     )
     runner = JobRunner(spec, provider=FakeProvider("docker"), store=JobStore(tmp_path / "jobs"))
-    with pytest.raises(ExecutionFailure, match="plural credential set NAME"):
+    with pytest.raises(ExecutionFailure, match="plural secret set NAME --for agent"):
         await runner.run()
 
 

@@ -49,6 +49,19 @@ def renamed_attribute(old: str, new: str) -> Any:
     return property(get, doc=f"Renamed: use ``{new}``.")
 
 
+def removed_attribute(old: str, instead: str) -> Any:
+    """A property under ``old``, which was removed, that fails saying what to use instead.
+
+    Returns:
+        A property for the class body.
+    """
+
+    def get(self: Any) -> NoReturn:
+        raise AttributeError(f"{type(self).__name__}.{old} was removed; {instead}")
+
+    return property(get, doc=f"Removed: {instead}.")
+
+
 def module_getattr(module: str, renames: Mapping[str, str]) -> Callable[[str], NoReturn]:
     """A module ``__getattr__`` that names the replacement of each old name.
 
@@ -70,4 +83,10 @@ def module_getattr(module: str, renames: Mapping[str, str]) -> Callable[[str], N
     return __getattr__
 
 
-__all__ = ["module_getattr", "refuse_renamed_keys", "renamed", "renamed_attribute"]
+__all__ = [
+    "module_getattr",
+    "refuse_renamed_keys",
+    "removed_attribute",
+    "renamed",
+    "renamed_attribute",
+]

@@ -1,4 +1,4 @@
-"""Rewards on stored Trials: ``plural verifier try|apply`` and ``plural reward show|export``.
+"""Rewards on stored Trials: ``plural verifier try|apply`` and ``plural trial reward|export``.
 
 Rewards live in each Trial's ``rewards.jsonl`` ledger, beside the trajectory.
 ``plural verifier try`` runs a Verifier's hooks on stored Trials and prints what
@@ -16,6 +16,7 @@ from typing import Any
 
 import typer
 
+from plural.atif import episode_to_atif
 from plural.cli.common import (
     JSON_OPTION,
     counted,
@@ -30,7 +31,7 @@ from plural.cli.common import (
 from plural.errors import PluralError
 from plural.execution.replay import Replay, replay_verifier
 from plural.execution.store import JobStore
-from plural.jobs import TrialResult
+from plural.jobs import JobMode, TrialResult
 from plural.metrics import METRICS_FILE, store_metric_points
 from plural.project import ProjectError, Workspace
 from plural.project.runs import RUN_RECORD, find_local_trial, finished_local_job
@@ -41,13 +42,12 @@ from plural.rewards import (
     read_ledger,
     training_export,
 )
+from plural.transcript import episode_to_messages
 from plural.verifiers import DeterministicVerifier, StepTask
 
-rewards_app = typer.Typer(
-    help=(
-        "Show a Trial's rewards and export training data. Add rewards with `plural verifier apply`."
-    ),
-    no_args_is_help=True,
+NOT_TRAINING = (
+    "{what} is from an evaluation Job, which has no rewards. Rewards exist only in "
+    "training Jobs (JobSpec mode: train)."
 )
 
 
@@ -66,6 +66,15 @@ def _score(trial_dir: Path) -> float | None:
     if not path.is_file():
         return None
     return TrialResult.model_validate_json(path.read_text("utf-8")).score
+
+
+def _training(space: Workspace, trial_dir: Path) -> bool:
+    """Whether a stored Trial belongs to a training Job."""
+    try:
+        spec = JobStore(space.project.jobs_dir).load_spec(trial_dir.parent.parent.name)
+    except (OSError, ValueError):
+        return False
+    return spec.mode is JobMode.TRAIN
 
 
 def _trial_dirs(space: Workspace, trials: list[str], job: str | None) -> list[Path]:
@@ -174,6 +183,7 @@ def _replays(
             task=_step_task(space, trial_dir),
             trial_id=trial_dir.name,
             score=_score(trial_dir),
+            rewards=_training(space, trial_dir),
         )
         replays.append((trial_dir, artifacts, replay))
     return space, verifier, replays
@@ -207,8 +217,9 @@ def verifier_try(
 ) -> None:
     """Run a Verifier on stored Trials and print what it gives, without saving anything.
 
-    Its reward and measure run again on each recorded step, its hindsight on
-    the finished trajectory, and a Python check on the stored episode. Edit the Verifier and
+    Its measure runs again on each recorded step and a Python check on the
+    stored episode. On a training Job's Trials its reward runs on each step
+    too, and its hindsight on the finished trajectory. Edit the Verifier and
     run this again to see the difference; the Agent is not run.
     """
     _, verifier, replays = _replays(name, trial, job)
@@ -229,17 +240,18 @@ def verifier_try(
     def text() -> None:
         for trial_dir, _, replay in replays:
             summary = _summary(replay)
-            score = "" if summary["score"] is None else f"score {summary['score']:g}, "
-            typer.echo(
-                f"{trial_dir.name}: {score}{counted(summary['step_rewards'], 'step reward')} "
-                f"totalling {summary['step_total']:+g}"
-                + (
-                    f", {summary['hindsight_rewards']} hindsight totalling "
-                    f"{summary['hindsight_total']:+g}"
-                    if replay.rewards and summary["hindsight_rewards"]
-                    else ""
+            parts = [] if summary["score"] is None else [f"score {summary['score']:g}"]
+            if replay.rewards:
+                parts.append(
+                    f"{counted(summary['step_rewards'], 'step reward')} totalling "
+                    f"{summary['step_total']:+g}"
                 )
-            )
+            if summary["hindsight_rewards"]:
+                parts.append(
+                    f"{summary['hindsight_rewards']} hindsight totalling "
+                    f"{summary['hindsight_total']:+g}"
+                )
+            typer.echo(f"{trial_dir.name}: {', '.join(parts) or 'no score'}")
             for item in replay.rewards:
                 typer.echo(
                     f"  {item.target.kind:<5} {item.target.event_id:<6} {item.value:+.3f}  "
@@ -267,10 +279,11 @@ def verifier_apply(
     job: str | None = typer.Option(None, "--job", help="Every Trial of this local Job."),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Run a Verifier on stored Trials, add its rewards, and store its metric points.
+    """Run a Verifier on stored Trials, store its metric points, and add its rewards.
 
-    Records are kept under the Verifier's name and version. A Trial that already
-    has rewards from this version is left as it is: bump the Verifier's version
+    Rewards are added only to a training Job's Trials. Records are kept under
+    the Verifier's name and version. A Trial that already has rewards from
+    this version is left as it is: bump the Verifier's version
     when its logic changes, so an export can choose which labels to use. Running
     metric points from ``measure`` replace the Verifier's earlier points in the
     Trial's metric series, unless this version's are already there. The Trial's
@@ -297,6 +310,7 @@ def verifier_apply(
         applied.append(
             {
                 "trial_id": trial_dir.name,
+                "training": _training(space, trial_dir),
                 "records": len(records),
                 "new_records": added,
                 "metric_points": points,
@@ -328,10 +342,12 @@ def verifier_apply(
                 if item["metric_points"]
                 else ""
             )
-            typer.echo(
-                f"{item['trial_id']}: added {counted(item['new_records'], 'reward')}"
-                f"{points}{skipped}"
+            added = (
+                f"added {counted(item['new_records'], 'reward')}"
+                if item["training"]
+                else "evaluation Trial, no rewards"
             )
+            typer.echo(f"{item['trial_id']}: {added}{points}{skipped}")
             for message in item["problems"]:
                 note(message)
         if any(item["skipped"] for item in applied):
@@ -346,14 +362,16 @@ def verifier_apply(
     emit(payload, as_json=as_json, text=text)
 
 
-@rewards_app.command("show")
 @handled
-def rewards_show(
-    trial_id: str = typer.Argument(help="A local Trial id."),
+def trial_reward(
+    trial_id: str = typer.Argument(help="A local Trial id, from a training Job."),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """List a Trial's reward ledger."""
-    _, trial_dir = find_local_trial(workspace(), trial_id)
+    """List a training Job Trial's reward ledger."""
+    space = workspace()
+    _, trial_dir = find_local_trial(space, trial_id)
+    if not _training(space, trial_dir):
+        raise ProjectError(NOT_TRAINING.format(what=f"Trial {trial_id}"))
     records = read_ledger(_latest_artifacts(trial_dir) / LEDGER_FILE)
     payload = [item.model_dump(mode="json") for item in records]
 
@@ -380,11 +398,13 @@ def _verifier_choice(values: list[str]) -> dict[str, str | None] | None:
     return chosen
 
 
-@rewards_app.command("export")
 @handled
-def rewards_export(
-    trial: list[str] = typer.Option([], "--trial", help="A local Trial id. Repeatable."),
-    job: str | None = typer.Option(None, "--job", help="Every Trial of this local Job."),
+def job_export(
+    job: str = typer.Argument(help="A local training Job's id."),
+    rewards: bool = typer.Option(
+        False, "--rewards", help="Export its rewards as training records. Required."
+    ),
+    trial: list[str] = typer.Option([], "--trial", help="Only this Trial of the Job. Repeatable."),
     verifier: list[str] = typer.Option(
         [], "--verifier", help="Use only this verifier, as name or name@version. Repeatable."
     ),
@@ -394,12 +414,22 @@ def rewards_export(
     ),
     out: Path = typer.Option(Path("training.jsonl"), "--out", help="Where to write JSONL."),
 ) -> None:
-    """Write one training record per Trial: model turns with TITO tokens and their rewards."""
+    """Write one training record per Trial of a training Job: model turns, TITO tokens, rewards."""
+    if not rewards:
+        raise ProjectError("Say what to export: --rewards, the only export a Job has.")
     if aggregate not in {"sum", "mean", "last"}:
         raise ProjectError("--aggregate must be sum, mean, or last.")
     space = workspace()
+    trial_dirs = _trial_dirs(space, [], job)
+    if trial_dirs and not _training(space, trial_dirs[0]):
+        raise ProjectError(NOT_TRAINING.format(what=f"Job {job}"))
+    if trial:
+        missing = sorted(set(trial) - {item.name for item in trial_dirs})
+        if missing:
+            raise ProjectError(f"Job {job} has no Trial {', '.join(missing)}.")
+        trial_dirs = [item for item in trial_dirs if item.name in trial]
     lines = []
-    for trial_dir in _trial_dirs(space, trial, job):
+    for trial_dir in trial_dirs:
         artifacts = _latest_artifacts(trial_dir)
         ledger: list[RewardRecord] = read_ledger(artifacts / LEDGER_FILE)
         exported = training_export(
@@ -421,4 +451,53 @@ def rewards_export(
     typer.echo(f"Wrote {counted(len(lines), 'Trial')} to {out}.")
 
 
-__all__ = ["rewards_app"]
+@handled
+def trial_export(
+    trial_id: str = typer.Argument(help="A local Trial id."),
+    format_: str = typer.Option(
+        ..., "--format", help="atif: an ATIF trajectory. chat: an OpenAI chat transcript."
+    ),
+    out: Path | None = typer.Option(None, "--out", help="Where to write it. Default: stdout."),
+) -> None:
+    """Export a Trial's record as an ATIF trajectory or a chat transcript.
+
+    Both are built from the Trial's episode record, the one the run kept.
+    """
+    if format_ not in {"atif", "chat"}:
+        raise ProjectError(f"--format takes atif or chat, not {format_!r}.")
+    space = workspace()
+    job_id, trial_dir = find_local_trial(space, trial_id)
+    artifacts = _latest_artifacts(trial_dir)
+    records = _read_jsonl(artifacts / "episode.jsonl")
+    if not records:
+        raise ProjectError(f"Trial {trial_id} recorded no episode to export.")
+    if format_ == "chat":
+        document = episode_to_messages(records)
+    else:
+        result = TrialResult.model_validate_json((trial_dir / "result.json").read_text("utf-8"))
+        receipt = result.receipt
+        spec = JobStore(space.project.jobs_dir).load_spec(job_id)
+        agent = next(
+            (item for item in spec.agents if item.content_hash == receipt.agent_digest),
+            spec.agents[0] if spec.agents else None,
+        )
+        document = episode_to_atif(
+            records,
+            agent_name=agent.name if agent else "agent",
+            agent_version=agent.agent.revision if agent else "unknown",
+            model_name=receipt.model.catalog_model_id,
+            session_id=trial_id,
+            trajectory_id=f"{job_id}:{trial_id}:{receipt.execution_id}",
+            extra={
+                "plural": {"job_id": job_id, "trial_id": trial_id, "task": receipt.task_pin.name}
+            },
+        )
+    text = json.dumps(document, indent=2, sort_keys=True, default=str) + "\n"
+    if out is None:
+        typer.echo(text, nl=False)
+        return
+    out.write_text(text, encoding="utf-8")
+    typer.echo(f"Wrote Trial {trial_id} as {format_} to {out}.", err=True)
+
+
+__all__ = ["job_export", "trial_export", "trial_reward", "verifier_apply", "verifier_try"]

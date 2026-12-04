@@ -93,8 +93,8 @@ hold:
   It is what a Verifier reads as `episode.apps`.
 - `observation.json` is the last thing an action returned, and `view.json` is the
   final display view.
-- `rewards.jsonl` is the reward ledger: one line per reward, each tied to the step,
-  turn, or span it credits. See [Training and RL](training.md).
+- `rewards.jsonl`, only in a training Job, is the reward ledger: one line per reward,
+  each tied to the step, turn, or span it credits. See [Training and RL](training.md).
 
 A Harness that returns its own trajectory events also gets `trajectory.jsonl`, and
 anything else the Agent writes is captured beside them. Verifier scores and

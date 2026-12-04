@@ -1,8 +1,9 @@
-"""``plural external``: register an agent that runs elsewhere, and trace it to Plural.
+"""An agent that runs elsewhere: its ``plural-agent.yaml``, registered and traced to Plural.
 
-Run these in the agent's own repository. ``init`` writes ``plural-agent.yaml``,
-``register`` adds the Agent to Plural from it, and ``check`` confirms that the
-config, the keys, and the service all work before a Job relies on them.
+Run these in the agent's own repository. ``plural agent init NAME --config``
+writes ``plural-agent.yaml``, ``plural agent register`` adds the Agent to
+Plural from it, and ``plural agent check`` confirms that the config, the keys,
+and the service all work before a Job relies on them.
 """
 
 from __future__ import annotations
@@ -22,18 +23,6 @@ from plural.external.config import CONFIG_FILE, AgentConfig, render_template
 from plural.hosted import Client
 from plural.project import ProjectError
 
-external_app = typer.Typer(
-    help=(
-        "Register an agent that runs as its own service, and trace its runs to Plural.\n\n"
-        "In the agent's repository, `plural external init` writes plural-agent.yaml. Edit "
-        "it, then `plural external register` adds the Agent to Plural, and `plural "
-        "external check` confirms the keys and the service work. In the agent's code, "
-        "`plural.external.Tracer` and the adapters for OpenTelemetry, LangChain, and the "
-        "OpenAI Agents SDK trace each run."
-    ),
-    no_args_is_help=True,
-)
-
 CONFIG_OPTION = typer.Option(
     None, "--config", "-c", help=f"The config file. Defaults to ./{CONFIG_FILE}."
 )
@@ -52,19 +41,14 @@ def _client(config: AgentConfig) -> Client:
     return signed_in(session()).client(project=config.plural.project)
 
 
-@external_app.command("init")
-@handled
-def init(
-    name: str = typer.Argument(..., help="The Agent's name in Plural."),
-    version: str = typer.Option("0.1.0", "--version", help="Your release label."),
-    model: str = typer.Option("", "--model", help="The label runs report as their model."),
-    url: str | None = typer.Option(
-        None, "--url", help="Where Plural Jobs send episodes, over https."
-    ),
-    path: Path = typer.Option(Path(CONFIG_FILE), "--path", help="Where to write the file."),
-    force: bool = typer.Option(False, "--force", help="Replace an existing file."),
+def write_config(
+    name: str, *, version: str, model: str, url: str | None, path: Path, force: bool
 ) -> None:
-    """Write a plural-agent.yaml with every field explained."""
+    """Write a plural-agent.yaml with every field explained, and say what comes next.
+
+    Raises:
+        ProjectError: When the file exists and ``force`` is not set.
+    """
     if path.exists() and not force:
         raise ProjectError(f"{path} exists. Pass --force to replace it.")
     text = render_template(name=name, version=version, model=model, url=url)
@@ -81,17 +65,19 @@ def init(
             "Make a signing key with `plural agent key`. Export it here as "
             f"PLURAL_SIGNING_KEY; the project that runs Jobs keeps it as "
             f"{config.agent.signing_key}.",
-            "`plural external register`, then `plural external check`.",
+            "`plural agent register`, then `plural agent check`.",
         ]
     typer.echo("Next:")
     for number, step in enumerate(steps, start=1):
         typer.echo(f"  {number}. {step}")
 
 
-@external_app.command("register")
 @handled
-def register(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION) -> None:
-    """Add the Agent to Plural, or a new revision when its url or version changed."""
+def agent_register(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION) -> None:
+    """Add the Agent in plural-agent.yaml to Plural, or a new revision when it changed.
+
+    Run it in the agent's own repository, after `plural agent init NAME --config`.
+    """
     from plural.agents import Agent, ExternalAgent
 
     config = _load(config_path)
@@ -130,10 +116,9 @@ def register(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTI
     emit(payload, as_json=as_json, text=text)
 
 
-@external_app.command("check")
 @handled
-def check(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION) -> None:
-    """Check the config, the API key, the Agent's registration, and a signed ping."""
+def agent_check(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION) -> None:
+    """Check plural-agent.yaml, the API key, the Agent's registration, and a signed ping."""
     from plural.external.client import KEY_VARIABLE, ping
     from plural.hosted.api import slugify
 
@@ -156,7 +141,7 @@ def check(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION)
                     "ok": found is not None,
                     "detail": f"Agent {found['id']}"
                     if found
-                    else "not yet; run `plural external register`",
+                    else "not yet; run `plural agent register`",
                 }
             )
     if config.agent.url:
@@ -198,4 +183,4 @@ def check(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION)
         raise typer.Exit(1)
 
 
-__all__ = ["external_app"]
+__all__ = ["agent_check", "agent_register", "write_config"]

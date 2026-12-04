@@ -201,8 +201,12 @@ HOST_READABLE = 0o644
 copied them, before the Harness starts."""
 
 
-def reward_hook_files(task: TaskDefinition) -> tuple[list[dict[str, Any]], list[FileUpload]]:
+def reward_hook_files(
+    task: TaskDefinition, *, rewards: bool = False
+) -> tuple[list[dict[str, Any]], list[FileUpload]]:
     """The Task's ``reward`` and ``measure`` hooks, and their source, for the App host to import.
+
+    Without ``rewards``, as in an evaluation Job, only the ``measure`` hooks go.
 
     A project Verifier ships its whole folder; a function defined elsewhere
     ships the one file it is defined in. The files are staged only until the
@@ -226,7 +230,7 @@ def reward_hook_files(task: TaskDefinition) -> tuple[list[dict[str, Any]], list[
                 ("reward", verifier.reward, verifier.reward_fn, verifier.reward_ref),
                 ("measure", verifier.measure, verifier.measure_fn, verifier.measure_ref),
             )
-            if declared is not None
+            if declared is not None and (rewards or kind == "measure")
         ]
         if not hooks:
             continue
@@ -338,8 +342,10 @@ def app_private_files(environment: EnvironmentDefinition) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def host_files(task: TaskDefinition) -> tuple[FileUpload, ...]:
-    """The files the App host reads: the Environment, the Task, and its ``reward`` hooks.
+def host_files(task: TaskDefinition, *, rewards: bool = False) -> tuple[FileUpload, ...]:
+    """The files the App host reads: the Environment, the Task, and its Verifier hooks.
+
+    ``reward`` hooks go only with ``rewards``, which only a training Job sets.
 
     The Task's initial State never lands here: it would sit in the shared
     workspace where the Harness could read it, so a Job sends it to the host
@@ -350,7 +356,7 @@ def host_files(task: TaskDefinition) -> tuple[FileUpload, ...]:
         Uploads relative to the Environment workspace.
     """
     environment = task.environment
-    verifiers, sources = reward_hook_files(task)
+    verifiers, sources = reward_hook_files(task, rewards=rewards)
     task_file = {
         "task": {"name": task.task_id, "metadata": task.metadata},
         "verifiers": verifiers,

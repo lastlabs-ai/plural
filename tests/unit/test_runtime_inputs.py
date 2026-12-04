@@ -196,7 +196,10 @@ def test_trial_stages_resources_and_the_app_host_reads_initial_state_by_app():
     )
     assert staged["/workspace/resources"]["task-resources/ticket.txt"] == b"case"
     assert "/workspace/environment" not in staged
-    files = {item.path: item.data for item in host_files(task)}
+    # An evaluation Job stages no reward hook; a training Job does.
+    evaluation = {item.path: item.data for item in host_files(task)}
+    assert json.loads(evaluation[".plural/apps/task.json"])["verifiers"] == []
+    files = {item.path: item.data for item in host_files(task, rewards=True)}
     # The hidden initial State and answer key are not in the shared file; they go to
     # the host on stdin.
     assert json.loads(files[".plural/apps/task.json"]) == {

@@ -118,11 +118,11 @@ The score is the only thing Plural ranks on.
 :::details Rewards, for training
 A deterministic Verifier can also hand out **rewards**: small bits of credit after
 each action ("that guess found two new letters"), or once the episode is over. Plural
-records them in each Trial's reward ledger, so you can train a model on its own
-attempts.
+runs them only in training Jobs, and records them in each Trial's reward ledger, so
+you can train a model on its own attempts.
 
-Rewards and scores stay separate. A reward never changes a score unless the Verifier
-says so with `check: total_reward`. The Agent never sees either. Apps never give
+Rewards and scores stay separate. A reward never changes a score, and the Agent never
+sees either. Apps never give
 rewards; they only hold the facts a Verifier reads.
 :::
 
