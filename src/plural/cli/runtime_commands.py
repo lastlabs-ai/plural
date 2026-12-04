@@ -128,7 +128,7 @@ def _project_client() -> tuple[Client, str]:
         name = space.project.name
         raise ProjectError(
             f"This directory is project {name!r}, which is not registered, and your "
-            f"scope selects project {selected!r}. Run `plural project init {name} --push` "
+            f"scope selects project {selected!r}. Run `plural init {name} --push` "
             f"to register it, or run this outside the directory to use {selected!r}."
         )
     if selected:

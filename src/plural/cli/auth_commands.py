@@ -25,11 +25,11 @@ from plural.auth import (
 )
 from plural.cli.common import (
     JSON_OPTION,
-    deprecated,
     details,
     emit,
     handled,
     note,
+    removed,
     session,
     signed_in,
     success,
@@ -173,14 +173,14 @@ def scope(
     the service before it is saved, and a failed check leaves the previous
     scope in place.
     """
-    if target not in {None, "."}:
+    if target == ".":
+        removed("plural auth scope .", "use `plural auth scope --account`")
+    if target is not None:
         raise ProjectError(
             f"Unexpected argument {target!r}. Use `plural auth scope --account` for account "
             "scope or `plural auth scope --project <name>`."
         )
-    if target == ".":
-        deprecated("plural auth scope .", "plural auth scope --account")
-    to_account = target == "." or account
+    to_account = account
     if to_account and project:
         raise ProjectError("Choose account scope or --project, not both.")
     current = session()
@@ -211,7 +211,7 @@ def scope(
                 f"No project named {project!r} is available to you"
                 + (f" in account {account_slug!r}" if account_slug else "")
                 + ". To create it from a local project, run "
-                f"`plural project init {project} --push` in its directory."
+                f"`plural init {project} --push` in its directory."
             )
         if restriction.project_id and restriction.project_id != found["id"]:
             raise ProjectError(

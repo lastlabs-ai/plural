@@ -1,4 +1,4 @@
-"""`plural auth` scope selection and `plural project init --push` registration."""
+"""`plural auth` scope selection and `plural init --push` registration."""
 
 from __future__ import annotations
 
@@ -81,11 +81,11 @@ def test_project_scope_is_validated_before_it_is_saved(fake: FakeHosted, home: P
     before = (home / "config.toml").read_text()
     code, output = cli("auth", "scope", "-p", "missing")
     assert code == 1
-    assert "plural project init missing --push" in output
+    assert "plural init missing --push" in output
     assert scope()["project"] == "support-desk"
     assert (home / "config.toml").read_text() == before
 
-    code, output = cli("auth", "scope", ".")
+    code, output = cli("auth", "scope", "--account")
     assert code == 0, output
     assert scope()["scope"] == "account"
     assert cli("auth", "scope", "--project", "support-desk")[0] == 0
@@ -146,11 +146,11 @@ def test_scope_never_widens_a_project_limited_key(fake: FakeHosted) -> None:
     login("restricted")
 
     assert cli("auth", "scope", "-p", "support-desk")[0] == 0
-    for args in (("auth", "scope", "."), ("auth", "scope", "-p", "other")):
+    for args in (("auth", "scope", "--account"), ("auth", "scope", "-p", "other")):
         code, output = cli(*args)
         assert code == 1
         assert scope()["project"] == "support-desk"
-    code, output = cli("auth", "scope", ".")
+    code, output = cli("auth", "scope", "--account")
     assert "limited to one project" in output
     code, output = cli("auth", "status", "--json")
     assert code == 0, output
@@ -158,7 +158,7 @@ def test_scope_never_widens_a_project_limited_key(fake: FakeHosted) -> None:
 
 
 def test_project_init_works_offline(fake: FakeHosted, tmp_path: Path) -> None:
-    code, output = cli("project", "init", "support-desk")
+    code, output = cli("init", "support-desk")
     assert code == 0, output
     root = tmp_path / "support-desk"
     for name in ("project.yaml", "pyproject.toml", "README.md"):
@@ -171,7 +171,7 @@ def test_project_init_push_creates_a_private_project_and_selects_it(
     fake: FakeHosted, tmp_path: Path
 ) -> None:
     login()
-    code, output = cli("project", "init", "support-desk", "--push")
+    code, output = cli("init", "support-desk", "--push")
     assert code == 0, output
     assert "(private)" in output
     [record] = fake.projects.values()
@@ -192,14 +192,14 @@ def test_project_init_push_registers_an_existing_project_without_overwriting(
     login()
     monkeypatch.chdir(project.root / "tasks")
 
-    code, output = cli("project", "init", "support-desk", "--push")
+    code, output = cli("init", "support-desk", "--push")
     assert code == 1
     assert "leaving its files as they are" in output
     assert "--connect" in output
     assert list(fake.projects) == [existing["id"]]
     assert project.read_binding() is None
 
-    code, output = cli("project", "init", "support-desk", "--push", "--connect")
+    code, output = cli("init", "support-desk", "--push", "--connect")
     assert code == 0, output
     assert list(fake.projects) == [existing["id"]]
     assert (project.root / "README.md").read_text() == readme
@@ -207,10 +207,10 @@ def test_project_init_push_registers_an_existing_project_without_overwriting(
     assert binding is not None and binding.project_id == existing["id"]
 
     creates = len(fake.writes)
-    assert cli("project", "init", "support-desk", "--push")[0] == 0
+    assert cli("init", "support-desk", "--push")[0] == 0
     assert len(fake.writes) == creates
 
-    code, output = cli("project", "init", "other")
+    code, output = cli("init", "other")
     assert code == 1
     assert "cannot be nested" in output
 
@@ -219,7 +219,7 @@ def test_a_project_limited_key_cannot_create_projects(fake: FakeHosted, tmp_path
     mine = fake.add_project("support-desk")
     fake.keys["restricted"].project_id = mine["id"]
     login("restricted")
-    code, output = cli("project", "init", "new-project", "--push")
+    code, output = cli("init", "new-project", "--push")
     assert code == 1
     assert "cannot create projects" in output
     assert len(fake.projects) == 1

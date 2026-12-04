@@ -75,7 +75,7 @@ contestants.
   [Checkpoints and forks](../running/forks.md).
 - Receipts, artifacts, logs, and redaction:
   [Artifacts and evidence](../running/artifacts.md).
-- `plural review list` and `review submit`: [Reviews](../running/reviews.md).
+- `plural trial review list` and `review submit`: [Reviews](../running/reviews.md).
 - Train mode and exact token capture: [Training and RL](../running/training.md).
 
 ## Traces, datasets, and export
@@ -96,7 +96,7 @@ contestants.
 Pushing saves a private copy of your work, so your team can see it and every recorded
 run in the web app. Nothing you push is public.
 
-- `plural project init --push`, `plural project push`, `plural <kind> push` and `pull`, `--with-deps`,
+- `plural init --push`, `plural project push`, `plural <kind> push` and `pull`, `--with-deps`,
   `.pluralignore`, and `plural.lock`:
   [Push and pull](../guides/studio-sync.md).
 - `plural job record`, which records a finished local Job in the hosted project:
@@ -114,10 +114,10 @@ plural <env|task|verifier|harness|agent|benchmark> init|validate|push|pull|show|
 ```
 
 `plural benchmark add` and `remove` edit a Benchmark's Task list, and
-`plural app add|list|remove` edits an Environment's Apps. The other groups are
-`plural run`, `plural job`, `plural trial`, `plural review`, `plural reward`,
-`plural model`, `plural runtime`, `plural secret`, `plural credential`,
-`plural project`, and `plural auth`.
+`plural env app add|list|remove` edits an Environment's Apps. The other groups are
+`plural init`, `plural run`, `plural job`, `plural trial`, `plural model`, and
+`plural auth`. `plural --help-all` also lists `plural project`, `plural secret`, and
+`plural runtime`.
 
 ## Reference and operations
 

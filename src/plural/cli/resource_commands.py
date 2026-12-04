@@ -22,12 +22,12 @@ from plural.cli.common import (
     REF_HELP,
     bump_option,
     counted,
-    deprecated,
     emit,
     handled,
     muted,
     project_client,
     relative,
+    removed,
     rows,
     session,
     success,
@@ -258,7 +258,7 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
                     if credential["source"] == "account"
                     else "set in your shell"
                     if credential["source"] == "shell"
-                    else f"NOT SET: run `plural credential set {credential['name']}`"
+                    else f"NOT SET: run `plural secret set {credential['name']} --for agent`"
                 )
                 typer.echo(f"  credential {credential['name']} ({scopes}): {status}")
             if kind is ENVIRONMENT:
@@ -442,9 +442,9 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
         Name a retained revision as NAME@REF.
         """
         if revision or version:
-            deprecated("--revision" if revision else "--version", f"{name or 'NAME'}@REF")
+            removed("--revision" if revision else "--version", f"use {name or 'NAME'}@REF")
         space = workspace()
-        ref, selector = _versioned_ref(space, kind, name, revision or version)
+        ref, selector = _versioned_ref(space, kind, name)
         client, binding = project_client(space, session())
         steps = pull(
             space,
@@ -509,7 +509,7 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
         if local and hosted:
             raise ProjectError("Choose --local or --hosted, not both.")
         space = workspace()
-        ref, version = _versioned_ref(space, kind, name, None)
+        ref, version = _versioned_ref(space, kind, name)
         if version is not None and not hosted and holds_version(space, ref, version):
             held = _local_payload(space, space.load(ref))
             emit(held, as_json=as_json, text=lambda: _print_local(held))
@@ -943,12 +943,42 @@ def _init_command(app: typer.Typer, kind: ResourceKind) -> None:
                 help="The https URL of an agent service of your own, which the Job calls "
                 "for each episode instead of running a Harness.",
             ),
+            config: bool = typer.Option(
+                False,
+                "--config",
+                help="Write ./plural-agent.yaml for an agent that runs as its own service, "
+                "in that agent's repository, instead of creating a saved Agent here.",
+            ),
+            version: str | None = typer.Option(
+                None, "--version", help="With --config: your release label. Default 0.1.0."
+            ),
+            force: bool = typer.Option(
+                False, "--force", help="With --config: replace an existing plural-agent.yaml."
+            ),
         ) -> None:
             """Create a saved Agent: a model, instructions, and an optional Harness.
 
             With --external, the Agent is a service you run elsewhere; --model is
-            then the label it reports, such as acme/takeoff-v3.
+            then the label it reports, such as acme/takeoff-v3. With --config, write
+            that service's plural-agent.yaml instead, then `plural agent register`.
             """
+            if config:
+                from plural.cli.external_commands import write_config
+                from plural.external.config import CONFIG_FILE
+
+                if harness:
+                    raise ProjectError("An external Agent runs no Harness; drop --harness.")
+                write_config(
+                    name,
+                    version=version or "0.1.0",
+                    model=model or "",
+                    url=external,
+                    path=Path(CONFIG_FILE),
+                    force=force,
+                )
+                return
+            if version or force:
+                raise ProjectError("--version and --force go with --config.")
             if external:
                 if harness:
                     raise ProjectError("An external Agent runs no Harness; drop --harness.")
@@ -1251,18 +1281,12 @@ def _example_name(space: Workspace, kind: ResourceKind) -> str:
 
 
 def _versioned_ref(
-    space: Workspace, kind: ResourceKind, name: str | None, version: str | None
+    space: Workspace, kind: ResourceKind, name: str | None
 ) -> tuple[ResourceRef, str | None]:
-    """Resolve ``name`` or ``name@REF``; a deprecated ``--revision`` must agree with ``@``.
-
-    Raises:
-        ProjectError: When ``@`` and ``--revision`` name different revisions.
-    """
+    """Resolve ``name`` or ``name@REF`` to the resource and the pinned revision, if any."""
     if name is None or "@" not in name:
-        return _ref(space, kind, name, must_exist=False), version
+        return _ref(space, kind, name, must_exist=False), None
     bare, pinned = split_version(name, kind.label)
-    if version is not None and version != pinned:
-        raise ProjectError(f"{name} and --revision {version} name different revisions.")
     return ResourceRef(kind.name, bare), pinned
 
 

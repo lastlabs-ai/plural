@@ -29,13 +29,13 @@ from plural.auth import Session
 from plural.cli.common import (
     JSON_OPTION,
     REF_HELP,
-    alias,
     counted,
-    deprecated,
     emit,
     handled,
     project_client,
     relative,
+    removed,
+    removed_command,
     rows,
     session,
     signed_in,
@@ -105,8 +105,10 @@ from plural.sandbox import DaytonaProvider, default_registry
 from plural.sandbox.catalog import runtime_provider
 from plural.sandbox.hosted_daytona import HostedDaytonaAdapter
 
-job_app = typer.Typer(help="List, inspect, and rerun Jobs.", no_args_is_help=True)
-trial_app = typer.Typer(help="Inspect, rerun, checkpoint, and fork Trials.", no_args_is_help=True)
+job_app = typer.Typer(help="List, inspect, rerun, and export Jobs.", no_args_is_help=True)
+trial_app = typer.Typer(
+    help="Inspect, rerun, checkpoint, fork, review, and export Trials.", no_args_is_help=True
+)
 review_app = typer.Typer(help="List and submit human reviews.", no_args_is_help=True)
 
 HOSTED_RUNS = (
@@ -863,7 +865,7 @@ def job_record(
     emit(payload, as_json=as_json, text=text)
 
 
-job_app.command("push", hidden=True)(alias(job_record, "plural job push", "plural job record"))
+removed_command(job_app, "push", "plural job push", "use `plural job record`")
 
 
 @job_app.command("rerun")
@@ -1575,8 +1577,8 @@ def _stale_gateway(space: Workspace, current: Session, environ: dict[str, str]) 
 
 def _recording(record: bool, track: bool) -> bool:
     if track:
-        deprecated("--track", "--record")
-    return record or track
+        removed("--track", "use --record")
+    return record
 
 
 def _credit_watch(

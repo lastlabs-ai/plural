@@ -185,9 +185,9 @@ for event in store.events(job.plan.job_id):
 root, that is where `plural run` records local Jobs.
 
 Human review happens in the CLI. If a Task uses a human grader, its Trials wait for a
-person's score: list them with `plural review list`, and record a score with
-`plural review submit`, passing one `--score criterion=value` per criterion.
-`plural review list` does not expose the full contracted evidence view; see
+person's score: list them with `plural trial review list`, and record a score with
+`plural trial review submit`, passing one `--score criterion=value` per criterion.
+`plural trial review list` does not expose the full contracted evidence view; see
 [Reviews](../running/reviews.md).
 
 ## Save a new revision

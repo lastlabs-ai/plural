@@ -23,9 +23,9 @@ accurate?"
 ## Why it matters
 
 The score is the only thing Plural ranks on. A Benchmark's leaderboard is built from
-Verifier scores, so the Verifier decides what "good" means for your work. Step rewards
-are recorded separately, in the Trial's reward ledger, and count toward a score only if
-you [make the reward the score](#make-the-reward-the-score).
+Verifier scores, so the Verifier decides what "good" means for your work. Step rewards,
+for training, are recorded separately, in a training Trial's reward ledger, and never
+count toward a score.
 
 Verifiers belong to Tasks, not to Environments or Apps. The same Environment can
 serve Tasks that want different things, and one Verifier can read every App in the
@@ -280,7 +280,8 @@ is shown after `plural run`, in `plural trial show`, and on the Trial in the web
 Fix the function, then replay it on those Trials with
 [`plural verifier apply`](#try-a-verifier-on-stored-trials).
 
-Each reward is written to the Trial's reward ledger, `rewards.jsonl`, with the
+A `reward` function runs only in a training Job; an evaluation runs none and keeps no
+rewards. Each reward is written to the Trial's reward ledger, `rewards.jsonl`, with the
 Verifier's name and version and the step it credits. The Agent never sees it: only an
 action's observation reaches the model. The `reward` function runs inside the App
 host, as its own OS user on Docker and Daytona, so the Agent's Harness can't read its
@@ -349,34 +350,6 @@ observation, reward, terminated, truncated, info = environment.step("categorize"
 ```
 
 `reward` is the step's total, and `info["rewards"]` lists each Verifier's part.
-
-### Make the reward the score
-
-Sometimes the reward is the score you want: a game's points, or the total progress
-over an attempt. Set `check` to the built-in `total_reward`, and the Verifier scores
-each attempt by the sum of its own `reward` values:
-
-```yaml
-check: total_reward
-reward: verify.py:progress
-```
-
-```python
-from plural import DeterministicVerifier
-from plural.verifiers import total_reward
-
-DeterministicVerifier(name="progress", check=total_reward, reward=progress)
-```
-
-Only this Verifier's step rewards count, not those of other Verifiers on the Task or
-any hindsight credit. `total_reward` needs a `reward` function. Without it, the
-score would always be 0.
-
-The App and its Environment decide the **horizon** the reward sums over, by when the
-episode ends: `terminated()` on an App, or the Environment's limits. The same `reward`
-function scores a short episode or a long one, so an Agent playing one poker hand and an
-Agent playing a whole match are each scored by the points earned over their own episode.
-Choose the horizon in the Environment and Task; the Verifier does not change.
 
 ### Declare metrics
 
@@ -664,14 +637,14 @@ Once the attempt has run and the automatic Verifiers have scored it, the Trial w
 in `awaiting_review`. A reviewer reads the evidence and submits a score:
 
 ```bash
-plural review list
-plural review submit TRIAL_ID \
+plural trial review list
+plural trial review submit TRIAL_ID \
   --verifier customer-review \
   --score 2 \
   --feedback "Accurate next steps and no unsupported promises."
 ```
 
-Replace `TRIAL_ID` with a Trial from `plural review list`. When every human Verifier on
+Replace `TRIAL_ID` with a Trial from `plural trial review list`. When every human Verifier on
 the Trial has a review, the Trial finishes with its combined score.
 
 The precise rules:
@@ -679,7 +652,7 @@ The precise rules:
 - Submissions are append-only. Once recorded, a review can't be edited or replaced.
 - A bare `--score` value works for a one-criterion rubric like this one. Otherwise,
   repeat `--score criterion=value` once for each criterion.
-- For hosted review assignments, run `plural review list --hosted`, then submit with
+- For hosted review assignments, run `plural trial review list --hosted`, then submit with
   the assignment id and `--hosted`.
 
 You can also find hosted reviews in the web app under Reviews. Evidence access and
@@ -723,7 +696,7 @@ For power users who need the exact arithmetic:
   over its range, and the Verifier's score is their mean weighted by each criterion's
   `weight`.
 - Each Verifier's `weight` then sets its share of the Trial's weighted score.
-- Only `check` counts. Step rewards reach a score only through `check: total_reward`.
+- Only `check` counts. Rewards never reach a score.
 
 Look at the individual scores as well as the total. A high subjective score should not
 hide a failed exact check.

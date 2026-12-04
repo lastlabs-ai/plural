@@ -214,11 +214,10 @@ def chips_won(step):
     return {winner: pot, step.seat: -pot}
 ```
 
-Each reward is recorded in the Trial's reward ledger with its `seat`. A `check` reads
-`episode.seats`, each step's `seat` in `episode.trajectory`, and `episode.seat_rewards`,
-this Verifier's rewards for each seat. It returns each seat's score in
+In a training Job, each reward is recorded in the Trial's reward ledger with its
+`seat`. A `check` reads `episode.seats` and each step's `seat` in
+`episode.trajectory`, never rewards. It returns each seat's score in
 `VerifierOutput.seats`, and the episode's own `score`, such as their mean.
-`check: total_reward` does this for you: each seat scores the total of its own rewards.
 
 A Verifier that scores no seats, such as one for a cooperative Task, gives every seat
 the episode's score. A Verifier that scores a seat the party does not have fails the

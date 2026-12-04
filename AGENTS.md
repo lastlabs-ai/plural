@@ -39,7 +39,7 @@ The core vocabulary (Task, Verifier, score, reward, App, Environment, Harness, A
 Benchmark, Job, Trial) is defined in `docs/reference/glossary.md`. Two distinctions are
 load-bearing everywhere: a **score** is what a Verifier's `check` produces and the only
 thing a Benchmark ranks on, and a **reward** is credit on one step of a trajectory,
-recorded in the reward ledger, which reaches a score only through `check: total_reward`.
+recorded in a training Job's reward ledger, which never reaches a score.
 Nothing a Verifier computes, and no State or answer key, may reach the Agent or its
 Harness.
 

@@ -206,7 +206,7 @@ class Project:
             raise ProjectError(
                 f"{where} is not inside a Plural project.\n"
                 "Run this command inside a project directory, or create one with "
-                "`plural project init <project-name>`."
+                "`plural init <project-name>`."
             )
         return cls.at(root)
 
@@ -364,7 +364,7 @@ class Project:
             return ProjectBinding.model_validate_json(self.binding_path.read_text("utf-8"))
         except (OSError, ValidationError) as exc:
             raise ProjectError(
-                f"{self.binding_path} is invalid. Run `plural project init {self.name} --push` "
+                f"{self.binding_path} is invalid. Run `plural init {self.name} --push` "
                 f"to bind this directory again.\n{exc}"
             ) from None
 

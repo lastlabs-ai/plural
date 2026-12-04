@@ -394,7 +394,7 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
     async with attempt.phase("environment_setup"):
         if self._hosted:
             try:
-                staged = host_files(task)
+                staged = host_files(task, rewards=self.job_spec.mode is JobMode.TRAIN)
             except ValueError as exc:
                 raise ExecutionFailure(ErrorCode.CONFIGURATION, str(exc)) from exc
             isolation = await provider.isolate_apps(handle)

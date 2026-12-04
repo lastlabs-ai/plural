@@ -22,7 +22,7 @@ minutes.
 ## The commands most people need
 
 ```bash
-plural project init support-eval
+plural init support-eval
 plural run -t ticket-1 -m openai/gpt-5.6-luna
 plural job list
 plural job show JOB_ID
@@ -39,7 +39,7 @@ Plural API key, stored with `plural auth login --api-key-stdin` or set in
 ## Every command at a glance
 
 ```text
-plural project init NAME [--push]
+plural init NAME [--push]
 plural project show NAME
 plural project push
 plural env init NAME [--python] [--bare]
@@ -52,11 +52,11 @@ plural env|task|verifier|harness|agent|benchmark list
 plural env|task|verifier|harness|agent|benchmark delete NAME [--hosted] [-y]
 plural task|benchmark validate [NAME] [--no-probes] [--rerun] [--random N]
 plural benchmark add|remove TASK... [--benchmark NAME]
-plural app add ENV (--mcp URL_OR_COMMAND | --openapi SPEC | --traces FILE | --files-server)
+plural env app add ENV (--mcp URL_OR_COMMAND | --openapi SPEC | --traces FILE | --files-server)
            [--app APP] [--header K=V] [--server-env K=V] [--tool NAME] [--operation ID]
            [--credential NAME] [--copy]
-plural app list ENV
-plural app remove ENV APP
+plural env app list ENV
+plural env app remove ENV APP
 plural env serve NAME [--app APP] [--port 3825]
 plural run (-t TASK | -b BENCHMARK) (-m MODEL [--harness HARNESS] | -a AGENT)
            [--record] [--evaluation-track ID] [--attempts N] [--concurrency N]
@@ -65,14 +65,14 @@ plural job list
 plural job show|rerun|record JOB_ID
 plural job record JOB_ID --push-pinned
 plural trial show|rerun TRIAL_ID
-plural review list
-plural review submit TRIAL_ID --verifier NAME --score SCORE
+plural trial review list
+plural trial review submit TRIAL_ID --verifier NAME --score SCORE
 plural verifier try|apply NAME (--trial TRIAL_ID... | --job JOB_ID)
-plural reward show TRIAL_ID
-plural reward export (--trial TRIAL_ID... | --job JOB_ID) [--verifier NAME[@VERSION]]
+plural trial reward TRIAL_ID
+plural job export --rewards (--trial TRIAL_ID... | --job JOB_ID) [--verifier NAME[@VERSION]]
 plural model list
 plural secret list|set|delete
-plural credential list|set|delete
+plural secret list|set|delete --for agent
 plural auth login|logout|status
 plural auth scope [--account | --project NAME] [--org ORG]
 ```

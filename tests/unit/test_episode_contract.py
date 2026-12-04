@@ -604,14 +604,16 @@ def test_trial_result_carries_how_the_episode_ended() -> None:
         ),
         DownloadedFile(path=LEDGER_FILE, data=ledger),
     )
-    assert _episode_totals(artifacts, failed=False) == {
+    assert _episode_totals(artifacts, failed=False, training=True) == {
         "stop_reason": "max_turns",
         "step_reward_total": 2.0,
         "reward_failures": (),
         "turns": 3,
     }
+    # An evaluation Job has no rewards to total.
+    assert _episode_totals(artifacts, failed=False)["step_reward_total"] is None
     assert _episode_totals((), failed=True)["stop_reason"] == "error"
-    assert _episode_totals((), failed=False) == {
+    assert _episode_totals((), failed=False, training=True) == {
         "stop_reason": "",
         "step_reward_total": 0.0,
         "reward_failures": (),

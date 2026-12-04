@@ -1,7 +1,7 @@
 """Add the systems you already have to an Environment, as Apps.
 
 Each generator returns the files to write; nothing here touches the network.
-``plural app add`` writes them and then loads the result, which is when tools
+``plural env app add`` writes them and then loads the result, which is when tools
 and operations are discovered. Adding to an Environment that exists keeps
 everything already in it.
 """
@@ -77,7 +77,7 @@ def _yaml(header: str, payload: Mapping[str, Any]) -> str:
 
 def _header(command: str) -> str:
     return (
-        f"# Drafted by `plural app {command}`. It is an ordinary environment.yaml now:\n"
+        f"# Drafted by `plural env app {command}`. It is an ordinary environment.yaml now:\n"
         "# edit it freely, then check it with `plural env validate`.\n"
     )
 
@@ -122,7 +122,7 @@ def _environment(
         "\n".join(f"- `{item}`" for item in credentials)
         + "\n\nThe Agent that runs supplies these, so it acts as the user who runs it, "
         "with the scopes it declares. List each under `credentials:` in the Agent's "
-        "`agent.yaml`, save your value with `plural credential set NAME`, and run with "
+        "`agent.yaml`, save your value with `plural secret set NAME --for agent`, and run with "
         "`--agent`.\n"
         if credentials
         else "None.\n"
@@ -421,20 +421,20 @@ def _jsonl(rows: Sequence[Mapping[str, Any]]) -> str:
 
 
 _TRACES_BENCHMARK_HEADER = (
-    "# Drafted by `plural app add --traces`. Run Agents on these Tasks and compare them:\n"
+    "# Drafted by `plural env app add --traces`. Run Agents on these Tasks and compare them:\n"
     "#   plural run --benchmark {name} --model <model>\n"
 )
 _JUDGE_HEADER = (
-    "# Drafted by `plural app add --traces`. A model judges each episode against the\n"
+    "# Drafted by `plural env app add --traces`. A model judges each episode against the\n"
     "# Task's instructions. Sharpen the criteria, or replace it with a deterministic\n"
     "# Verifier that checks the Apps' final state.\n"
 )
 _STARTER_TASK_HEADER = (
-    "# Drafted by `plural app add`: a smoke test that the Agent can use the App.\n"
+    "# Drafted by `plural env app add`: a smoke test that the Agent can use the App.\n"
     "# Replace instruction.md with the work you want to measure.\n"
 )
 _STARTER_JUDGE_HEADER = (
-    "# Drafted by `plural app add`. A model judges each episode against the Task's\n"
+    "# Drafted by `plural env app add`. A model judges each episode against the Task's\n"
     "# instructions. Sharpen the criteria, or replace it with a deterministic Verifier\n"
     "# that checks the Apps' final state.\n"
 )
@@ -512,7 +512,7 @@ def add_traces(
                 "recorded agent made the closest matching call, so no real system is "
                 "touched and runs are reproducible. A call no recording matches is marked "
                 "`off_recording`; replace an App with its real connection when you need "
-                "live answers. Run `plural app add --traces` again with newer traces to "
+                "live answers. Run `plural env app add --traces` again with newer traces to "
                 "add their calls and tools.\n\n" + (listing or "The traces made no tool calls.")
             ),
         )

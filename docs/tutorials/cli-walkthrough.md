@@ -84,7 +84,7 @@ account:
 
 ```bash
 plural auth login
-plural project init support-queue --push
+plural init support-queue --push
 plural run --benchmark support-triage --agent scripted --record
 ```
 

@@ -27,8 +27,8 @@ Two numbers matter here, and they do different jobs:
   says how well the Task went, and it is the only thing a Benchmark ranks on.
 - A **reward** is small credit for one move, or one stretch of a trajectory, such as
   getting closer to the answer. A training algorithm uses rewards to work out
-  which moves helped. Rewards count toward the score only when a Verifier's `check`
-  is `total_reward`, and the Agent never sees them.
+  which moves helped. Rewards exist only in train mode, never count toward the
+  score, and the Agent never sees them.
 
 The steps below use both.
 
@@ -110,9 +110,10 @@ available, stored with `plural auth login --api-key-stdin` or set as
 
 ## 4. Add rewards where needed
 
-Final Verifiers measure Task success in both eval and train mode. Rewards provide
-the finer signal an algorithm needs to assign credit, such as progress toward a
-solution. Every reward a Trial earns goes in its **reward ledger**, `rewards.jsonl`
+Final Verifiers measure Task success in both eval and train mode. Rewards, only in
+train mode, provide the finer signal an algorithm needs to assign credit, such as
+progress toward a solution. An eval Job runs no `reward` or `hindsight` function and
+keeps no rewards. Every reward a training Trial earns goes in its **reward ledger**, `rewards.jsonl`
 in the Trial's artifacts, whatever produced it. Each line names its source, its
 verifier and version, its value, and its target: a step, a model call, or a span of
 text or tokens within one. Rewards never reach the Agent.
@@ -129,13 +130,14 @@ writes each step's reward as a `reward` event in the Job's progress events.
 finished Trial, including its score, every step, and each App's final State, and
 credits whichever moves deserve it. It suits signals you can only judge at the end,
 such as "the guess that solved it, weighted by how few it took". It runs on every
-Trial of a Task that lists the Verifier. See
+training Trial of a Task that lists the Verifier. See
 [Credit in hindsight](../project/verifiers.md#credit-in-hindsight).
 
 ### Label stored Trials
 
 Rewards are often designed after the data exists. Edit a Verifier's `reward` or
-`hindsight`, then see what it would give on Trials you already ran. Nothing runs the
+`hindsight`, then see what it would give on training Trials you already ran. On an
+eval Trial, `try` and `apply` rerun only `check` and `measure`. Nothing runs the
 Agent again, and nothing is saved:
 
 ```bash
@@ -157,7 +159,7 @@ the Verifier's `version` and record them:
 
 ```bash
 plural verifier apply solved --job JOB_ID
-plural reward show TRIAL_ID
+plural trial reward TRIAL_ID
 ```
 
 ```text
@@ -174,17 +176,17 @@ If you recorded the Job with `plural job record` or `--record`, `apply` adds the
 hosted Trials' ledgers too, where the Trial page shows each reward on the step it
 credits. Each record is stored once, so applying again never duplicates one.
 
-The final Task score remains the weighted aggregate of its Verifiers. Rewards
-contribute to it only through a Verifier whose `check` is `total_reward`. Keep that
-evaluation metric stable as you experiment with rewards.
+The final Task score remains the weighted aggregate of its Verifiers' `check`
+results, and rewards never contribute to it. Keep that evaluation metric stable as you
+experiment with rewards.
 
 ## 5. Export training data
 
-`plural reward export` writes one JSON line per Trial, joining its trajectory with its
+`plural job export --rewards` writes one JSON line per Trial of a training Job, joining its trajectory with its
 reward ledger:
 
 ```bash
-plural reward export --job JOB_ID --out training.jsonl
+plural job export JOB_ID --rewards --out training.jsonl
 ```
 
 Each line has the Trial's `score`, and `turns`: one entry per model call, with the

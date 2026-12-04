@@ -18,7 +18,7 @@ os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 from typer.main import get_command
 from typer.testing import CliRunner
 
-from plural.cli.main import app
+from plural.cli.main import MORE, app
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "docs" / "cli" / "evaluation.md"
@@ -35,7 +35,7 @@ def _normalize_help(text: str) -> str:
 def _walk(command: object, path: tuple[str, ...] = ()) -> list[tuple[str, str]]:
     result = CliRunner().invoke(
         app,
-        [*path, "--help"],
+        [*path, "--help"] if path else ["--help-all"],
         color=False,
         env={**os.environ, "NO_COLOR": "1", "COLUMNS": "100", "TERMINAL_WIDTH": "100"},
     )
@@ -47,7 +47,7 @@ def _walk(command: object, path: tuple[str, ...] = ()) -> list[tuple[str, str]]:
     commands = getattr(command, "commands", None)
     if isinstance(commands, dict):
         for name in sorted(commands):
-            if getattr(commands[name], "hidden", False):
+            if getattr(commands[name], "hidden", False) and not (not path and name in MORE):
                 continue
             rows.extend(_walk(commands[name], (*path, name)))
     return rows

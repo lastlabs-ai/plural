@@ -125,7 +125,6 @@ _HOMES: dict[str, tuple[str, ...]] = {
         "RubricCriterion",
         "Step",
         "VerifierRuntime",
-        "total_reward",
     ),
 }
 
@@ -136,6 +135,7 @@ _RENAMED: dict[str, str] = {
     "Studio": "plural.Client",
     "TimeoutError": "plural.errors.PluralTimeoutError",
     "Trial": "plural.execution.engine.TrialRunner",
+    "total_reward": "a Verifier's own check; rewards never become a score",
 }
 
 __getattr__ = module_getattr(

@@ -162,7 +162,7 @@ plural run -t vend-year -a vending-luna --budget-usd 5 --detach
 plural job show JOB_ID     # copies the Job back as it runs, and when it's done
 ```
 
-The project must be bound to a hosted project (`plural project init`). Its inputs are
+The project must be bound to a hosted project (`plural init`). Its inputs are
 pushed and its hosted Job is created first, as with `--record`. Then the project is
 packaged with its binding and uploaded, Plural is installed in the sandbox, and the Job
 runs there as it would locally, in a folder of the sandbox's own: nothing depends on

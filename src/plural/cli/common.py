@@ -56,27 +56,23 @@ def removed(old: str, instead: str) -> NoReturn:
     raise typer.Exit(2)
 
 
-def deprecated(old: str, new: str) -> None:
-    """Note on stderr that ``old`` is a deprecated spelling of ``new``."""
-    typer.echo(
-        f"Note: `{old}` is deprecated and goes away in the next release; use `{new}`.",
-        err=True,
-    )
+def removed_command(group: typer.Typer, name: str, old: str, instead: str) -> None:
+    """Register ``name`` on ``group`` as a hidden command that fails as :func:`removed`.
 
-
-def alias(function: Callable[P, R], old: str, new: str) -> Callable[P, R]:
-    """``function`` under a deprecated name: same options, plus a note naming ``new``.
-
-    Returns:
-        A command to register with ``hidden=True``.
+    It takes any arguments and options, ``--help`` included, so every old
+    spelling reaches the error.
     """
 
-    @functools.wraps(function)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        deprecated(old, new)
-        return function(*args, **kwargs)
+    def stub() -> None:
+        removed(old, instead)
 
-    return wrapper
+    stub.__doc__ = f"Removed: {instead}."
+    group.command(
+        name,
+        hidden=True,
+        add_help_option=False,
+        context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    )(stub)
 
 
 def bump_option(value: str | None) -> Literal["patch"] | None:
@@ -209,7 +205,7 @@ def project_client(space: Workspace, current: Session) -> tuple[Client, ProjectB
     if binding is None:
         raise ProjectError(
             f"This directory is not registered with a hosted project. Run "
-            f"`plural project init {name} --push` in {space.project.root}."
+            f"`plural init {name} --push` in {space.project.root}."
         )
     if binding.api_url.rstrip("/") != current.api_url.rstrip("/"):
         raise ProjectError(
@@ -246,9 +242,7 @@ def relative(path: Path, root: Path) -> str:
 __all__ = [
     "JSON_OPTION",
     "REF_HELP",
-    "alias",
     "counted",
-    "deprecated",
     "details",
     "emit",
     "fail",
@@ -258,6 +252,8 @@ __all__ = [
     "note",
     "project_client",
     "relative",
+    "removed",
+    "removed_command",
     "rows",
     "session",
     "signed_in",

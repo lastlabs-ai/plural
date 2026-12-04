@@ -15,10 +15,10 @@ This guide connects a server, then makes it safe to benchmark.
 
 ## 1. Add the server to an Environment
 
-From inside a project, run `plural app add` with the command that starts the server:
+From inside a project, run `plural env app add` with the command that starts the server:
 
 ```bash
-plural app add memory --mcp "npx -y @modelcontextprotocol/server-memory"
+plural env app add memory --mcp "npx -y @modelcontextprotocol/server-memory"
 ```
 
 ```text
@@ -80,12 +80,12 @@ choose. For a server reached over HTTP, pass its URL instead, with any headers i
 needs:
 
 ```bash
-plural app add crm \
+plural env app add crm \
   --mcp https://mcp.example.com/v1 --app crm \
   --header 'Authorization=Bearer ${CRM_TOKEN}'
 ```
 
-Run `plural app add` again with another Environment's name to add the same way to it,
+Run `plural env app add` again with another Environment's name to add the same way to it,
 or with this one's name to add a second system beside the first.
 
 Quote the header in single quotes so your shell leaves `${CRM_TOKEN}` alone; Plural
@@ -163,13 +163,13 @@ credentials:
 ```
 
 ```bash
-plural credential set CRM_TOKEN
-plural credential set ACME_API_KEY
+plural secret set CRM_TOKEN --for agent
+plural secret set ACME_API_KEY --for agent
 plural run --task close-deal --agent sales-bot
 ```
 
-`plural credential set` prompts for the value without echoing it, and
-`plural credential list` shows which you have saved, never their values. You can also
+`plural secret set --for agent` prompts for the value without echoing it, and
+`plural secret list --for agent` shows which you have saved, never their values. You can also
 save them under **Credentials** on your Profile. Each coworker saves their own, so the
 same Agent acts as whoever runs it. You can export a value instead, as CI does.
 
@@ -372,7 +372,7 @@ environment = Environment(name="support-desk", apps=[crm], runtime=Runtime.local
 | Error | What to do |
 | --- | --- |
 | `Agent 'gpt-5.6' does not carry: CRM_TOKEN, for App crm` | List `CRM_TOKEN` under `credentials:` in the Agent's `agent.yaml` and run with `--agent`. A `--model` run carries no credentials. |
-| `Agent 'sales-bot' declares CRM_TOKEN but has no value for it` | Save yours with `plural credential set CRM_TOKEN`, or export it. |
+| `Agent 'sales-bot' declares CRM_TOKEN but has no value for it` | Save yours with `plural secret set CRM_TOKEN --for agent`, or export it. |
 | `App 'crm' needs CRM_ADMIN_TOKEN` | A setup secret is missing. Export it, or store it with `plural secret set CRM_ADMIN_TOKEN`. |
 | `references CRM_TOKEN but does not list it` | Add the name to the App's `credentials`, or to its `secrets` if the project supplies it. |
 | `Cannot start MCP server 'npx'` | The command isn't installed where the Apps run. Install it, or use its full path. |

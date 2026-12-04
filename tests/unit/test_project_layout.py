@@ -34,7 +34,7 @@ def test_project_init_creates_the_standard_structure_without_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    code, output = invoke("project", "init", "support-desk")
+    code, output = invoke("init", "support-desk")
     assert code == 0, output
     root = tmp_path / "support-desk"
     for name in ("project.yaml", "plural.lock", "pyproject.toml", "README.md", ".gitignore"):
@@ -78,7 +78,7 @@ def test_a_new_environment_runs_at_once_with_a_starter_task_and_verifier(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    invoke("project", "init", "desk")
+    invoke("init", "desk")
     root = tmp_path / "desk"
     monkeypatch.chdir(root)
 
@@ -115,7 +115,7 @@ def test_unfinished_work_runs_locally_but_is_never_pushed(
     from plural.project.sync import plan_project_push
 
     monkeypatch.chdir(tmp_path)
-    invoke("project", "init", "desk")
+    invoke("init", "desk")
     root = tmp_path / "desk"
     monkeypatch.chdir(root)
     invoke("env", "init", "queue")
@@ -140,16 +140,16 @@ def test_a_tracked_run_refuses_unfinished_work_before_it_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    invoke("project", "init", "desk")
+    invoke("init", "desk")
     monkeypatch.chdir(tmp_path / "desk")
     invoke("env", "init", "queue")
 
     code, output = invoke(
-        "run", "--task", "queue-first", "--model", "openai/gpt-5.6-luna", "--track"
+        "run", "--task", "queue-first", "--model", "openai/gpt-5.6-luna", "--record"
     )
 
     assert code != 0
-    assert "--track" in output and "unfinished" in output
+    assert "--record" in output and "unfinished" in output
     assert "server.py:" in output
     assert not (tmp_path / "desk/.plural/jobs").exists()
 
@@ -158,7 +158,7 @@ def test_a_broken_dependency_lists_its_problems_beneath_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    invoke("project", "init", "desk")
+    invoke("init", "desk")
     root = tmp_path / "desk"
     monkeypatch.chdir(root)
     invoke("env", "init", "queue")
@@ -180,7 +180,7 @@ def test_an_unfinished_benchmark_still_explains_what_it_needs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    invoke("project", "init", "desk")
+    invoke("init", "desk")
     monkeypatch.chdir(tmp_path / "desk")
     invoke("benchmark", "init", "basics")
 
@@ -214,7 +214,7 @@ def test_resource_commands_outside_a_project_explain_how_to_start(
     code, output = invoke("task", "list")
     assert code == 1
     assert "not inside a Plural project" in output
-    assert "plural project init" in output
+    assert "plural init" in output
 
 
 def test_project_init_leaves_an_existing_project_untouched(
@@ -226,13 +226,13 @@ def test_project_init_leaves_an_existing_project_untouched(
     before = {p: p.read_bytes() for p in project.root.rglob("*") if p.is_file()}
 
     monkeypatch.chdir(project.root / "tasks")
-    code, output = invoke("project", "init", "support-desk")
+    code, output = invoke("init", "support-desk")
     assert code == 0, output
     assert "already exists" in output
     after = {p: p.read_bytes() for p in project.root.rglob("*") if p.is_file()}
     assert after == before
 
-    code, output = invoke("project", "init", "other")
+    code, output = invoke("init", "other")
     assert code == 1
     assert "cannot be nested" in output
 

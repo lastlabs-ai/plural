@@ -70,8 +70,7 @@ class BenchmarkScoring(FrozenModel):
 
     Repeated attempts of a Task are averaged first. Task scores are then
     combined with ``task_weights``; a Task without a weight counts once. Only the
-    Verifier score on each Trial counts; step rewards reach it only through a
-    Verifier whose check is ``total_reward``.
+    Verifier score on each Trial counts; rewards never do.
 
     Attributes:
         metric: Human-readable name of the success metric, such as

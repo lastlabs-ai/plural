@@ -1243,7 +1243,7 @@ class SeatResult(FrozenModel):
     agent_name: str
     agent_digest: str
     score: float | None = None
-    step_reward_total: float = 0.0
+    step_reward_total: float | None = None
     steps: int = Field(default=0, ge=0)
     trace_id: str | None = None
     artifact_root: str = ""
@@ -1351,9 +1351,10 @@ class TrialResult(FrozenModel):
     stop_reason: str = ""
     """How the episode ended, one of :data:`plural.verifiers.STOP_REASONS`; ``error``
     for a failed Trial whose Harness reported none, empty when unreported."""
-    step_reward_total: float = 0.0
-    """The episode total of per-step rewards in the reward ledger, each
-    times its weight. Only ``check: total_reward`` turns it into a score."""
+    step_reward_total: float | None = None
+    """A training Job's episode total of per-step rewards in the reward ledger,
+    each times its weight. ``None`` in an evaluation Job, which has no rewards.
+    Never part of a score."""
     reward_failures: tuple[RewardFailure, ...] = ()
     """Each Verifier whose ``reward`` function raised, on how many steps, and
     the first error. Those steps earned it no reward."""

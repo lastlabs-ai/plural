@@ -27,7 +27,7 @@ First, connect this folder to a hosted project:
 
 ```bash
 plural auth login
-plural project init support-eval --push
+plural init support-eval --push
 ```
 
 `--push` creates a private hosted project and registers the local project as it

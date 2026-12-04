@@ -17,12 +17,12 @@ creates an Environment you can run at once:
 | --- | --- | --- |
 | Nothing yet | `plural env init NAME` | A FastMCP server you write, with a working example Task and Verifier |
 | A game or simulation you'd rather write as a class | `plural env init NAME --python` | The same, with a Python `App` class |
-| An MCP server | `plural app add NAME --mcp URL_OR_COMMAND` | An App offering the server's tools, and a read-only starter Task scored by a judge |
-| An HTTP API | `plural app add NAME --openapi SPEC` | An App with one action per operation, and the same starter |
-| Traces from an agent you already run | `plural app add NAME --traces FILE` | A replay App, one Task per trace, a judge, and a Benchmark |
+| An MCP server | `plural env app add NAME --mcp URL_OR_COMMAND` | An App offering the server's tools, and a read-only starter Task scored by a judge |
+| An HTTP API | `plural env app add NAME --openapi SPEC` | An App with one action per operation, and the same starter |
+| Traces from an agent you already run | `plural env app add NAME --traces FILE` | A replay App, one Task per trace, a judge, and a Benchmark |
 
 This page assumes you have installed Plural, signed in, and created a project with
-`plural project init`; [the Quickstart](../getting-started.md)
+`plural init`; [the Quickstart](../getting-started.md)
 covers all three. If App, Task, and Verifier are new words, read
 [Core concepts](../getting-started/concepts.md) first.
 
@@ -84,11 +84,11 @@ connect any MCP client to the URL it prints.
 ## Start from an MCP server
 
 ```bash
-plural app add office --mcp "npx -y @modelcontextprotocol/server-memory"
+plural env app add office --mcp "npx -y @modelcontextprotocol/server-memory"
 plural run --task office-first --model openai/gpt-5.6-luna
 ```
 
-`plural app add` starts the server, lists its tools, and marks the ones that change
+`plural env app add` starts the server, lists its tools, and marks the ones that change
 nothing as `[read-only]`. It writes the Environment, a starter Task `office-first`, and
 a Verifier `office-check`. The starter Task asks the Agent to call one tool that only
 reads and report what it returned, so it is safe to run even against a live system. A
@@ -98,7 +98,7 @@ A hosted server works the same way. A `${NAME}` in a header is a credential the 
 supplies, so each person runs as themselves:
 
 ```bash
-plural app add crm --mcp https://mcp.example.com/mcp \
+plural env app add crm --mcp https://mcp.example.com/mcp \
   --header 'Authorization=Bearer ${CRM_TOKEN}'
 ```
 
@@ -113,7 +113,7 @@ rely on, swap the judge for a Verifier that queries the system itself; see
 ## Start from an HTTP API
 
 ```bash
-plural app add orders --openapi https://api.example.com/openapi.json
+plural env app add orders --openapi https://api.example.com/openapi.json
 plural run --task orders-first --model openai/gpt-5.6-luna
 ```
 
@@ -125,7 +125,7 @@ Environment, so a run doesn't depend on where it came from.
 ## Start from traces
 
 ```bash
-plural app add support --traces conversations.jsonl
+plural env app add support --traces conversations.jsonl
 ```
 
 Every system the traces call becomes a replay App, which answers from the recorded
@@ -134,10 +134,10 @@ Task per trace, a judge, and a Benchmark. See [Start from traces](from-traces.md
 
 ## Combine systems
 
-Run `plural app add` again with the same Environment name to add another App:
+Run `plural env app add` again with the same Environment name to add another App:
 
 ```bash
-plural app add support-desk --mcp https://mcp.example.com/mcp
+plural env app add support-desk --mcp https://mcp.example.com/mcp
 ```
 
 The new App's tools join the old ones. A tool is prefixed with its App's name only

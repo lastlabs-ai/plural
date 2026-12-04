@@ -30,7 +30,7 @@ first.
 Most days you only need these:
 
 ```bash
-plural project init support-eval
+plural init support-eval
 plural task validate ticket-1
 plural run -t ticket-1 -m openai/gpt-5.6-luna
 plural job list
@@ -51,7 +51,7 @@ Projects written for Plural 0.14 or earlier use a different layout; see
 ## Create a project
 
 ```bash
-plural project init support-eval
+plural init support-eval
 cd support-eval
 plural env init support-queue --python
 plural verifier init correct-category
@@ -65,7 +65,7 @@ This builds the support queue example: a world (the Environment), a grader (the
 Verifier), one ticket to work (the Task), an exam that holds it (the Benchmark), and a
 contestant (the Agent).
 
-`plural project init` works offline. Each resource `init` command writes a template
+`plural init` works offline. Each resource `init` command writes a template
 with places marked `PLURAL-TODO` for you to fill in. A new Environment and Verifier
 need real behavior before a run means anything; the
 [support queue tutorial](../tutorials/support-queue.md) provides both. `agent init`
@@ -173,8 +173,8 @@ plural trial ask TRIAL_ID "Why did it hand off?"
 plural agent revise AGENT --from-finding F1
 plural agent revise AGENT --from-fork FORK_JOB_ID
 plural job report JOB_ID --compare OLD_JOB_ID
-plural review list
-plural review submit TRIAL_ID --verifier policy-review --score 2 \
+plural trial review list
+plural trial review submit TRIAL_ID --verifier policy-review --score 2 \
   --feedback "Meets policy."
 ```
 
@@ -229,7 +229,7 @@ one, sign in and push:
 
 ```bash
 plural auth login
-plural project init support-eval --push
+plural init support-eval --push
 plural benchmark push support-triage --with-deps
 plural agent push careful
 plural run -b support-triage -a careful --record
@@ -238,7 +238,7 @@ plural run -b support-triage -a careful --record
 > **Good to know:** Pushing never makes anything public. The hosted project is
 > private, and sharing is a separate action in the Plural web app.
 
-`plural project init --push` creates the hosted project. If that name already exists,
+`plural init --push` creates the hosted project. If that name already exists,
 pass `--connect` to bind to it or `--name` to create a different one. The command
 records the binding in `.plural/project.json` and selects the project as your scope.
 `plural project push` then uploads every local resource.
@@ -322,7 +322,7 @@ as a separate instance directory. The reference below lists every option.
 The rest of this page is for power users and scripts: the full help text of every
 command and option, exactly as the CLI prints it. Renamed commands and options keep
 their old names for one release, print a note naming the new form, and are left out
-of this reference: `plural env add` and `env eject-files` (now `plural app add`),
+of this reference: `plural env add` and `env eject-files` (now `plural env app add`),
 `job push` (`job record`), `credential unset` (`credential delete`), `plural models`
 and `plural rewards` (`model` and `reward`), `pull --revision` (`NAME@REF`),
 `auth scope .` (`--account`), `app add --env` (`--server-env`), and `session export
@@ -338,54 +338,48 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural [OPTIONS] COMMAND [ARGS]...
 
- Build, push, and run Plural projects.
+ Build, run, and inspect evaluations of Agents.
 
- Start with `plural project init <name>`, add resources with `plural
+ Start with `plural init <name>`, add resources with `plural
  <env|task|verifier|harness|agent|benchmark> init <name>`, and run them with `plural run --task
  <name> --model <model>`.
 
  Objects:
 
    Environment  `plural env init`: Apps, where they run, and limits.
-   App          `plural app add ENV`: one system the Agent works with.
+   App          `plural env app add ENV`: one system the Agent works with.
    Task         `plural task init`: instructions, an Environment, Verifiers.
    Verifier     `plural verifier init`: decides what counts as good work.
    Harness      `plural harness init`: the loop that drives the model.
    Agent        `plural agent init --model`: model, instructions, Harness.
    Benchmark    `plural benchmark init`: Tasks to rank Agents on.
-   Runtime      `plural runtime create`: where Environments run.
-   secret       `plural secret set`: a project value for Apps and Verifiers.
-   credential   `plural credential set`: your own value, carried by an Agent.
-   external     `plural external init`: an agent that runs elsewhere, traced.
+
+ `plural --help-all` also lists `project`, `secret`, and `runtime`.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --version                     Show the installed Plural version and exit.                        │
+│ --help-all                    Show every command group, not only the core ones, and exit.        │
 │ --install-completion          Install completion for the current shell.                          │
 │ --show-completion             Show completion for the current shell, to copy it or customize the │
 │                               installation.                                                      │
 │ --help                        Show this message and exit.                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ run         Run one Task or Benchmark with a model or a saved Agent. Every run is a new Job.     │
-│ auth        Sign in, sign out, and choose the hosted account or project commands use.            │
-│ project     Create, register, and inspect projects.                                              │
-│ credential  Save your own values for the credentials Agents carry, such as your CRM token.       │
-│ app         Add, list, and remove the Apps in an Environment.                                    │
-│ env         Create, validate, push, pull, and inspect Environments.                              │
-│ verifier    Create, validate, push, pull, and inspect Verifiers.                                 │
-│ harness     Create, validate, push, pull, and inspect Harnesses.                                 │
-│ task        Create, validate, push, pull, and inspect Tasks.                                     │
-│ agent       Create, validate, push, pull, and inspect Agents.                                    │
-│ benchmark   Create, validate, push, pull, and inspect Benchmarks.                                │
-│ job         List, inspect, and rerun Jobs.                                                       │
-│ trial       Inspect, rerun, checkpoint, and fork Trials.                                         │
-│ review      List and submit human reviews.                                                       │
-│ reward      Show a Trial's rewards and export training data. Add rewards with `plural verifier   │
-│             apply`.                                                                              │
-│ model       List the models you may run.                                                         │
-│ runtime     Choose where Environments run.                                                       │
-│ secret      Set the project's setup values, stored encrypted in the hosted project.              │
-│ external    Register an agent that runs as its own service, and trace its runs to Plural.        │
+│ init       Create a project in ./<name>, or register the project you are in.                     │
+│ run        Run one Task or Benchmark with a model or a saved Agent. Every run is a new Job.      │
+│ job        List, inspect, rerun, and export Jobs.                                                │
+│ trial      Inspect, rerun, checkpoint, fork, review, and export Trials.                          │
+│ agent      Create, validate, push, pull, and inspect Agents.                                     │
+│ env        Create, validate, push, pull, and inspect Environments.                               │
+│ task       Create, validate, push, pull, and inspect Tasks.                                      │
+│ verifier   Create, validate, push, pull, and inspect Verifiers.                                  │
+│ harness    Create, validate, push, pull, and inspect Harnesses.                                  │
+│ benchmark  Create, validate, push, pull, and inspect Benchmarks.                                 │
+│ model      List the models you may run.                                                          │
+│ auth       Sign in, sign out, and choose the hosted account or project commands use.             │
+│ project    Register and inspect projects. `plural init` creates one.                             │
+│ secret     Set the values Apps and Verifiers need, stored encrypted.                             │
+│ runtime    Choose where Environments run.                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -411,7 +405,24 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ delete    Delete a resource's local folder, refusing while other local resources use it.         │
 │ key       Print a new signing key for an external Agent.                                         │
 │ test      Send an external Agent a signed ping, and report how it answered.                      │
+│ check     Check plural-agent.yaml, the API key, the Agent's registration, and a signed ping.     │
+│ register  Add the Agent in plural-agent.yaml to Plural, or a new revision when it changed.       │
 │ revise    Apply a confirmed Finding's change, or a winning fork's, to an Agent as a new version. │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural agent check`
+
+```text
+
+ Usage: plural agent check [OPTIONS]
+
+ Check plural-agent.yaml, the API key, the Agent's registration, and a signed ping.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --config  -c      <path>  The config file. Defaults to ./plural-agent.yaml.                      │
+│ --json                    Print machine-readable JSON.                                           │
+│ --help                    Show this message and exit.                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -447,7 +458,8 @@ This section is generated from the Typer application. Run `uv run python scripts
  Create a saved Agent: a model, instructions, and an optional Harness.
 
  With --external, the Agent is a service you run elsewhere; --model is
- then the label it reports, such as acme/takeoff-v3.
+ then the label it reports, such as acme/takeoff-v3. With --config, write
+ that service's plural-agent.yaml instead, then `plural agent register`.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    name      <str>  Agent name. [required]                                                     │
@@ -458,6 +470,10 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --harness           <str>  Harness name.                                                         │
 │ --external          <str>  The https URL of an agent service of your own, which the Job calls    │
 │                            for each episode instead of running a Harness.                        │
+│ --config                   Write ./plural-agent.yaml for an agent that runs as its own service,  │
+│                            in that agent's repository, instead of creating a saved Agent here.   │
+│ --version           <str>  With --config: your release label. Default 0.1.0.                     │
+│ --force                    With --config: replace an existing plural-agent.yaml.                 │
 │ --help                     Show this message and exit.                                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
@@ -541,6 +557,23 @@ This section is generated from the Typer application. Run `uv run python scripts
 │                           synced.                                                                │
 │ --bump             <str>  patch: when a manifest's version already names a revision, label the   │
 │                           new revision with the next free patch version instead of none.         │
+│ --json                    Print machine-readable JSON.                                           │
+│ --help                    Show this message and exit.                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural agent register`
+
+```text
+
+ Usage: plural agent register [OPTIONS]
+
+ Add the Agent in plural-agent.yaml to Plural, or a new revision when it changed.
+
+ Run it in the agent's own repository, after `plural agent init NAME --config`.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --config  -c      <path>  The config file. Defaults to ./plural-agent.yaml.                      │
 │ --json                    Print machine-readable JSON.                                           │
 │ --help                    Show this message and exit.                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -648,131 +681,6 @@ This section is generated from the Typer application. Run `uv run python scripts
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │   name      <str>  Resource name. Defaults to the resource directory you are in.                 │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --json          Print machine-readable JSON.                                                     │
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural app`
-
-```text
-
- Usage: plural app [OPTIONS] COMMAND [ARGS]...
-
- Add, list, and remove the Apps in an Environment.
-
- An App is one system the Agent works with: an MCP server, an HTTP API, recorded traces, Plural's
- files server, or a Python App class.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ add     Add a system to an Environment as an App, creating the Environment if it is new.         │
-│ list    List the Apps an Environment's environment.yaml declares.                                │
-│ remove  Remove an App from an Environment (a local edit until you push).                         │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural app add`
-
-```text
-
- Usage: plural app add [OPTIONS] {name}
-
- Add a system to an Environment as an App, creating the Environment if it is new.
-
- Give one source per call: --mcp, --openapi, --traces, or --files-server.
- Run it again to add another system. With --traces it also drafts Tasks and
- a Benchmark, and running it again with newer traces adds their calls,
- tools, systems, and Tasks; existing Tasks are kept.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    name      <str>  Environment to add to; created if it does not exist. [required]            │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --mcp                 <str>               An MCP server: its Streamable HTTP URL, or the command │
-│                                           that starts it over stdio, such as 'npx -y             │
-│                                           @modelcontextprotocol/server-memory'.                  │
-│ --openapi             <str>               An HTTP API's OpenAPI document: a file or a URL.       │
-│ --traces              <str>               Recorded conversations: JSON or JSONL of {"messages":  │
-│                                           [...]}, or Plural Traces. Each system they call        │
-│                                           becomes a replay App, and Tasks and a Benchmark are    │
-│                                           drafted from them.                                     │
-│ --files-server                            Plural's ready-made files server: the Environment's    │
-│                                           and the Task's files, read-only, with search and       │
-│                                           read-only SQL over CSV, JSON, JSONL, and SQLite.       │
-│ --copy                                    With --files-server: copy the server into the          │
-│                                           Environment as APP_server.py, to change what it        │
-│                                           offers.                                                │
-│ --app                 <str>               The App's name. It prefixes an action only when        │
-│                                           another App offers the same name. Default: from the    │
-│                                           source, such as linear for https://mcp.linear.app/mcp. │
-│                                           With --traces, the App for tool calls whose names      │
-│                                           carry no app__ prefix (default: tools).                │
-│ --header              <str>               An HTTP header, KEY=VALUE. Repeatable. Use ${NAME}.    │
-│ --server-env          <str>               An environment variable for the MCP server, KEY=VALUE. │
-│                                           Repeatable. Use ${NAME}.                               │
-│ --tool                <str>               Only offer this MCP tool. Repeatable. Default: every   │
-│                                           tool.                                                  │
-│ --base-url            <str>               Where to send API requests. Default: the document's    │
-│                                           servers.                                               │
-│ --operation           <str>               Only offer this API operationId. Repeatable.           │
-│ --secret              <str>               A setup secret the project supplies, for reset and     │
-│                                           snapshot hooks. Repeatable. Without it, ${NAME} in a   │
-│                                           header or variable is a credential the Agent supplies. │
-│ --credential          <str>               A credential the running Agent supplies, such as its   │
-│                                           own API token. Repeatable. ${NAME} in a header or      │
-│                                           variable is added for you.                             │
-│ --judge-model         <str>               Model for the drafted judge Verifier.                  │
-│                                           [default: openai/gpt-5.6-luna]                         │
-│ --max-tasks           <int range> [x>=1]  With --traces: draft at most this many Tasks,          │
-│                                           preferring traces that call different tools.           │
-│                                           [default: 50]                                          │
-│ --runtime             <str>               Where a new Environment runs: local (a trusted         │
-│                                           subprocess), docker, or daytona. Default: local.       │
-│ --json                                    Print machine-readable JSON.                           │
-│ --help                                    Show this message and exit.                            │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural app list`
-
-```text
-
- Usage: plural app list [OPTIONS] {environment}
-
- List the Apps an Environment's environment.yaml declares.
-
- This reads the file only. `plural env validate ENV` loads each App and lists
- the actions the Agent is offered.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    environment      <str>  The Environment. [required]                                         │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --json          Print machine-readable JSON.                                                     │
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural app remove`
-
-```text
-
- Usage: plural app remove [OPTIONS] {environment} {app}
-
- Remove an App from an Environment (a local edit until you push).
-
- Only the App's entry under apps: in environment.yaml is removed. Files it
- used, such as a server, an OpenAPI document, or recordings, stay in place.
- A Python App class is yours to remove by hand.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    environment      <str>  The Environment. [required]                                         │
-│ *    app              <str>  The App to remove, by its name in environment.yaml. [required]      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --json          Print machine-readable JSON.                                                     │
@@ -1120,78 +1028,6 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-### `plural credential`
-
-```text
-
- Usage: plural credential [OPTIONS] COMMAND [ARGS]...
-
- Save your own values for the credentials Agents carry, such as your CRM token.
-
- Credentials are yours, not the project's. An App declares the credentials it needs; the Agent that
- runs supplies them, with the scopes it lists under credentials: in its agent.yaml. Save your value
- once with `plural credential set NAME`; every Agent you run that carries NAME uses it, and your
- coworkers save their own. For project setup values, use `plural secret`.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List the credentials you saved, never their values.                                      │
-│ set     Save your value for a credential. Prompts without echoing.                               │
-│ delete  Delete one of your saved credentials.                                                    │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural credential delete`
-
-```text
-
- Usage: plural credential delete [OPTIONS] {name}
-
- Delete one of your saved credentials.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    name      <str>  The credential to delete. [required]                                       │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --json          Print machine-readable JSON.                                                     │
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural credential list`
-
-```text
-
- Usage: plural credential list [OPTIONS]
-
- List the credentials you saved, never their values.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --json          Print machine-readable JSON.                                                     │
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural credential set`
-
-```text
-
- Usage: plural credential set [OPTIONS] {name}
-
- Save your value for a credential. Prompts without echoing.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    name      <str>  The credential's name, as the App declares it. [required]                  │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --from-env          Read the value from the environment variable of that name.                   │
-│ --json              Print machine-readable JSON.                                                 │
-│ --help              Show this message and exit.                                                  │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
 ### `plural env`
 
 ```text
@@ -1213,6 +1049,132 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ show      Show a resource: the local copy if there is one, otherwise the hosted one.             │
 │ list      List resources of this kind, labeled local or hosted.                                  │
 │ delete    Delete a resource's local folder, refusing while other local resources use it.         │
+│ app       Add, list, and remove the Apps in an Environment.                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural env app`
+
+```text
+
+ Usage: plural env app [OPTIONS] COMMAND [ARGS]...
+
+ Add, list, and remove the Apps in an Environment.
+
+ An App is one system the Agent works with: an MCP server, an HTTP API, recorded traces, Plural's
+ files server, or a Python App class.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --help          Show this message and exit.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
+│ add     Add a system to an Environment as an App, creating the Environment if it is new.         │
+│ list    List the Apps an Environment's environment.yaml declares.                                │
+│ remove  Remove an App from an Environment (a local edit until you push).                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural env app add`
+
+```text
+
+ Usage: plural env app add [OPTIONS] {name}
+
+ Add a system to an Environment as an App, creating the Environment if it is new.
+
+ Give one source per call: --mcp, --openapi, --traces, or --files-server.
+ Run it again to add another system. With --traces it also drafts Tasks and
+ a Benchmark, and running it again with newer traces adds their calls,
+ tools, systems, and Tasks; existing Tasks are kept.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    name      <str>  Environment to add to; created if it does not exist. [required]            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --mcp                 <str>               An MCP server: its Streamable HTTP URL, or the command │
+│                                           that starts it over stdio, such as 'npx -y             │
+│                                           @modelcontextprotocol/server-memory'.                  │
+│ --openapi             <str>               An HTTP API's OpenAPI document: a file or a URL.       │
+│ --traces              <str>               Recorded conversations: JSON or JSONL of {"messages":  │
+│                                           [...]}, or Plural Traces. Each system they call        │
+│                                           becomes a replay App, and Tasks and a Benchmark are    │
+│                                           drafted from them.                                     │
+│ --files-server                            Plural's ready-made files server: the Environment's    │
+│                                           and the Task's files, read-only, with search and       │
+│                                           read-only SQL over CSV, JSON, JSONL, and SQLite.       │
+│ --copy                                    With --files-server: copy the server into the          │
+│                                           Environment as APP_server.py, to change what it        │
+│                                           offers.                                                │
+│ --app                 <str>               The App's name. It prefixes an action only when        │
+│                                           another App offers the same name. Default: from the    │
+│                                           source, such as linear for https://mcp.linear.app/mcp. │
+│                                           With --traces, the App for tool calls whose names      │
+│                                           carry no app__ prefix (default: tools).                │
+│ --header              <str>               An HTTP header, KEY=VALUE. Repeatable. Use ${NAME}.    │
+│ --server-env          <str>               An environment variable for the MCP server, KEY=VALUE. │
+│                                           Repeatable. Use ${NAME}.                               │
+│ --tool                <str>               Only offer this MCP tool. Repeatable. Default: every   │
+│                                           tool.                                                  │
+│ --base-url            <str>               Where to send API requests. Default: the document's    │
+│                                           servers.                                               │
+│ --operation           <str>               Only offer this API operationId. Repeatable.           │
+│ --secret              <str>               A setup secret the project supplies, for reset and     │
+│                                           snapshot hooks. Repeatable. Without it, ${NAME} in a   │
+│                                           header or variable is a credential the Agent supplies. │
+│ --credential          <str>               A credential the running Agent supplies, such as its   │
+│                                           own API token. Repeatable. ${NAME} in a header or      │
+│                                           variable is added for you.                             │
+│ --judge-model         <str>               Model for the drafted judge Verifier.                  │
+│                                           [default: openai/gpt-5.6-luna]                         │
+│ --max-tasks           <int range> [x>=1]  With --traces: draft at most this many Tasks,          │
+│                                           preferring traces that call different tools.           │
+│                                           [default: 50]                                          │
+│ --runtime             <str>               Where a new Environment runs: local (a trusted         │
+│                                           subprocess), docker, or daytona. Default: local.       │
+│ --json                                    Print machine-readable JSON.                           │
+│ --help                                    Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural env app list`
+
+```text
+
+ Usage: plural env app list [OPTIONS] {environment}
+
+ List the Apps an Environment's environment.yaml declares.
+
+ This reads the file only. `plural env validate ENV` loads each App and lists
+ the actions the Agent is offered.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    environment      <str>  The Environment. [required]                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --json          Print machine-readable JSON.                                                     │
+│ --help          Show this message and exit.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural env app remove`
+
+```text
+
+ Usage: plural env app remove [OPTIONS] {environment} {app}
+
+ Remove an App from an Environment (a local edit until you push).
+
+ Only the App's entry under apps: in environment.yaml is removed. Files it
+ used, such as a server, an OpenAPI document, or recordings, stay in place.
+ A Python App class is yours to remove by hand.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    environment      <str>  The Environment. [required]                                         │
+│ *    app              <str>  The App to remove, by its name in environment.yaml. [required]      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --json          Print machine-readable JSON.                                                     │
+│ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1412,80 +1374,6 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-### `plural external`
-
-```text
-
- Usage: plural external [OPTIONS] COMMAND [ARGS]...
-
- Register an agent that runs as its own service, and trace its runs to Plural.
-
- In the agent's repository, `plural external init` writes plural-agent.yaml. Edit it, then `plural
- external register` adds the Agent to Plural, and `plural external check` confirms the keys and the
- service work. In the agent's code, `plural.external.Tracer` and the adapters for OpenTelemetry,
- LangChain, and the OpenAI Agents SDK trace each run.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ init      Write a plural-agent.yaml with every field explained.                                  │
-│ register  Add the Agent to Plural, or a new revision when its url or version changed.            │
-│ check     Check the config, the API key, the Agent's registration, and a signed ping.            │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural external check`
-
-```text
-
- Usage: plural external check [OPTIONS]
-
- Check the config, the API key, the Agent's registration, and a signed ping.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --config  -c      <path>  The config file. Defaults to ./plural-agent.yaml.                      │
-│ --json                    Print machine-readable JSON.                                           │
-│ --help                    Show this message and exit.                                            │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural external init`
-
-```text
-
- Usage: plural external init [OPTIONS] {name}
-
- Write a plural-agent.yaml with every field explained.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    name      <str>  The Agent's name in Plural. [required]                                     │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --version        <str>   Your release label. [default: 0.1.0]                                    │
-│ --model          <str>   The label runs report as their model.                                   │
-│ --url            <str>   Where Plural Jobs send episodes, over https.                            │
-│ --path           <path>  Where to write the file. [default: plural-agent.yaml]                   │
-│ --force                  Replace an existing file.                                               │
-│ --help                   Show this message and exit.                                             │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural external register`
-
-```text
-
- Usage: plural external register [OPTIONS]
-
- Add the Agent to Plural, or a new revision when its url or version changed.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --config  -c      <path>  The config file. Defaults to ./plural-agent.yaml.                      │
-│ --json                    Print machine-readable JSON.                                           │
-│ --help                    Show this message and exit.                                            │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
 ### `plural harness`
 
 ```text
@@ -1680,13 +1568,37 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural init`
+
+```text
+
+ Usage: plural init [OPTIONS] {name}
+
+ Create a project in ./<name>, or register the project you are in.
+
+ Without --push this works offline. With --push, an existing local project
+ is registered as it is; no local file is overwritten. A hosted project
+ that already has this name is left alone unless --connect is set.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    name      <str>  Project name: lowercase letters, digits, and hyphens. [required]           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --push                  Create a hosted project with this name and select it as your scope.      │
+│ --connect               Bind to the hosted project that already has this name. Requires --push.  │
+│ --name           <str>  Hosted project name, when it should differ from the local project.       │
+│                         Requires --push.                                                         │
+│ --help                  Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural job`
 
 ```text
 
  Usage: plural job [OPTIONS] COMMAND [ARGS]...
 
- List, inspect, and rerun Jobs.
+ List, inspect, rerun, and export Jobs.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --help          Show this message and exit.                                                      │
@@ -1698,6 +1610,40 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ rerun    Run a Job again with the exact inputs it used. Creates a new, linked Job.               │
 │ inspect  Find out why a Job's Trials failed: one Finding per failed dev Trial.                   │
 │ report   How an Agent performs, why it fails, what changed, and why to trust the numbers.        │
+│ export   Write one training record per Trial of a training Job: model turns, TITO tokens,        │
+│          rewards.                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural job export`
+
+```text
+
+ Usage: plural job export [OPTIONS] {job}
+
+ Write one training record per Trial of a training Job: model turns, TITO tokens, rewards.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job      <str>  A local training Job's id. [required]                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --rewards                                                        Export its rewards as training  │
+│                                                                  records. Required.              │
+│ --trial                                                  <str>   Only this Trial of the Job.     │
+│                                                                  Repeatable.                     │
+│ --verifier                                               <str>   Use only this verifier, as name │
+│                                                                  or name@version. Repeatable.    │
+│ --aggregate                                              <str>   Combine rewards on one target:  │
+│                                                                  sum, mean, last.                │
+│                                                                  [default: sum]                  │
+│ --include-off-recording    --no-include-off-recording            Keep rewards on steps a         │
+│                                                                  replayed App answered off its   │
+│                                                                  recording.                      │
+│                                                                  [default:                       │
+│                                                                  no-include-off-recording]       │
+│ --out                                                    <path>  Where to write JSONL.           │
+│                                                                  [default: training.jsonl]       │
+│ --help                                                           Show this message and exit.     │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1879,39 +1825,14 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural project [OPTIONS] COMMAND [ARGS]...
 
- Create, register, and inspect projects.
+ Register and inspect projects. `plural init` creates one.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ init  Create a project in ./<name>, or register the project you are in.                          │
 │ show  Show a project, local copy first, then hosted.                                             │
 │ push  Push every local resource to the bound hosted project.                                     │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural project init`
-
-```text
-
- Usage: plural project init [OPTIONS] {name}
-
- Create a project in ./<name>, or register the project you are in.
-
- Without --push this works offline. With --push, an existing local project
- is registered as it is; no local file is overwritten. A hosted project
- that already has this name is left alone unless --connect is set.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    name      <str>  Project name: lowercase letters, digits, and hyphens. [required]           │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --push                  Create a hosted project with this name and select it as your scope.      │
-│ --connect               Bind to the hosted project that already has this name. Requires --push.  │
-│ --name           <str>  Hosted project name, when it should differ from the local project.       │
-│                         Requires --push.                                                         │
-│ --help                  Show this message and exit.                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1956,120 +1877,6 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --hosted          Only look at the hosted project.                                               │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural review`
-
-```text
-
- Usage: plural review [OPTIONS] COMMAND [ARGS]...
-
- List and submit human reviews.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List Trials waiting for a human score.                                                   │
-│ submit  Record a human score. Submissions are append-only.                                       │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural review list`
-
-```text
-
- Usage: plural review list [OPTIONS]
-
- List Trials waiting for a human score.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --hosted          Hosted review assignments.                                                     │
-│ --json            Print machine-readable JSON.                                                   │
-│ --help            Show this message and exit.                                                    │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural review submit`
-
-```text
-
- Usage: plural review submit [OPTIONS] {target}
-
- Record a human score. Submissions are append-only.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    target      <str>  Trial id, or a review assignment id with --hosted. [required]            │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ *  --score           <str>  `criterion=value`, or a bare value for a one-criterion rubric.       │
-│                             [required]                                                           │
-│    --verifier        <str>  Human Verifier (local).                                              │
-│    --feedback        <str>  Notes for the record.                                                │
-│    --hosted                 Submit a hosted assignment.                                          │
-│    --help                   Show this message and exit.                                          │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural reward`
-
-```text
-
- Usage: plural reward [OPTIONS] COMMAND [ARGS]...
-
- Show a Trial's rewards and export training data. Add rewards with `plural verifier apply`.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ show    List a Trial's reward ledger.                                                            │
-│ export  Write one training record per Trial: model turns with TITO tokens and their rewards.     │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural reward export`
-
-```text
-
- Usage: plural reward export [OPTIONS]
-
- Write one training record per Trial: model turns with TITO tokens and their rewards.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --trial                                                  <str>   A local Trial id. Repeatable.   │
-│ --job                                                    <str>   Every Trial of this local Job.  │
-│ --verifier                                               <str>   Use only this verifier, as name │
-│                                                                  or name@version. Repeatable.    │
-│ --aggregate                                              <str>   Combine rewards on one target:  │
-│                                                                  sum, mean, last.                │
-│                                                                  [default: sum]                  │
-│ --include-off-recording    --no-include-off-recording            Keep rewards on steps a         │
-│                                                                  replayed App answered off its   │
-│                                                                  recording.                      │
-│                                                                  [default:                       │
-│                                                                  no-include-off-recording]       │
-│ --out                                                    <path>  Where to write JSONL.           │
-│                                                                  [default: training.jsonl]       │
-│ --help                                                           Show this message and exit.     │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural reward show`
-
-```text
-
- Usage: plural reward show [OPTIONS] {trial_id}
-
- List a Trial's reward ledger.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    trial_id      <str>  A local Trial id. [required]                                           │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --json          Print machine-readable JSON.                                                     │
-│ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2657,20 +2464,20 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural secret [OPTIONS] COMMAND [ARGS]...
 
- Set the project's setup values, stored encrypted in the hosted project.
+ Set the values Apps and Verifiers need, stored encrypted.
 
- Apps' reset and snapshot commands and Verifiers use secrets; the model never sees them. `plural
- env validate` lists the secrets each App needs. Set one with `plural secret set NAME`; `plural
- run` then supplies it to the App. For your own values, such as your API token, use `plural
- credential`.
+ `--for project` (the default) is a project setup value: Apps' reset and snapshot commands and
+ Verifiers use it. `--for agent` is your own value of a credential an Agent carries, such as your
+ CRM token; every Agent you run that carries the name acts with it, and your coworkers save their
+ own. The model never sees either. `plural env validate` lists what each App needs.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List the secrets set in the project, never their values.                                 │
-│ set     Set a secret's value in the hosted project. Prompts without echoing.                     │
-│ delete  Remove a secret's value from the hosted project.                                         │
+│ list    List the secrets set in the project, or your own, never their values.                    │
+│ set     Set a secret's value. Prompts without echoing.                                           │
+│ delete  Remove a secret's value.                                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2680,14 +2487,17 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural secret delete [OPTIONS] {name}
 
- Remove a secret's value from the hosted project.
+ Remove a secret's value.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    name      <str>  The secret to remove. [required]                                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --json          Print machine-readable JSON.                                                     │
-│ --help          Show this message and exit.                                                      │
+│ --for         <str>  project: a project setup value. agent: your own value of a credential       │
+│                      Agents carry.                                                               │
+│                      [default: project]                                                          │
+│ --json               Print machine-readable JSON.                                                │
+│ --help               Show this message and exit.                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2697,11 +2507,14 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural secret list [OPTIONS]
 
- List the secrets set in the project, never their values.
+ List the secrets set in the project, or your own, never their values.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --json          Print machine-readable JSON.                                                     │
-│ --help          Show this message and exit.                                                      │
+│ --for         <str>  project: a project setup value. agent: your own value of a credential       │
+│                      Agents carry.                                                               │
+│                      [default: project]                                                          │
+│ --json               Print machine-readable JSON.                                                │
+│ --help               Show this message and exit.                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2711,15 +2524,18 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural secret set [OPTIONS] {name}
 
- Set a secret's value in the hosted project. Prompts without echoing.
+ Set a secret's value. Prompts without echoing.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    name      <str>  The secret's name, as the App declares it. [required]                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --from-env          Read the value from the environment variable of that name.                   │
-│ --json              Print machine-readable JSON.                                                 │
-│ --help              Show this message and exit.                                                  │
+│ --for             <str>  project: a project setup value. agent: your own value of a credential   │
+│                          Agents carry.                                                           │
+│                          [default: project]                                                      │
+│ --from-env               Read the value from the environment variable of that name.              │
+│ --json                   Print machine-readable JSON.                                            │
+│ --help                   Show this message and exit.                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2962,7 +2778,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural trial [OPTIONS] COMMAND [ARGS]...
 
- Inspect, rerun, checkpoint, and fork Trials.
+ Inspect, rerun, checkpoint, fork, review, and export Trials.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --help          Show this message and exit.                                                      │
@@ -2975,6 +2791,9 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ fork        Continue a Trial from step k with other Agents, beside controls that rerun the       │
 │             original.                                                                            │
 │ ask         Ask the Inspector one question about a Trial, answered from its evidence.            │
+│ reward      List a training Job Trial's reward ledger.                                           │
+│ export      Export a Trial's record as an ATIF trajectory or a chat transcript.                  │
+│ review      List and submit human reviews.                                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -3015,6 +2834,26 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ *  --name        <str>  A lowercase name; a Task names it as TRIAL/NAME. [required]              │
 │    --json               Print machine-readable JSON.                                             │
 │    --help               Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural trial export`
+
+```text
+
+ Usage: plural trial export [OPTIONS] {trial_id}
+
+ Export a Trial's record as an ATIF trajectory or a chat transcript.
+
+ Both are built from the Trial's episode record, the one the run kept.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    trial_id      <str>  A local Trial id. [required]                                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ *  --format        <str>   atif: an ATIF trajectory. chat: an OpenAI chat transcript. [required] │
+│    --out           <path>  Where to write it. Default: stdout.                                   │
+│    --help                  Show this message and exit.                                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -3095,6 +2934,76 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural trial review`
+
+```text
+
+ Usage: plural trial review [OPTIONS] COMMAND [ARGS]...
+
+ List and submit human reviews.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --help          Show this message and exit.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
+│ list    List Trials waiting for a human score.                                                   │
+│ submit  Record a human score. Submissions are append-only.                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural trial review list`
+
+```text
+
+ Usage: plural trial review list [OPTIONS]
+
+ List Trials waiting for a human score.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --hosted          Hosted review assignments.                                                     │
+│ --json            Print machine-readable JSON.                                                   │
+│ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural trial review submit`
+
+```text
+
+ Usage: plural trial review submit [OPTIONS] {target}
+
+ Record a human score. Submissions are append-only.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    target      <str>  Trial id, or a review assignment id with --hosted. [required]            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ *  --score           <str>  `criterion=value`, or a bare value for a one-criterion rubric.       │
+│                             [required]                                                           │
+│    --verifier        <str>  Human Verifier (local).                                              │
+│    --feedback        <str>  Notes for the record.                                                │
+│    --hosted                 Submit a hosted assignment.                                          │
+│    --help                   Show this message and exit.                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural trial reward`
+
+```text
+
+ Usage: plural trial reward [OPTIONS] {trial_id}
+
+ List a training Job Trial's reward ledger.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    trial_id      <str>  A local Trial id, from a training Job. [required]                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --json          Print machine-readable JSON.                                                     │
+│ --help          Show this message and exit.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural trial show`
 
 ```text
@@ -3134,7 +3043,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ list      List resources of this kind, labeled local or hosted.                                  │
 │ delete    Delete a resource's local folder, refusing while other local resources use it.         │
 │ try       Run a Verifier on stored Trials and print what it gives, without saving anything.      │
-│ apply     Run a Verifier on stored Trials, add its rewards, and store its metric points.         │
+│ apply     Run a Verifier on stored Trials, store its metric points, and add its rewards.         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -3144,10 +3053,11 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural verifier apply [OPTIONS] {name}
 
- Run a Verifier on stored Trials, add its rewards, and store its metric points.
+ Run a Verifier on stored Trials, store its metric points, and add its rewards.
 
- Records are kept under the Verifier's name and version. A Trial that already
- has rewards from this version is left as it is: bump the Verifier's version
+ Rewards are added only to a training Job's Trials. Records are kept under
+ the Verifier's name and version. A Trial that already has rewards from
+ this version is left as it is: bump the Verifier's version
  when its logic changes, so an export can choose which labels to use. Running
  metric points from ``measure`` replace the Verifier's earlier points in the
  Trial's metric series, unless this version's are already there. The Trial's
@@ -3327,8 +3237,9 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Run a Verifier on stored Trials and print what it gives, without saving anything.
 
- Its reward and measure run again on each recorded step, its hindsight on
- the finished trajectory, and a Python check on the stored episode. Edit the Verifier and
+ Its measure runs again on each recorded step and a Python check on the
+ stored episode. On a training Job's Trials its reward runs on each step
+ too, and its hindsight on the finished trajectory. Edit the Verifier and
  run this again to see the difference; the Agent is not run.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮

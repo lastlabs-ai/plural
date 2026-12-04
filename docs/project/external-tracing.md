@@ -26,8 +26,8 @@ Tasks, Verifiers, or Apps.
 ## 1. Generate the config
 
 ```bash
-plural external init support-bot --model acme/support-v3 \
-  --url https://agents.acme.dev/plural
+plural agent init support-bot --config --model acme/support-v3 \
+  --external https://agents.acme.dev/plural
 ```
 
 This writes `plural-agent.yaml`, with a comment on every field. Edit it, then
@@ -128,8 +128,8 @@ one run only.
 ```bash
 plural agent key
 export PLURAL_API_KEY=... PLURAL_SIGNING_KEY=whsec_...
-plural external register
-plural external check
+plural agent register
+plural agent check
 ```
 
 `register` creates the Agent in your project from the config, or adds a revision when

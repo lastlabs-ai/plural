@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeProvider
+from fakes import TITO, FakeProvider, training
 from test_isolation import _artifacts, _lines, _task
 
 from plural import App, Runtime, State, action
@@ -31,7 +31,6 @@ from plural.verifiers import (
     Step,
     VerifierOutput,
     WeightedVerifier,
-    total_reward,
 )
 
 
@@ -249,12 +248,16 @@ class SeatedProvider(FakeProvider):
             json.dumps(item) + "\n" for item in episode
         ).encode()
         files[f"{root}/result.json"] = json.dumps({"seat": seat}).encode()
+        artifacts = ["episode.jsonl"]
+        if payload["capture_tito"]:
+            files[f"{root}/tito.jsonl"] = TITO
+            artifacts.append("tito.jsonl")
         event = {
             "protocol": "plural-harness-v1",
             "type": "result",
             "status": "succeeded",
             "outputs": ["result.json"],
-            "artifacts": ["episode.jsonl"],
+            "artifacts": artifacts,
             "trace_id": f"trace-{seat}",
         }
         return ExecResult(
@@ -301,6 +304,12 @@ def chips(step: Step) -> float:
     return 0.0
 
 
+def scored_by_seat(episode: Episode) -> VerifierOutput:
+    return VerifierOutput(
+        score=0.25, seats={"seat_1": 1.5, "seat_2": -1.0}, evidence=("seat_1 won the pot",)
+    )
+
+
 def _seated_task(check: Any, party: Party | int | None = None) -> TaskDefinition:
     return TaskDefinition(
         task_id="heads-up",
@@ -334,7 +343,7 @@ def _lineups(spec: JobSpec) -> list[tuple[tuple[str, str], ...]]:
 
 def test_the_job_names_the_party_and_every_attempt_seats_it_the_same_way() -> None:
     spec = JobSpec(
-        source=TaskJobSource(task=_seated_task(total_reward)),
+        source=TaskJobSource(task=_seated_task(scored_by_seat)),
         agents=_agents("a", "b", "c", "d"),
         party=("c", "a", "d"),
         attempts=2,
@@ -346,13 +355,15 @@ def test_the_job_names_the_party_and_every_attempt_seats_it_the_same_way() -> No
 
 
 def test_without_a_named_party_every_agent_plays_once() -> None:
-    spec = JobSpec(source=TaskJobSource(task=_seated_task(total_reward)), agents=_agents("a", "b"))
+    spec = JobSpec(
+        source=TaskJobSource(task=_seated_task(scored_by_seat)), agents=_agents("a", "b")
+    )
     assert _lineups(spec) == [(("seat_1", "a"), ("seat_2", "b"))]
 
 
 def test_an_agent_named_twice_plays_against_itself() -> None:
     spec = JobSpec(
-        source=TaskJobSource(task=_seated_task(total_reward)),
+        source=TaskJobSource(task=_seated_task(scored_by_seat)),
         agents=_agents("solo"),
         party=("solo", "solo", "solo"),
     )
@@ -360,14 +371,14 @@ def test_an_agent_named_twice_plays_against_itself() -> None:
 
 
 def test_a_party_the_environment_cannot_seat_is_refused() -> None:
-    task = _seated_task(total_reward)
+    task = _seated_task(scored_by_seat)
     with pytest.raises(ValueError, match="party of 1"):
         JobSpec(source=TaskJobSource(task=task), agents=_agents("solo"))
     with pytest.raises(ValueError, match="party of 9"):
         JobSpec(source=TaskJobSource(task=task), agents=_agents(*"abcdefghi"))
     with pytest.raises(ValueError, match="zed"):
         JobSpec(source=TaskJobSource(task=task), agents=_agents("a", "b"), party=("a", "zed"))
-    exact = _seated_task(total_reward, party=2)
+    exact = _seated_task(scored_by_seat, party=2)
     with pytest.raises(ValueError, match="party of 3"):
         JobSpec(source=TaskJobSource(task=exact), agents=_agents("a", "b", "c"))
 
@@ -396,7 +407,7 @@ def test_the_party_is_checked() -> None:
 
 
 def test_seat_instructions_name_numbered_seats_the_party_can_fill() -> None:
-    task = _seated_task(total_reward)
+    task = _seated_task(scored_by_seat)
     payload = task.seat_payload("seat_1", ("seat_1", "seat_2"))
     assert "your card is private" in payload["instructions"]
     assert payload["seat"] == "seat_1" and payload["seats"] == ["seat_1", "seat_2"]
@@ -415,12 +426,13 @@ async def test_each_seat_runs_its_own_harness_apart_and_is_scored_alone(tmp_path
 
     def check(episode: Episode) -> VerifierOutput:
         seen["seats"] = episode.seats
-        seen["seat_rewards"] = episode.seat_rewards
         seen["took"] = [item.get("seat") for item in episode.trajectory]
-        return total_reward(episode)
+        return scored_by_seat(episode)
 
     task = _seated_task(check)
-    spec = JobSpec(source=TaskJobSource(task=task), agents=_agents("alice", "bob"))
+    spec = training(
+        JobSpec(source=TaskJobSource(task=task), agents=_agents("alice", "bob")), tmp_path / "h"
+    )
     provider = SeatedProvider()
     provider.host_steps = [
         _seat_step(
@@ -451,7 +463,6 @@ async def test_each_seat_runs_its_own_harness_apart_and_is_scored_alone(tmp_path
     assert trial.status == "succeeded", trial.error_message
     assert trial.seat_isolation == "os_user"
     assert seen["seats"] == ("seat_1", "seat_2")
-    assert seen["seat_rewards"] == {"seat_1": (0.5, 1.0), "seat_2": (-1.0,)}
     assert seen["took"] == ["seat_1", "seat_2"]
     by_seat = {item.seat: item for item in trial.seats}
     assert by_seat["seat_1"].agent_name == "alice" and by_seat["seat_1"].score == 1.5
@@ -525,7 +536,7 @@ async def test_harness_setup_runs_before_any_secret_or_seat_is_in_the_runtime(
 
     monkeypatch.setattr("plural.execution.engine.HarnessRunner.setup", setup)
     spec = JobSpec(
-        source=TaskJobSource(task=_seated_task(total_reward)), agents=_agents("alice", "bob")
+        source=TaskJobSource(task=_seated_task(scored_by_seat)), agents=_agents("alice", "bob")
     )
     result = await JobRunner(spec, provider=Recording(), store=JobStore(tmp_path / "j")).run()
     assert result.trials[0].status == "succeeded", result.trials[0].error_message
@@ -537,7 +548,7 @@ async def test_a_party_never_plays_when_its_seats_cannot_be_kept_apart(tmp_path:
     provider = SeatedProvider()
     provider.seat_users = {}
     spec = JobSpec(
-        source=TaskJobSource(task=_seated_task(total_reward)), agents=_agents("alice", "bob")
+        source=TaskJobSource(task=_seated_task(scored_by_seat)), agents=_agents("alice", "bob")
     )
     result = await JobRunner(spec, provider=provider, store=JobStore(tmp_path / "j")).run()
     (trial,) = result.trials
@@ -585,7 +596,7 @@ async def test_a_shared_party_plays_as_one_user_and_says_so(tmp_path: Path) -> N
             self.asked_for_users = True
             return await super().isolate_seats(handle, seats)
 
-    task = _seated_task(total_reward)
+    task = _seated_task(scored_by_seat)
     task = task.model_copy(
         update={
             "environment": task.environment.model_copy(

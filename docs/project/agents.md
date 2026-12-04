@@ -388,7 +388,7 @@ credentials:
 Then save your own value once, from the CLI or under **Credentials** on your Profile:
 
 ```bash
-plural credential set CRM_TOKEN
+plural secret set CRM_TOKEN --for agent
 ```
 
 Every Agent you run that needs `CRM_TOKEN` now uses yours. Your coworker runs the same
@@ -412,8 +412,8 @@ agent = Agent(model="openai/gpt-5.6", name="sales-bot",
 Job(task, [agent], credentials={"sales-bot": {"CRM_TOKEN": token}}).run()
 ```
 
-`plural credential list` shows the names you have saved, never the values, and
-`plural credential delete NAME` deletes one.
+`plural secret list --for agent` shows the names you have saved, never the values, and
+`plural secret delete NAME --for agent` deletes one.
 :::
 
 :::details What each Trial records

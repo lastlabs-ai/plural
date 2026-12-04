@@ -24,28 +24,28 @@ are the same for your own system.
 
 | Your system offers | Add it with |
 | --- | --- |
-| An MCP server, started locally or reached at a URL | `plural app add ENV --mcp URL_OR_COMMAND` |
-| An HTTP API with an OpenAPI document | `plural app add ENV --openapi SPEC` |
-| Recorded conversations of an agent using it | `plural app add ENV --traces FILE`; see [Start from traces](from-traces.md) |
+| An MCP server, started locally or reached at a URL | `plural env app add ENV --mcp URL_OR_COMMAND` |
+| An HTTP API with an OpenAPI document | `plural env app add ENV --openapi SPEC` |
+| Recorded conversations of an agent using it | `plural env app add ENV --traces FILE`; see [Start from traces](from-traces.md) |
 | Files: documents, CSV, JSON, JSONL, or SQLite, with no API | Plural's files server, `server: plural.mcp.files:server`; see [Build an MCP server](../guides/build-mcp-server.md#start-from-plurals-files-server) |
 | A database, warehouse, or data lake | Your own FastMCP server; see [Build an MCP server](../guides/build-mcp-server.md#work-in-a-data-lake-or-warehouse) |
 | Nothing an Agent can call yet | `plural env init`, then write the tools; see [Build an MCP server](../guides/build-mcp-server.md) |
 
-`plural app add` adds one system to an Environment as an App, whose actions are what
+`plural env app add` adds one system to an Environment as an App, whose actions are what
 the system offers. It creates the Environment the first time, writing an ordinary
 `environment.yaml`, and adds to it after that, so you run it once per system. A hosted
 MCP server can also be added from the Environment's Apps tab, with **Add system**.
 Create a project to hold it:
 
 ```bash
-plural project init notes
+plural init notes
 cd notes
 ```
 
 ## 2. Add the system
 
 ```bash
-plural app add office \
+plural env app add office \
   --mcp "npx -y @modelcontextprotocol/server-memory" \
   --env 'MEMORY_FILE_PATH=${PLURAL_APP_DIR}/memory.jsonl'
 ```
@@ -89,7 +89,7 @@ its own scopes. The App names the credential; the Agent carries it. With your ow
 address in place of the example one:
 
 ```bash
-plural app add sales \
+plural env app add sales \
   --mcp https://mcp.example.com/v1 --app crm \
   --header 'Authorization=Bearer ${CRM_TOKEN}'
 plural agent init sales-bot
@@ -106,15 +106,15 @@ credentials:
 Then save your own token to your account, and check the Agent:
 
 ```bash
-plural credential set CRM_TOKEN
+plural secret set CRM_TOKEN --for agent
 plural agent validate sales-bot
 ```
 
 Runs that use the CRM App then take `--agent sales-bot`.
 
 **What just happened.** `${CRM_TOKEN}` stays a reference in `environment.yaml`, listed
-under the App's `credentials`; the value never enters your project. `plural credential
-set` prompts for it without echoing it and saves it, encrypted, to your account; a
+under the App's `credentials`; the value never enters your project. `plural secret set
+--for agent` prompts for it without echoing it and saves it, encrypted, to your account; a
 coworker saves their own. The value goes only to the process that runs the Apps, never
 to the model or its Harness, and each Trial records whose token acted, its scopes, and
 a fingerprint of the value. A `--model` run carries no credentials, so it can't use this
@@ -270,7 +270,7 @@ server what it held. The evidence is the server's answer, not the model's. To se
 step rewards:
 
 ```bash
-plural reward show trl_25307cebd405ee1f5018590a
+plural trial reward trl_25307cebd405ee1f5018590a
 ```
 
 ```text
@@ -279,13 +279,13 @@ step  e3     +0.500  step:remembered@0.1.0
 
 ## Several systems in one Environment
 
-When the work spans systems, add each to the same Environment. Every `plural app add`
+When the work spans systems, add each to the same Environment. Every `plural env app add`
 appends an App and keeps everything already there:
 
 ```bash
-plural app add support --mcp https://mcp.example.com/v1 --app crm \
+plural env app add support --mcp https://mcp.example.com/v1 --app crm \
   --header 'Authorization=Bearer ${CRM_TOKEN}'
-plural app add support --openapi billing.yaml \
+plural env app add support --openapi billing.yaml \
   --header 'Authorization=Bearer ${BILLING_TOKEN}'
 ```
 
@@ -338,7 +338,7 @@ You have a Benchmark, `memory`, that you can rerun on any model with
 Next:
 
 - Add Tasks for the work you care about, each with its own starting state.
-- Add the other systems the work touches with `plural app add`, as in
+- Add the other systems the work touches with `plural env app add`, as in
   [Several systems in one Environment](#several-systems-in-one-environment).
 - The [MCP guide](../guides/connect-mcp-server.md) covers tool filters, Python hooks,
   and troubleshooting.

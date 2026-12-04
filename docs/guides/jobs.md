@@ -194,7 +194,7 @@ hosted project lets your team see it in the web app under Jobs. First bind the
 checkout and push its resources:
 
 ```bash
-plural project init support-queue --push
+plural init support-queue --push
 plural project push
 ```
 
@@ -226,8 +226,8 @@ plural job show JOB_ID
 plural trial show TRIAL_ID
 plural job rerun JOB_ID
 plural trial rerun TRIAL_ID
-plural review list
-plural review submit TRIAL_ID --verifier human-review --score 1
+plural trial review list
+plural trial review submit TRIAL_ID --verifier human-review --score 1
 ```
 
 `job rerun` runs a Job again with the exact inputs it pinned and creates a new

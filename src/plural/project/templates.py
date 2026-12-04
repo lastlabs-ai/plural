@@ -76,7 +76,7 @@ MIN_SDK_VERSION = "0.21"
 
 
 def project_scaffold(name: str) -> Scaffold:
-    """Files for ``plural project init``.
+    """Files for ``plural init``.
 
     Returns:
         The project scaffold.
@@ -128,7 +128,7 @@ plural verifier init <name>
 plural task init <name> --environment <env> --verifier <verifier>
 plural task validate <name>
 plural run --task <name> --model <model>
-plural project init {name} --push   # register this project with Plural
+plural init {name} --push   # register this project with Plural
 plural task push <name> --with-deps
 ```
 """
@@ -606,8 +606,8 @@ _TASK_INSTRUCTION = """\
 _VERIFIER_YAML = """\
 # Verifier: what counts as a good episode for the Tasks that list it.
 # check scores the finished episode; Tasks and Benchmarks rank on that score.
-# reward rewards each action, for training. It changes the score only when
-# check is total_reward. hindsight credits steps once the episode is over.
+# reward rewards each action and hindsight credits steps once the episode is
+# over. Both run only in training Jobs, and never change the score.
 # Try changes on stored Trials with `plural verifier try {name} --job JOB_ID`.
 name: {name}
 kind: deterministic
@@ -748,7 +748,7 @@ external:
 
 _BENCHMARK_YAML = """\
 # Benchmark: a named collection of Tasks and the rules for ranking results.
-# Results rank on the Verifier score only; rewards count only through a check of total_reward.
+# Results rank on the Verifier score only; rewards are only for training Jobs.
 name: {name}
 description: ""
 # PLURAL-TODO: state the motivation: what this Benchmark measures and why it matters.

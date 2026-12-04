@@ -508,7 +508,7 @@ async def test_with_apps_the_harness_files_never_stand_in_for_the_host(tmp_path:
 
     def check(episode: Episode) -> VerifierOutput:
         seen["observation"] = episode.observation
-        seen["total"] = episode.outcome.total_reward
+        seen["terminated"] = episode.outcome.terminated
         return VerifierOutput(score=1, evidence=("ok",))
 
     spec = _spec(
@@ -516,13 +516,13 @@ async def test_with_apps_the_harness_files_never_stand_in_for_the_host(tmp_path:
         _planting_agent(),
     )
     provider = _Planted("docker")
-    provider.result = b'{"total_reward": 500, "terminated": true}'
+    provider.result = b'{"terminated": true}'
     store = JobStore(tmp_path / "jobs")
 
     result = await JobRunner(spec, provider=provider, store=store, environ=_environ()).run()
 
     assert result.status == "succeeded", result.trials[0].error_message
-    assert seen == {"observation": {}, "total": 0.0}
+    assert seen == {"observation": {}, "terminated": False}
     artifacts = _artifacts(store, spec)
     assert (artifacts / "steps.jsonl").read_text() == ""
     for name in _PLANTED[:3]:

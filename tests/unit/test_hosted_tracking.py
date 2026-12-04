@@ -316,8 +316,8 @@ def test_only_a_finished_local_job_can_be_pushed(
     )
     monkeypatch.chdir(project.root)
 
-    unknown = CliRunner().invoke(app, ["job", "push", "job_missing"])
-    running = CliRunner().invoke(app, ["job", "push", "job_running"])
+    unknown = CliRunner().invoke(app, ["job", "record", "job_missing"])
+    running = CliRunner().invoke(app, ["job", "record", "job_running"])
 
     assert unknown.exit_code == 1
     assert "No local Job 'job_missing'" in unknown.output

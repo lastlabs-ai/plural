@@ -1919,8 +1919,8 @@ Benchmarks rank on. It is a function of the :class:`Episode`, a
 ``reward`` rewards each action while the episode runs. It is a function of
 one :class:`Step`, or a ``{"python": "verify.py:reward"}`` reference, and
 runs in the Runtime beside the Apps, so it can read every App. What it
-returns goes to the Trial's reward ledger. Rewards reach the score only
-when ``check`` is :func:`total_reward`.
+returns goes to the Trial's reward ledger. It runs only in training Jobs,
+and a reward never reaches the score.
 
 ``hindsight`` credits the finished trajectory as a whole: a function of a
 :class:`~plural.rewards.HindsightTrial` that returns

@@ -427,7 +427,7 @@ class _PluralSink:
         if found is None:
             log.warning(
                 "Agent %r is not registered in Plural, so its traces are not linked to it. "
-                "Run `plural external register`.",
+                "Run `plural agent register`.",
                 name,
             )
         with self._lock:

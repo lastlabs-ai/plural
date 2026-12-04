@@ -1,8 +1,8 @@
 """Rewards: credit attached to trajectory targets, kept in a ledger beside the trajectory.
 
 A reward is credit for part of what happened in an episode. It never reaches the
-Agent, and counts toward a score only through a Verifier whose ``check`` is
-:func:`~plural.verifiers.total_reward`. Each one is a :class:`RewardRecord` in
+Agent, never counts toward a score, and exists only in a training Job. Each one is
+a :class:`RewardRecord` in
 an append-only ledger, ``rewards.jsonl``, stored next to the trajectory rather
 than inside it. The trajectory stays immutable, so a Trial can be relabeled any
 number of times without rerunning it, and older labels are kept.

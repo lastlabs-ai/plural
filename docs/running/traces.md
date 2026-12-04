@@ -128,7 +128,7 @@ If an agent is already running somewhere, such as in production or another
 framework, its recorded conversations can become an Environment and Tasks:
 
 ```bash
-plural app add support --traces conversations.json
+plural env app add support --traces conversations.json
 ```
 
 This writes an Environment with one replay App per system the traces used, whose

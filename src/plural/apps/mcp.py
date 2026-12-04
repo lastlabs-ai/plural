@@ -169,13 +169,13 @@ def expand(
             raise MCPError(
                 f"{name} is a credential the running Agent supplies, and it is not set "
                 "here. Export it to reach the server now, or save your value with "
-                f"`plural credential set {name}`."
+                f"`plural secret set {name} --for agent`."
             )
         if found is None:
             raise MCPError(
                 f"{name} is not set. Export it, store it in the hosted project with "
                 f"`plural secret set {name}`, or, for an Agent's credential, save your "
-                f"value with `plural credential set {name}`."
+                f"value with `plural secret set {name} --for agent`."
             )
         return found
 

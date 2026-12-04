@@ -438,7 +438,6 @@ The `Artifacts` directory holds the full record of the attempt:
 - `observation.json`: the last thing an action returned, which is what the Agent saw.
 - `state.json`: the final State, including the `expected` category the Agent never saw.
 - `apps.json`: each App's State at the start and the end, with its control level.
-- `rewards.jsonl`: the reward ledger, one line per reward.
 - `result.json`: the Agent's final response.
 
 Each Verifier's score, sub-scores, evidence, and feedback are in the Trial's
@@ -508,8 +507,8 @@ revision, and earlier results keep pointing at the revisions they ran.
 To judge how *good* the reply is, not only whether there is one, add an
 [AgentVerifier](../project/verifiers.md#agentverifier) with a rubric, or a
 [HumanVerifier](../project/verifiers.md#humanverifier). A HumanVerifier pauses the
-Trial until a person scores it: `plural review list` shows waiting Trials, and
-`plural review submit <trial-id> --verifier <name> --score <value>` records the score.
+Trial until a person scores it: `plural trial review list` shows waiting Trials, and
+`plural trial review submit <trial-id> --verifier <name> --score <value>` records the score.
 
 ## Push it and record runs
 
@@ -520,7 +519,7 @@ project:
 
 ```bash
 plural auth login
-plural project init support-queue --push
+plural init support-queue --push
 plural benchmark push support-triage --with-deps
 plural agent push scripted --with-deps
 plural run --benchmark support-triage --agent scripted --record

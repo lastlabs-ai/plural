@@ -342,7 +342,6 @@ def _episode_outcome(artifacts: Sequence[DownloadedFile]) -> EpisodeOutcome:
         terminated=bool(result.get("terminated")),
         truncated=bool(result.get("truncated")),
         turns=int(result.get("turns") or 0),
-        total_reward=float(result.get("total_reward") or 0),
     )
 
 

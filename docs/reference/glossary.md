@@ -125,22 +125,21 @@ For the bigger picture, read [Core concepts](../getting-started/concepts.md).
   is the only thing a leaderboard ranks on. *Precisely:* the number a Verifier
   produces, aggregated onto the Trial. It is the only thing a Benchmark ranks on.
 - **Reward:** a small bit of credit for one move, used to train models, given by a
-  Verifier's `reward` function. It counts toward the score only when that Verifier's
-  `check` is `total_reward`, and the AI never sees it. *Precisely:* credit on one target of a
-  trajectory (a step, a model call, or a span within one), recorded in the Trial's
-  reward ledger. It reaches a score only through `check: total_reward`, which scores
-  by that Verifier's own rewards. `Trial.step_reward_total` is the episode's
-  total of per-step rewards.
+  Verifier's `reward` function, only in training Jobs. It never counts toward the score,
+  and the AI never sees it. *Precisely:* credit on one target of a trajectory (a step,
+  a model call, or a span within one), recorded in a training Trial's reward ledger.
+  `Trial.step_reward_total` is a training episode's total of per-step rewards, and
+  `None` in an evaluation.
 - **Step reward:** a reward for one action, given while the attempt runs.
   *Precisely:* what a Verifier's `reward` function returns after each action, recorded
   with source `step`, the Verifier's name and version, and the step it credits.
 - **Hindsight credit:** rewards a Verifier hands out after an attempt is over,
   looking at the whole thing. *Precisely:* what a Verifier's `hindsight` function
   returns for a finished Trial, recorded with source `hindsight`. It runs after `check`
-  on every Trial of a Task that lists the Verifier, and on stored Trials with
-  `plural verifier apply`.
-- **Reward ledger:** every reward one attempt earned, wherever it came from.
-  *Precisely:* `rewards.jsonl` in a Trial's artifacts, one record per reward, with its
+  on every training Trial of a Task that lists the Verifier, and on stored training
+  Trials with `plural verifier apply`.
+- **Reward ledger:** every reward one training attempt earned, wherever it came from.
+  *Precisely:* `rewards.jsonl` in a training Trial's artifacts, one record per reward, with its
   source, verifier, version, target, and value.
 - **Stop reason:** why an attempt ended, such as the game finishing or the AI running
   out of turns. *Precisely:* how one episode ended, one of `plural.STOP_REASONS`, such

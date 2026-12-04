@@ -24,9 +24,9 @@ Read the Trial's evidence and the Verifier's rubric before choosing a score. Lis
 the local Trials waiting for review, open one, then submit a score for it:
 
 ```bash
-plural review list
+plural trial review list
 plural trial show TRIAL_ID
-plural review submit TRIAL_ID \
+plural trial review submit TRIAL_ID \
   --verifier policy-review \
   --score 2 \
   --feedback "Compliant and actionable."
@@ -48,7 +48,7 @@ combines the Human Verifier's score with the other Verifiers' scores by their
 
 ## Evidence and access
 
-`plural review list` reports the pending Trial, Job, and Verifier identifiers; it
+`plural trial review list` reports the pending Trial, Job, and Verifier identifiers; it
 does not expose the full contracted evidence view. Open the evidence with
 `plural trial show TRIAL_ID` and the artifacts directory it prints.
 
@@ -67,8 +67,8 @@ Reviews for Jobs in your hosted project come as review assignments. Use the same
 commands with `--hosted`:
 
 ```bash
-plural review list --hosted
-plural review submit ASSIGNMENT_ID --hosted --score quality=2
+plural trial review list --hosted
+plural trial review submit ASSIGNMENT_ID --hosted --score quality=2
 ```
 
 A hosted submission names each criterion with `criterion=value`. Hosted reviews

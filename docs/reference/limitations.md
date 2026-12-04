@@ -21,7 +21,7 @@ These apply when you push, pull, or run in a hosted project.
 
 - Hosted commands (`push`, `pull`, `run --record`, and hosted `show`, `list`,
   `job`, `trial`, and `review` commands) need `plural auth login` and a project
-  registered with `plural project init <name> --push`. Local commands need
+  registered with `plural init <name> --push`. Local commands need
   neither.
 - Plural never runs a Job on its own servers: every Job runs from the machine
   that starts it, and cloud sandboxes come from an Environment's Runtime.
@@ -60,7 +60,7 @@ These apply to where code runs and what a run can see or measure.
 - Redaction matches exact secret values in captured logs. It cannot catch a
   secret that code has encoded or transformed, and it does not apply to custom
   artifacts or external logs.
-- `plural review list` does not expose the full contracted evidence view; open
+- `plural trial review list` does not expose the full contracted evidence view; open
   the evidence with `plural trial show`.
 - Cost limits cannot meter model calls a custom Harness makes outside Plural's
   gateway.

@@ -534,7 +534,7 @@ class TrialEvidence:
         """Steps ``start`` to ``end``, inclusive, as the Agent and the host saw them.
 
         Returns:
-            Each step's action, arguments, observation, error, and reward.
+            Each step's action, arguments, observation, and error.
         """
         rows = []
         for item in self.steps:
@@ -553,7 +553,6 @@ class TrialEvidence:
                     "observation": clip(str(item.get("rendered") or "")),
                     "error": info.get("error"),
                     "unknown_action": bool(info.get("unknown_action")),
-                    "reward": item.get("reward"),
                     "terminated": item.get("terminated"),
                 }
             )
@@ -714,19 +713,6 @@ class TrialEvidence:
             for name, value in dict(item.get("values") or {}).items():
                 running.setdefault(name, []).append({"step": item.get("step"), "value": value})
         return {"final": dict(self.result.metrics), "running": running}
-
-    def rewards(self) -> dict[str, Any]:
-        """The reward on each step, and the episode's total.
-
-        Returns:
-            ``steps`` with a reward, and ``total``.
-        """
-        rows = [
-            {"step": item.get("step"), "reward": item.get("reward"), "by": item.get("rewards")}
-            for item in self.steps
-            if item.get("reward") or item.get("rewards")
-        ]
-        return {"steps": rows, "total": self.result.step_reward_total}
 
     def verifier_output(self) -> list[dict[str, Any]]:
         """What each Verifier decided, and why.

@@ -1,7 +1,7 @@
 """``plural-agent.yaml``: how an agent service registers with Plural and traces its runs.
 
-The file lives next to the agent's code. ``plural external init`` writes one with
-every field explained; edit it, then ``plural external register``. Each run can
+The file lives next to the agent's code. ``plural agent init NAME --config`` writes one with
+every field explained; edit it, then ``plural agent register``. Each run can
 override the tracing section in code (:meth:`plural.external.Tracer.run`) or
 with ``PLURAL_TRACE_*`` environment variables.
 """
@@ -213,7 +213,7 @@ class AgentConfig(_Section):
             data = yaml.safe_load(source.read_text("utf-8")) or {}
         except FileNotFoundError:
             raise ConfigurationError(
-                f"{source} does not exist. Run `plural external init` to write one."
+                f"{source} does not exist. Run `plural agent init NAME --config` to write one."
             ) from None
         except yaml.YAMLError as exc:
             raise ConfigurationError(f"{source} is not valid YAML: {exc}") from None
@@ -296,7 +296,7 @@ def _flag(variable: str, value: str) -> bool:
 def render_template(
     *, name: str, version: str = "0.1.0", model: str = "", url: str | None = None
 ) -> str:
-    """The commented ``plural-agent.yaml`` that ``plural external init`` writes.
+    """The commented ``plural-agent.yaml`` that ``plural agent init --config`` writes.
 
     Returns:
         The YAML text.

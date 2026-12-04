@@ -43,7 +43,7 @@ Activate the environment where Plural is installed. Run
 Plural 0.15 removed these commands and files:
 
 - `plural init`, `plural validate`, `plural inspect`, and `plural export`: use
-  `plural project init`, `plural <kind> validate`, and `plural <kind> show --json`.
+  `plural init`, `plural <kind> validate`, and `plural <kind> show --json`.
 - `plural <kind> publish`: a push makes a revision available; there is no
   publish step.
 - `plural run FILE` and `job.yaml`: use `plural run -t|-b NAME -m MODEL|-a AGENT`.
@@ -62,10 +62,10 @@ See [Migrate to 0.15](../migration/projects.md) for the full mapping.
 
 Resource and run commands look for `project.yaml` in the current directory and
 its parents. Run them inside the project, or create one with
-`plural project init NAME`.
+`plural init NAME`.
 
 Hosted commands such as `push` also need the folder bound to a hosted project;
-`plural project init NAME --push` creates or connects it. If a push says your scope
+`plural init NAME --push` creates or connects it. If a push says your scope
 selects a different project, run `plural auth scope -p NAME` for the bound project,
 or `plural auth scope --account` for account scope.
 
@@ -231,7 +231,7 @@ zero-scoring completed Trials in your comparison.
 
 ## A review is still pending
 
-Use `plural review list` for local Trials or `plural review list --hosted` for
+Use `plural trial review list` for local Trials or `plural trial review list --hosted` for
 hosted assignments. Submit all required criteria in their declared ranges. A
 pending human score withholds the final score; it is not a runtime timeout.
 

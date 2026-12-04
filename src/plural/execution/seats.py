@@ -330,7 +330,7 @@ def seat_results(
     agents: Mapping[str, tuple[str, str, str]],
     scores: Mapping[str, float | None],
     steps: Sequence[Mapping[str, Any]],
-    ledger: Sequence[RewardRecord],
+    ledger: Sequence[RewardRecord] | None,
     traces: Mapping[str, str | None],
     costs: Mapping[str, float | None],
     errors: Mapping[str, str],
@@ -344,7 +344,7 @@ def seat_results(
         agents: Seat to the Agent's id, name, and digest.
         scores: Seat to score, from :func:`seat_scores`.
         steps: The host's steps.
-        ledger: The Trial's reward ledger.
+        ledger: The Trial's reward ledger; ``None`` outside a training Job.
         traces: Seat to its Harness's trace id.
         costs: Seat to its Harness's model cost.
         errors: Seat to how its Harness failed, for one that did.
@@ -364,7 +364,9 @@ def seat_results(
             agent_name=agents[seat][1],
             agent_digest=agents[seat][2],
             score=scores.get(seat),
-            step_reward_total=math.fsum(
+            step_reward_total=None
+            if ledger is None
+            else math.fsum(
                 record.value * record.weight
                 for record in ledger
                 if record.seat == seat and record.source == "step"
