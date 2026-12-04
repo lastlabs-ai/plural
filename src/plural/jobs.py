@@ -657,13 +657,6 @@ class JobSpec(FrozenModel):
         default=None,
         description="For a fork Job: the checkpoint, the candidates, and the control.",
     )
-    portable: bool = Field(
-        default=False,
-        description=(
-            "The Job's identity names its local sources by content, not by path, so the "
-            "same project plans the same Job and Trial ids in any folder on any machine."
-        ),
-    )
 
     @model_serializer(mode="wrap")
     def _omit_no_party(self, handler: SerializerFunctionWrapHandler) -> Any:
@@ -679,8 +672,6 @@ class JobSpec(FrozenModel):
                 data.pop("purpose", None)
             if self.fork is None:
                 data.pop("fork", None)
-            if not self.portable:
-                data.pop("portable", None)
         return data
 
     @model_validator(mode="after")
@@ -828,10 +819,12 @@ class JobSpec(FrozenModel):
 
     @property
     def content_hash(self) -> str:
-        """Stable Job configuration digest."""
-        if self.run_id is None:
-            return content_hash(self.model_dump(mode="json", exclude={"run_id"}))
-        return content_hash(self)
+        """What was run, naming each local source by its content.
+
+        Never the run's nonce, ``run_id``: identical runs have identical hashes and
+        different ids.
+        """
+        return content_hash(_without_local_paths(self.model_dump(mode="json", exclude={"run_id"})))
 
     @property
     def job_id(self) -> str:
@@ -858,9 +851,7 @@ class JobSpec(FrozenModel):
                 "seat": self.fork.seat,
                 "change": self.fork.change,
             }
-        if self.portable:
-            return stable_id("job", _without_local_paths(json.loads(canonical_json(identity))))
-        return stable_id("job", identity)
+        return stable_id("job", _without_local_paths(json.loads(canonical_json(identity))))
 
     @property
     def max_attempt(self) -> int:
@@ -1616,7 +1607,6 @@ class Job:
             priority=priority,
             retry=retry or RetryPolicy(),
             purpose=purpose,
-            portable=True,
         )
         self.catalog = catalog or ModelCatalog()
         self.plan = self.spec.plan(self.catalog)

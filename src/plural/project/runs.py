@@ -1779,18 +1779,20 @@ _SNAPSHOT_IGNORED = ("__pycache__", ".git", ".plural", ".DS_Store")
 
 
 def _load_local(workspace: Workspace, job_id: str) -> tuple[JobSpec, RunRecord]:
+    from plural.execution.store import read_job_spec
+
     directory = workspace.project.jobs_dir / job_id
     config = directory / "config.json"
     record_path = directory / RUN_RECORD
     if not config.is_file() or not record_path.is_file():
         raise ProjectError(f"No local Job {job_id!r} in {workspace.project.jobs_dir}.")
-    spec = JobSpec.model_validate_json(config.read_text("utf-8"))
+    spec = read_job_spec(config)
     record = RunRecord(**json.loads(record_path.read_text("utf-8")))
     return _rebind_checks(workspace, _relocate_sources(workspace, spec)), record
 
 
 def _relocate_sources(workspace: Workspace, spec: JobSpec) -> JobSpec:
-    """Point a portable Job's local sources at this project's snapshots of them.
+    """Point a Job's local sources at this project's snapshots of them.
 
     A Job that ran in another folder, such as a detached run's sandbox, names
     its snapshots by that folder's path. Its identity names them by content,
@@ -1799,8 +1801,6 @@ def _relocate_sources(workspace: Workspace, spec: JobSpec) -> JobSpec:
     Returns:
         The spec, with each source that is missing here found by its digest.
     """
-    if not spec.portable:
-        return spec
 
     def here(kind: str, name: str, source: PackageSource) -> PackageSource:
         if source.kind != "local" or source.digest is None or Path(source.uri).exists():

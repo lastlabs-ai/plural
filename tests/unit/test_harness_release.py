@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import email.message
+import gzip
 import io
 import json
 import tarfile
@@ -161,8 +162,10 @@ def test_archive_rejects_traversal(tmp_path: Path) -> None:
 
 
 def _tar(*members: tuple[str, bytes], link: str | None = None) -> bytes:
+    """A gzipped tarball, the same bytes every time, so that every xdist worker
+    collects the tests it parametrizes under the same ids."""
     payload = io.BytesIO()
-    with tarfile.open(fileobj=payload, mode="w:gz") as archive:
+    with tarfile.open(fileobj=payload, mode="w") as archive:
         for name, data in members:
             info = tarfile.TarInfo(name)
             info.size = len(data)
@@ -172,7 +175,7 @@ def _tar(*members: tuple[str, bytes], link: str | None = None) -> bytes:
             info.type = tarfile.SYMTYPE
             info.linkname = "/etc/passwd"
             archive.addfile(info)
-    return payload.getvalue()
+    return gzip.compress(payload.getvalue(), mtime=0)
 
 
 def test_validate_archive_lists_files_without_extracting(tmp_path: Path) -> None:
