@@ -312,7 +312,7 @@ def test_an_agent_that_refuses_or_never_finishes_fails_the_trial(
 
     refused = Job(_task(tmp_path), agents=[_agent(service)]).run().trials[0]
     _Service.status = 202
-    silent = Job(_task(tmp_path, max_seconds=1), agents=[_agent(service)]).run().trials[0]
+    silent = Job(_task(tmp_path, max_seconds=3), agents=[_agent(service)]).run().trials[0]
 
     assert refused.status == "failed"
     assert "refused the episode with HTTP 503" in (refused.error_message or "")
