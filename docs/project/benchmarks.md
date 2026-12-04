@@ -430,7 +430,8 @@ fair. All of these fields are optional. A Benchmark without them still runs, but
 cannot rank results officially until it declares a track.
 
 ```python
-from plural import Benchmark, BenchmarkCategory, BenchmarkScoring, EvaluationTrack
+from plural import Benchmark
+from plural.benchmarks import BenchmarkCategory, BenchmarkScoring, EvaluationTrack
 
 benchmark = Benchmark(
     name="support-triage",

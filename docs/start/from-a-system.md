@@ -177,7 +177,8 @@ Replace `verifiers/remembered/verify.py` with:
 import json
 from typing import Any
 
-from plural import Episode, VerifierOutput, Step
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 
 def ada(found: Any) -> list[dict[str, Any]]:

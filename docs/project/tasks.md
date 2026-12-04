@@ -446,7 +446,7 @@ file directly under `PLURAL_RESOURCES_DIR`.
 A `Task` built in Python takes the same file as an inline resource:
 
 ```python
-from plural import Resource
+from plural.environments import Resource
 
 invoice = Resource(
     "invoice.csv",

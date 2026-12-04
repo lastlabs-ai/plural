@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from plural.common import ErrorCode
-from plural.evidence import first_json_mapping
 from plural.execution.apps import AppHostSession
 from plural.execution.bootstrap import (
     RUNTIME_VERSION_VARIABLE,
@@ -30,6 +29,7 @@ from plural.execution.engine.collect import (
     _jsonl_artifact,
     _redact_bytes,
     _with_artifact,
+    first_json_mapping,
 )
 from plural.execution.engine.errors import ExecutionFailure
 from plural.execution.engine.plan import _Attempt

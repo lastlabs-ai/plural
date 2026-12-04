@@ -18,7 +18,7 @@ import typer
 
 from plural.apps.definition import SecretReference
 from plural.cli.common import JSON_OPTION, emit, fail, handled, muted, rows, success
-from plural.cli.runtime_commands import _project_studio
+from plural.cli.runtime_commands import _project_client
 from plural.errors import PluralError
 from plural.project import ProjectError
 
@@ -49,8 +49,8 @@ def _name(value: str) -> str:
 @handled
 def secret_list(as_json: bool = JSON_OPTION) -> None:
     """List the secrets set in the project, never their values."""
-    studio, project = _project_studio()
-    items = studio.secrets.list()
+    client, project = _project_client()
+    items = client.secrets.list()
     emit(
         items,
         as_json=as_json,
@@ -86,8 +86,8 @@ def secret_set(
         value = sys.stdin.read().rstrip("\n")
     if not value:
         fail(f"{name} needs a value.")
-    studio, project = _project_studio()
-    item = studio.secrets.set(name, value)
+    client, project = _project_client()
+    item = client.secrets.set(name, value)
     emit(
         item,
         as_json=as_json,
@@ -102,8 +102,8 @@ def secret_delete(
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Remove a secret's value from the hosted project."""
-    studio, project = _project_studio()
-    studio.secrets.delete(_name(name))
+    client, project = _project_client()
+    client.secrets.delete(_name(name))
     emit(
         {"name": name, "deleted": True},
         as_json=as_json,
@@ -127,8 +127,8 @@ def project_secret_source() -> Callable[[str], str | None]:
         if name not in found:
             found[name] = None
             try:
-                studio, _ = _project_studio()
-                grant = studio.secrets.resolve([name])
+                client, _ = _project_client()
+                grant = client.secrets.resolve([name])
             except (PluralError, ProjectError, OSError, httpx.HTTPError):
                 return None
             value = (grant.get("environ") or {}).get(name)
@@ -147,8 +147,8 @@ def project_secret_names() -> set[str]:
         The stored names; never their values.
     """
     try:
-        studio, _ = _project_studio()
-        return {str(item["name"]) for item in studio.secrets.list()}
+        client, _ = _project_client()
+        return {str(item["name"]) for item in client.secrets.list()}
     except (PluralError, ProjectError, OSError, httpx.HTTPError):
         return set()
 

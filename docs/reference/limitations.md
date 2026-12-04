@@ -92,7 +92,6 @@ separately and can add their own provider requirements.
 - An Environment with no Apps has an App host on every Runtime, Docker and Daytona
   included, so its Trials keep a timeline and workspace snapshots and can reach the
   `verified` trust tier. An External Agent in one has no App host.
-- Hermes isn't offered the Environment's actions; it works only in the workspace.
 
 ## Training
 

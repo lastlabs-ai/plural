@@ -51,7 +51,7 @@ Nothing a Harness writes can add a score, a reward, or new actions to the Trial.
 ## Built-in versus custom
 
 Omit `harness` on the Agent to use `native`, Plural's built-in tool loop. Set it to
-`"claude-code"`, `"codex"`, or `"hermes"` for a vendor tool, or to an instance of
+`"claude-code"` or `"codex"` for a vendor tool, or to an instance of
 your own `Harness` subclass when you need a custom loop:
 
 ```python

@@ -21,7 +21,7 @@ from plural.common import (
 )
 from plural.harness.retrieval import source_digest
 
-BUILTIN_HARNESS_NAMES = ("hermes", "claude-code", "codex")
+BUILTIN_HARNESS_NAMES = ("claude-code", "codex")
 LEGACY_DECLARED_HARNESS_NAMES = frozenset({*BUILTIN_HARNESS_NAMES, "cursor"})
 
 _CODE_CAPABILITIES = frozenset(
@@ -96,10 +96,6 @@ class CodexOptions(BuiltinHarnessOptions):
     )
 
 
-class HermesOptions(BuiltinHarnessOptions):
-    """Options for the Hermes built-in."""
-
-
 @dataclass(frozen=True)
 class BuiltinHarnessSpec:
     """One built-in vendor Harness."""
@@ -111,7 +107,6 @@ class BuiltinHarnessSpec:
     supported_models: tuple[str, ...]
     capabilities: frozenset[HarnessCapability]
     npm_package: str | None = None
-    pip_package: str | None = None
     secret_names: tuple[str, ...] = _ORCHESTRATED_SECRETS
     environment_names: tuple[str, ...] = _ORCHESTRATED_ENVIRONMENT
     requirements: tuple[str, ...] = (
@@ -128,16 +123,6 @@ class BuiltinHarnessSpec:
 
 
 BUILTIN_HARNESSES: dict[str, BuiltinHarnessSpec] = {
-    "hermes": BuiltinHarnessSpec(
-        name="hermes",
-        description="Nous Hermes CLI. Plural installs the pinned package in the Runtime.",
-        options_model=HermesOptions,
-        pinned_version="0.19.0",
-        supported_models=("*",),
-        capabilities=_CODE_CAPABILITIES,
-        pip_package="hermes-agent",
-        context_strategies=("none",),
-    ),
     "claude-code": BuiltinHarnessSpec(
         name="claude-code",
         description="Anthropic Claude Code CLI. Plural installs the pinned CLI in the Runtime.",
@@ -177,7 +162,6 @@ BUILTIN_HARNESSES: dict[str, BuiltinHarnessSpec] = {
     ),
 }
 _BUILTIN_CLASSES = {
-    "hermes": "HermesHarness",
     "claude-code": "ClaudeCodeHarness",
     "codex": "CodexHarness",
 }
@@ -406,7 +390,6 @@ __all__ = [
     "BuiltinHarnessSpec",
     "ClaudeCodeOptions",
     "CodexOptions",
-    "HermesOptions",
     "LEGACY_DECLARED_HARNESS_NAMES",
     "builtin_schema",
     "get_builtin",

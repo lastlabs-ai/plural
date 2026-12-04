@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from plural.common import ErrorCode
 
 if TYPE_CHECKING:
-    from plural.studio import Studio
+    from plural.hosted import Client
 
 if sys.version_info >= (3, 11):
     import tomllib as tomli
@@ -585,7 +585,7 @@ class Session:
             return self.environment_key
         return self.credential.api_key if self.credential else None
 
-    def studio(self, *, project: str | None | Literal[False] = None) -> Studio:
+    def client(self, *, project: str | None | Literal[False] = None) -> Client:
         """Hosted API client for this context.
 
         Args:
@@ -595,12 +595,12 @@ class Session:
         Returns:
             A client that refreshes an expired login once, transparently.
         """
-        from plural.studio import Studio, studio_base_url
+        from plural.hosted import Client
 
         selected = None if project is False else (project or self.project)
-        return Studio(
-            api_root=studio_base_url(self.api_url),
-            token=self.token,
+        return Client.connect(
+            api_url=self.api_url,
+            api_key=self.token,
             account=self.account_id,
             project=selected,
             refresh=self._refresh if self.credential_kind == "login" else None,

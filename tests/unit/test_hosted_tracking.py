@@ -103,7 +103,7 @@ def _job_trials(hosted: _Hosted) -> list[dict[str, Any]]:
     ]
 
 
-def _studio(hosted: _Hosted) -> Any:
+def _client(hosted: _Hosted) -> Any:
     class Jobs:
         def trials(self, job_id: str) -> list[dict[str, Any]]:
             return _job_trials(hosted)
@@ -116,13 +116,13 @@ def _studio(hosted: _Hosted) -> Any:
         create_execution = staticmethod(hosted.create_execution)
         gateway_key = staticmethod(hosted.gateway_key)
 
-    class Studio:
+    class Client:
         project = hosted.project
         jobs = Jobs()
         trials = Trials()
         request = staticmethod(hosted.request)
 
-    return Studio()
+    return Client()
 
 
 async def _tracked_run(
@@ -135,7 +135,7 @@ async def _tracked_run(
 ) -> tuple[JobStore, list[str]]:
     store = JobStore(tmp_path / "jobs")
     tracker = HostedTracker(
-        _studio(hosted),
+        _client(hosted),
         store,
         spec,
         spec.plan(),
@@ -215,7 +215,7 @@ async def test_pushing_a_tracked_job_records_nothing_twice(tmp_path: Path) -> No
     store, _ = await _tracked_run(tmp_path, hosted, spec)
     before = len(hosted.transitions)
 
-    published = publish_job(_studio(hosted), store, spec.job_id, "hosted-job")
+    published = publish_job(_client(hosted), store, spec.job_id, "hosted-job")
 
     assert {item.status for item in published} == {"succeeded"}
     assert len(hosted.executions) == 2
@@ -237,7 +237,7 @@ async def test_a_job_run_before_an_upgrade_is_recorded_with_each_attempts_time(
         path.write_text(json.dumps(result))
     hosted = _Hosted(spec)
 
-    published = publish_job(_studio(hosted), store, spec.job_id, "hosted-job")
+    published = publish_job(_client(hosted), store, spec.job_id, "hosted-job")
 
     assert {item.status for item in published} == {"succeeded"}
     assert sorted(item["timings"]["total_seconds"] for item in hosted.results) == sorted(ran)
@@ -256,7 +256,7 @@ def test_an_interrupted_run_cancels_its_hosted_job(tmp_path: Path) -> None:
     spec = _spec([_task("case-0")])
     hosted = _Hosted(spec)
     tracker = HostedTracker(
-        _studio(hosted),
+        _client(hosted),
         JobStore(tmp_path / "jobs"),
         spec,
         spec.plan(),
@@ -277,7 +277,8 @@ def test_plural_never_runs_a_job_on_its_servers(flag: str) -> None:
 
 
 def test_an_evaluation_track_sets_and_checks_the_attempts() -> None:
-    from plural import Benchmark, EvaluationTrack
+    from plural import Benchmark
+    from plural.benchmarks import EvaluationTrack
     from plural.project import ProjectError
     from plural.project.runs import RunRequest, _track_attempts
 
@@ -338,14 +339,14 @@ def test_an_upload_that_still_fails_marks_the_hosted_job_failed(
             transitions.append((job_id, status, fields))
             return {}
 
-    class Studio:
+    class Client:
         jobs = Jobs()
 
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise PublishError("No hosted Trial for Task t attempt 1 with Agent a")
 
     monkeypatch.setattr("plural.execution.report.publish_job", refuse)
-    tracking = Tracking(studio=Studio(), hosted_job_id="job_1", errors=["first"])  # type: ignore[arg-type]
+    tracking = Tracking(client=Client(), hosted_job_id="job_1", errors=["first"])  # type: ignore[arg-type]
     _finish_recording(tracking, None, "local-1", {})
     assert tracking.retryable is False
     assert transitions[0][:2] == ("job_1", "failed")
@@ -355,11 +356,11 @@ def test_an_upload_that_still_fails_marks_the_hosted_job_failed(
         raise PluralError("Service unavailable", status_code=503)
 
     monkeypatch.setattr("plural.execution.report.publish_job", unavailable)
-    tracking = Tracking(studio=Studio(), hosted_job_id="job_2", errors=["first"])  # type: ignore[arg-type]
+    tracking = Tracking(client=Client(), hosted_job_id="job_2", errors=["first"])  # type: ignore[arg-type]
     _finish_recording(tracking, None, "local-2", {})
     assert tracking.retryable is True
 
     monkeypatch.setattr("plural.execution.report.publish_job", lambda *a, **k: [])
-    tracking = Tracking(studio=Studio(), hosted_job_id="job_3", errors=["first"])  # type: ignore[arg-type]
+    tracking = Tracking(client=Client(), hosted_job_id="job_3", errors=["first"])  # type: ignore[arg-type]
     _finish_recording(tracking, None, "local-3", {})
     assert tracking.errors == []

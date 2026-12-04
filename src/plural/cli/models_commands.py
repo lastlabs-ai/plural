@@ -42,8 +42,8 @@ def list_models(
     current = session()
     scope: str | None
     if current.token is not None:
-        studio = current.studio(project=False)
-        listing = studio.models.listing(provider=provider, include_all=include_all)
+        client = current.client(project=False)
+        listing = client.models.listing(provider=provider, include_all=include_all)
         items: list[dict[str, Any]] = [dict(item) for item in listing.models]
         source, scope = "hosted", listing.scope
     else:

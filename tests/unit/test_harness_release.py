@@ -106,7 +106,7 @@ def test_archive_is_deterministic_verified_and_cached(tmp_path: Path) -> None:
     package.mkdir()
     (package / "harness.yaml").write_text(
         """
-manifest:
+definition:
   schema_version: "2"
   name: archived
   revision: "0.1.0"

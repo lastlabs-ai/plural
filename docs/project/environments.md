@@ -582,7 +582,8 @@ counts against the Agent.
 Set the episode limits on the Environment:
 
 ```python
-from plural import Environment, ExecutionLimits, Runtime
+from plural import Environment, Runtime
+from plural.environments import ExecutionLimits
 
 environment = Environment(
     apps=[TicketTriage()],
@@ -688,7 +689,7 @@ A file that already lives next to your Environment code needs one line. Plural s
 it from the source package automatically:
 
 ```python
-from plural import Resource
+from plural.environments import Resource
 
 policy = Resource("policies/refunds.md")
 ```
@@ -702,7 +703,7 @@ the same path under `resources`.
 To keep a small text file with the Environment itself, pass its content:
 
 ```python
-from plural import Resource
+from plural.environments import Resource
 
 policy = Resource(
     "policies/refunds.md",
@@ -743,7 +744,8 @@ that fetches it:
 
 ```python
 import hashlib
-from plural import Job, Resource
+from plural import Job
+from plural.environments import Resource
 
 expected_bytes = b'{"ticket_id": "ticket-123", "category": "billing"}'
 ticket = Resource(
@@ -817,7 +819,8 @@ supplied when the Job starts:
 
 ```python
 import os
-from plural import Job, Runtime, RuntimeVariable
+from plural import Job, Runtime
+from plural.environments import RuntimeVariable
 
 runtime = Runtime.docker(variables=[
     RuntimeVariable(

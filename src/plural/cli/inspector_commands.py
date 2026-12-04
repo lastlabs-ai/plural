@@ -14,10 +14,11 @@ import httpx
 import typer
 
 from plural.auth import AuthHTTPError
-from plural.cli.common import JSON_OPTION, counted, emit, handled, note, project_studio, session
+from plural.cli.common import JSON_OPTION, counted, emit, handled, note, project_client, session
 from plural.cli.common import workspace as current_workspace
 from plural.cli.run_commands import _progress, _run_environ
 from plural.errors import PluralError
+from plural.hosted import Client
 from plural.inspector.findings import InspectionRecord, breakdown
 from plural.inspector.hosted import hosted_job_id, upload_inspection, upload_report
 from plural.inspector.report import (
@@ -31,7 +32,6 @@ from plural.inspector.revise import revise_agent, revise_from_fork
 from plural.inspector.run import DEFAULT_BUDGET_USD, ask_trial, inspect_job
 from plural.project import ProjectError, Workspace
 from plural.project.runs import finished_local_job
-from plural.studio import Studio
 
 DEPTH_HELP = "quick: no forks. standard: a fork or two per Agent cause. deep: fork every cause."
 
@@ -66,8 +66,8 @@ def job_inspect(
     space = current_workspace()
     finished_local_job(space, job_id)
     environ = _run_environ(session(), space)
-    studio = _fork_studio(space) if depth != "quick" else None
-    if depth != "quick" and studio is None:
+    client = _fork_client(space) if depth != "quick" else None
+    if depth != "quick" and client is None:
         note(
             "Forks are off: they run with a key minted for this inspection alone, which "
             "needs you signed in with a project selected (plural auth scope --project)."
@@ -83,11 +83,11 @@ def job_inspect(
         trial_ids=trial,
         concurrency=concurrency,
         progress=_progress(as_json),
-        studio=studio,
+        client=client,
     )
     problems: list[str] = []
     hosted = _upload(
-        space, lambda studio: upload_inspection(space, studio, record, problems), job_id
+        space, lambda client: upload_inspection(space, client, record, problems), job_id
     )
     for problem in problems:
         note(problem)
@@ -144,7 +144,7 @@ def job_report(
     if summary:
         report = write_summary(report, _run_environ(session()), model=model)
     path = save_report(space.project.jobs_dir / job_id, report)
-    hosted = _upload(space, lambda studio: upload_report(space, studio, report), job_id)
+    hosted = _upload(space, lambda client: upload_report(space, client, report), job_id)
     payload = {
         **report.model_dump(mode="json"),
         "path": str(path),
@@ -217,16 +217,16 @@ def _depth(value: str) -> Literal["quick", "standard", "deep"]:
     return "standard"
 
 
-def _fork_studio(space: Workspace) -> Studio | None:
+def _fork_client(space: Workspace) -> Client | None:
     """Hosted access to mint an inspection's fork key, or ``None`` when there is none."""
     current = session()
     if current.token is None and not current.api_key:
         return None
     if space.project.read_binding() is not None:
         with suppress(PluralError, ProjectError):
-            return project_studio(space, current)[0]
+            return project_client(space, current)[0]
         return None
-    return current.studio() if current.project else None
+    return current.client() if current.project else None
 
 
 def _upload(space: Workspace, send: Any, job_id: str) -> str | None:
@@ -237,8 +237,8 @@ def _upload(space: Workspace, send: Any, job_id: str) -> str | None:
         note("The Job is recorded, but you aren't signed in, so the hosted Job wasn't updated.")
         return None
     try:
-        studio, _ = project_studio(space, current)
-        return send(studio)  # type: ignore[no-any-return]
+        client, _ = project_client(space, current)
+        return send(client)  # type: ignore[no-any-return]
     except (PluralError, AuthHTTPError, httpx.HTTPError) as exc:
         note(f"Saved locally; the hosted Job wasn't updated: {exc}")
         return None

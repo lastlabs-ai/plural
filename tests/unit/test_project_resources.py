@@ -480,7 +480,7 @@ def test_a_task_carries_files_of_any_type(
 
 
 def test_a_missing_file_says_how_to_get_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from plural import Resource
+    from plural.environments import Resource
     from plural.execution.inputs import resource_uploads
 
     monkeypatch.setenv("PLURAL_BLOB_CACHE", str(tmp_path / "blobs"))

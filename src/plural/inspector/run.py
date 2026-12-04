@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 import yaml
 
+from plural.hosted import Client
 from plural.inspector.app import ATTEMPTS, CREDENTIAL, FORK_LEDGER, FORKS_PER_TRIAL, fork_seconds
 from plural.inspector.causes import load_causes
 from plural.inspector.evidence import JobEvidence, TrialEvidence, failed_trials
@@ -44,7 +45,6 @@ from plural.project.runs import (
     plan_run,
     run_local,
 )
-from plural.studio import Studio
 
 Depth = Literal["quick", "standard", "deep"]
 
@@ -147,7 +147,7 @@ def fork_ledger(job_dir: Path) -> float:
 
 @contextmanager
 def fork_key(
-    studio: Studio | None, job_id: str, *, ttl_seconds: int = FORK_KEY_SECONDS
+    client: Client | None, job_id: str, *, ttl_seconds: int = FORK_KEY_SECONDS
 ) -> Iterator[str | None]:
     """A gateway key for one inspection's forks of a Job, revoked on the way out.
 
@@ -157,15 +157,15 @@ def fork_key(
     Yields:
         The key, or ``None``.
     """
-    if studio is None:
+    if client is None:
         yield None
         return
-    minted = studio.jobs.inspection_key(job_id, ttl_seconds=ttl_seconds)
+    minted = client.jobs.inspection_key(job_id, ttl_seconds=ttl_seconds)
     try:
         yield str(minted["key"])
     finally:
         with suppress(Exception):
-            studio.jobs.end_inspection_key(job_id)
+            client.jobs.end_inspection_key(job_id)
 
 
 INSPECTING_FILE = "inspecting.json"
@@ -417,11 +417,11 @@ def inspect_job(
     trial_ids: Sequence[str] = (),
     concurrency: int = 4,
     progress: Any = None,
-    studio: Studio | None = None,
+    client: Client | None = None,
 ) -> InspectionRecord:
     """Run the Inspector on a local Job's failed dev Trials and save its Findings.
 
-    With ``studio``, forks call models with a key minted for this inspection
+    With ``client``, forks call models with a key minted for this inspection
     alone and revoked when it ends; without it, forks are off.
 
     Returns:
@@ -435,7 +435,7 @@ def inspect_job(
     (evidence.directory / FORK_LEDGER).unlink(missing_ok=True)
     with (
         one_inspection(evidence.directory),
-        fork_key(studio if depth != "quick" else None, reference, ttl_seconds=ttl) as key,
+        fork_key(client if depth != "quick" else None, reference, ttl_seconds=ttl) as key,
     ):
         run = run_inspector(
             project,

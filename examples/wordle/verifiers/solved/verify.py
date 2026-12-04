@@ -1,6 +1,8 @@
 """Verify a Wordle game: score it, reward each guess, and credit a quick solve afterwards."""
 
-from plural import Episode, HindsightTrial, Step, VerifierOutput
+from plural import Episode, VerifierOutput
+from plural.rewards import HindsightTrial
+from plural.verifiers import Step
 
 
 def check(episode: Episode) -> VerifierOutput:

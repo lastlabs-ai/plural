@@ -30,7 +30,8 @@ folder, and cannot read another seat's screen, files, or memory.
 The Environment says how many Agents it takes. Poker seats between two and eight:
 
 ```python
-from plural import Environment, Party, Runtime
+from plural import Environment, Runtime
+from plural.environments import Party
 
 table = Environment(apps=[Poker()], runtime=Runtime.docker(), party=Party(min=2, max=8))
 ```

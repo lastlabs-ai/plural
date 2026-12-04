@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from plural._deprecation import module_getattr
+from plural._renamed import module_getattr
 from plural.tracing.redaction import Redactor, Sampler
 from plural.tracing.resources import trace_json_schema
 from plural.tracing.schema import (
@@ -62,7 +62,7 @@ __all__ = [
     "trace_json_schema",
 ]
 
-_renamed = module_getattr("plural.tracing", {"Outcome": ("TraceOutcome", lambda: TraceOutcome)})
+_renamed = module_getattr("plural.tracing", {"Outcome": "plural.tracing.TraceOutcome"})
 
 
 def __getattr__(name: str) -> Any:

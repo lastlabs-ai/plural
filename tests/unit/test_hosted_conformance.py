@@ -85,7 +85,7 @@ def test_the_shared_report_is_one_the_backend_accepts(monkeypatch: Any) -> None:
 
     sent: list[dict[str, Any]] = []
     runtimes = SimpleNamespace(record_conformance=sent.append)
-    current = SimpleNamespace(token="t", studio=lambda project: SimpleNamespace(runtimes=runtimes))
+    current = SimpleNamespace(token="t", client=lambda project: SimpleNamespace(runtimes=runtimes))
     monkeypatch.setattr(runtime_commands, "session", lambda: current)
     report = ConformanceReport(
         provider="daytona",

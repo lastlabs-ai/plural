@@ -4,13 +4,15 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 import respx
 
 from plural import Agent, Client, Environment, Runtime, Task
 from plural.agents import AgentBinding, AgentDefinition
 from plural.environments.definition import EnvironmentDefinition
+from plural.errors import ConfigurationError
+from plural.hosted.api import UPLOAD_TIMEOUT, api_root_for
 from plural.jobs import BenchmarkJobSource, JobSpec
-from plural.studio import UPLOAD_TIMEOUT, Studio, studio_base_url
 from plural.tasks import BenchmarkDefinition, TaskDefinition
 from plural.verifiers import DeterministicVerifier, WeightedVerifier
 
@@ -26,9 +28,50 @@ def _client(tmp_path: Path) -> Client:
     )
 
 
-def test_studio_base_url() -> None:
-    assert studio_base_url("https://api.example.com/v1") == BASE
-    assert studio_base_url("https://api.example.com") == BASE
+def test_api_root_for() -> None:
+    assert api_root_for("https://api.example.com/v1") == BASE
+    assert api_root_for("https://api.example.com") == BASE
+
+
+def test_a_hosted_only_client_opens_no_provider_and_writes_no_trace(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    client.close()
+    assert client._providers is None and client._writer is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_connect_reads_nothing_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PLURAL_PROJECT", "from-env")
+    monkeypatch.setenv("PLURAL_API_KEY", "env-key")
+    monkeypatch.setenv("PLURAL_GATEWAY_URL", "https://elsewhere.example.com/v1")
+    client = Client.connect(api_url="https://api.example.com", api_key="given")
+    assert (client.api_key, client.project) == ("given", None)
+    assert (client.base_url, client.api_root) == ("https://api.example.com/v1", BASE)
+
+
+@respx.mock
+def test_with_project_addresses_another_project_with_the_same_credential(
+    tmp_path: Path,
+) -> None:
+    route = respx.get(f"{BASE}/jobs/job_1").mock(
+        return_value=httpx.Response(200, json={"id": "job_1"})
+    )
+    client = _client(tmp_path)
+    other = client.with_project("project_2")
+    other.jobs.get("job_1")
+    assert route.calls.last.request.headers["x-project-id"] == "project_2"
+    assert client.project == "project_1" and client.jobs._client is client
+    assert other._http_client() is client._http_client()
+
+
+def test_calling_a_model_without_any_key_fails_on_first_use(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = Client.connect(api_url="https://api.example.com", api_key=None)
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "AWS_ACCESS_KEY_ID"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ConfigurationError, match="Cannot call models"):
+        client.chat(model="openai/gpt-5.6-luna", messages=[{"role": "user", "content": "hi"}])
 
 
 @respx.mock
@@ -83,9 +126,14 @@ def test_upload_trace_tito_streams_a_file_with_a_long_timeout(tmp_path: Path) ->
     )
     source = tmp_path / "tito.ndjson"
     source.write_bytes(b'{"schema_version":"1"}\n' * 5000)
-    studio = Studio(api_root=BASE, token="old", project="project_1", refresh=lambda: "fresh")
+    client = Client.connect(
+        api_url="https://api.example.com",
+        api_key="old",
+        project="project_1",
+        refresh=lambda: "fresh",
+    )
 
-    assert studio.traces.upload_tito("trace", source) == {"id": "t"}
+    assert client.traces.upload_tito("trace", source) == {"id": "t"}
 
     assert route.call_count == 2
     request = route.calls.last.request

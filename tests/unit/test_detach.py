@@ -402,25 +402,25 @@ def test_a_detached_run_starts_its_sandbox_for_the_projects_daytona_runtime() ->
     from plural.cli.run_commands import _detach_runtime
     from plural.project.layout import ProjectError
 
-    def studio(*runtimes: tuple[str, str]) -> Any:
+    def client(*runtimes: tuple[str, str]) -> Any:
         class Runtimes:
             def list(self) -> list[dict[str, str]]:
                 return [
                     {"id": f"id-{slug}", "slug": slug, "provider": kind} for slug, kind in runtimes
                 ]
 
-        class Studio:
+        class Client:
             pass
 
-        value = Studio()
+        value = Client()
         value.runtimes = Runtimes()  # type: ignore[attr-defined]
         return value
 
-    assert _detach_runtime(studio(("box", "daytona"), ("dock", "docker")), None) == "box"
-    assert _detach_runtime(studio(("a", "daytona"), ("b", "daytona")), "id-b") == "b"
+    assert _detach_runtime(client(("box", "daytona"), ("dock", "docker")), None) == "box"
+    assert _detach_runtime(client(("a", "daytona"), ("b", "daytona")), "id-b") == "b"
     with pytest.raises(ProjectError, match="pick one with --runtime"):
-        _detach_runtime(studio(("a", "daytona"), ("b", "daytona")), None)
+        _detach_runtime(client(("a", "daytona"), ("b", "daytona")), None)
     with pytest.raises(ProjectError, match="it has none"):
-        _detach_runtime(studio(("dock", "docker")), None)
+        _detach_runtime(client(("dock", "docker")), None)
     with pytest.raises(ProjectError, match="starts docker sandboxes"):
-        _detach_runtime(studio(("dock", "docker")), "dock")
+        _detach_runtime(client(("dock", "docker")), "dock")

@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from plural._deprecation import module_getattr
+from plural._renamed import module_getattr
 from plural.types import ChatRequest, ChatResponse, Usage
 
 TraceKind = Literal["production", "episode", "llm_call"]
@@ -639,9 +639,7 @@ class Trace(BaseModel):
         return current
 
 
-_renamed = module_getattr(
-    "plural.tracing.schema", {"Outcome": ("TraceOutcome", lambda: TraceOutcome)}
-)
+_renamed = module_getattr("plural.tracing.schema", {"Outcome": "plural.tracing.TraceOutcome"})
 
 
 def __getattr__(name: str) -> Any:

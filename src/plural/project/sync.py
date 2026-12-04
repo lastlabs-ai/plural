@@ -54,6 +54,8 @@ from plural.harness.retrieval import (
     package_files,
     tree_digest,
 )
+from plural.hosted import Client
+from plural.hosted.api import PUSH_REFERENCE_PREFIX, RevisionResourceAPI, slugify
 from plural.identity import LABEL_FIELDS
 from plural.project.layout import (
     AGENT,
@@ -81,7 +83,6 @@ from plural.project.resources import (
     Workspace,
     scaffold_problems,
 )
-from plural.studio import PUSH_REFERENCE_PREFIX, RevisionResourceAPI, Studio, slugify
 
 # Concurrent requests per push or plan; each hosted call is one round trip.
 _WORKERS = 8
@@ -105,8 +106,8 @@ def _parallel(work: Callable[[_T], _R], items: Sequence[_T]) -> list[_R]:
 class _Uploads:
     """Uploads each package and file once, even when resources pushed together share one."""
 
-    def __init__(self, studio: Studio) -> None:
-        self._studio = studio
+    def __init__(self, client: Client) -> None:
+        self._client = client
         self._guard = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._done: set[str] = set()
@@ -117,8 +118,8 @@ class _Uploads:
         with lock:
             if digest in self._done:
                 return
-            if not self._studio.packages.exists(digest):
-                self._studio.packages.upload(digest, payload)
+            if not self._client.packages.exists(digest):
+                self._client.packages.upload(digest, payload)
             self._done.add(digest)
 
     def ensure_blob(self, digest: str, content_type: str) -> None:
@@ -127,8 +128,8 @@ class _Uploads:
         with lock:
             if digest in self._done:
                 return
-            if not self._studio.blobs.exists(digest):
-                self._studio.blobs.upload(digest, read_blob(digest), content_type=content_type)
+            if not self._client.blobs.exists(digest):
+                self._client.blobs.upload(digest, read_blob(digest), content_type=content_type)
             self._done.add(digest)
 
 
@@ -276,7 +277,7 @@ class PullStep:
 
 def push(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     binding: ProjectBinding,
     ref: ResourceRef,
     *,
@@ -290,7 +291,7 @@ def push(
 
     Args:
         workspace: Project resources.
-        studio: Hosted API addressed to ``binding.project_id``.
+        client: Hosted API addressed to ``binding.project_id``.
         binding: The hosted project this checkout is bound to.
         ref: Resource to push.
         with_deps: Also push local dependencies that are not hosted yet.
@@ -313,7 +314,7 @@ def push(
     order = workspace.dependency_order([ref])
     resources = {item: workspace.load(item) for item in order}
     hosted = dict(
-        zip(order, _parallel(lambda item: _hosted_state(studio, item), order), strict=True)
+        zip(order, _parallel(lambda item: _hosted_state(client, item), order), strict=True)
     )
     pins = _pins(workspace.project, binding.project_id)
 
@@ -350,7 +351,7 @@ def push(
     result = PushResult(target=ref)
     result.steps = _commit(
         workspace,
-        studio,
+        client,
         binding,
         order,
         resources,
@@ -390,7 +391,7 @@ def _used_heldout(
 
 def release(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     binding: ProjectBinding,
     ref: ResourceRef,
     version: str,
@@ -411,13 +412,13 @@ def release(
         raise ProjectError(
             f"{version!r} is not a release version. Use MAJOR.MINOR.PATCH, like 1.0.0."
         )
-    result = push(workspace, studio, binding, ref, with_deps=True)
+    result = push(workspace, client, binding, ref, with_deps=True)
     step = result.steps[-1]
     if step.version == version:
         return result
     if step.version is not None:
         raise ProjectError(f"{ref} {step.label} is already released as {step.version}.")
-    parent, revisions = _hosted_state(studio, ref)
+    parent, revisions = _hosted_state(client, ref)
     taken = next((item for item in revisions if item.version == version), None)
     if taken is not None:
         raise ProjectError(
@@ -426,7 +427,7 @@ def release(
         )
     assert parent is not None and step.revision_id is not None
     labeled = HostedRevision.from_payload(
-        str(parent["id"]), _api(studio, ref).release(str(parent["id"]), step.revision_id, version)
+        str(parent["id"]), _api(client, ref).release(str(parent["id"]), step.revision_id, version)
     )
     lock = _lock_for(workspace, binding)
     entry = lock.resources.get(str(ref))
@@ -503,7 +504,7 @@ def _next_patch(version: str, taken: set[str]) -> str | None:
 
 def _commit(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     binding: ProjectBinding,
     order: list[ResourceRef],
     resources: dict[ResourceRef, LocalResource],
@@ -551,7 +552,7 @@ def _commit(
         for item in to_push
     }
 
-    server = studio.server_version() if prepared else None
+    server = client.server_version() if prepared else None
     capabilities = (server or {}).get("capabilities") or []
 
     def item_for(item: ResourceRef) -> dict[str, Any]:
@@ -561,7 +562,7 @@ def _commit(
             else f"{PUSH_REFERENCE_PREFIX}{dependency}"
             for dependency in resources[item].dependencies
         ]
-        body = _api(studio, item).batch_item(
+        body = _api(client, item).batch_item(
             prepared[item].value,
             ref=str(item),
             slug=slugify(item.name),
@@ -588,11 +589,11 @@ def _commit(
             "nothing was uploaded. Upgrade the server's Plural, or remove the fields.",
             refused,
         )
-    uploads = _Uploads(studio)
+    uploads = _Uploads(client)
     if server is not None and "batch_push" in server.get("capabilities", []):
         _parallel(lambda item: _upload(item, uploads), list(prepared.values()))
         try:
-            saved = studio.push_batch(items, force=force)
+            saved = client.push_batch(items, force=force)
         except PluralError as exc:
             raise ProjectError(
                 "The server refused the push, so nothing was saved.",
@@ -605,7 +606,7 @@ def _commit(
                 parent = hosted[item][0]
                 try:
                     resolved[item] = _saved(
-                        studio,
+                        client,
                         prepared[item],
                         by_ref[str(item)],
                         str(parent["id"]) if parent else None,
@@ -615,7 +616,7 @@ def _commit(
                     resolved[item] = exc.revision
                     mismatches.append(exc)
             elif current:
-                _rename(studio, item, hosted[item][0], resources[item])
+                _rename(client, item, hosted[item][0], resources[item])
         for item in order:
             _record(lock, item, resources[item], resolved[item])
         workspace.project.write_lock(lock)
@@ -630,7 +631,7 @@ def _commit(
         parent, _revisions = hosted[item]
         if item in to_push:
             resolved[item] = _push_one(
-                studio,
+                client,
                 resource,
                 resolved,
                 uploads=uploads,
@@ -643,7 +644,7 @@ def _commit(
                 current=current,
             )
         elif current:
-            _rename(studio, item, parent, resource)
+            _rename(client, item, parent, resource)
         return _step(item, resources, resolved, prepared, labels)
 
     for level in _levels(order, resources):
@@ -797,13 +798,13 @@ def _base(
 
 
 def _rename(
-    studio: Studio, ref: ResourceRef, parent: dict[str, Any] | None, resource: LocalResource
+    client: Client, ref: ResourceRef, parent: dict[str, Any] | None, resource: LocalResource
 ) -> None:
     """Give the hosted resource the local display name when only the title changed."""
     name = getattr(resource.value, "title", None) or getattr(resource.value, "name", None)
     if parent is None or not isinstance(name, str) or not name or parent.get("name") == name:
         return
-    _api(studio, ref).update(str(parent["id"]), name=name)
+    _api(client, ref).update(str(parent["id"]), name=name)
     parent["name"] = name
 
 
@@ -850,7 +851,7 @@ def local_refs(project: Project) -> list[ResourceRef]:
 
 def plan_project_push(
     workspace: Workspace,
-    studio: Studio | None,
+    client: Client | None,
     project_id: str | None,
     *,
     force: bool = False,
@@ -864,7 +865,7 @@ def plan_project_push(
 
     Args:
         workspace: Project resources.
-        studio: Hosted API addressed to the target project, or ``None`` for a
+        client: Hosted API addressed to the target project, or ``None`` for a
             hosted project that does not exist yet.
         project_id: Target hosted project, used to trust ``plural.lock`` pins.
         force: Allow new revisions on top of hosted changes this checkout has
@@ -887,8 +888,8 @@ def plan_project_push(
         )
     order = workspace.dependency_order(roots)
     hosted: dict[ResourceRef, tuple[dict[str, Any] | None, list[HostedRevision]]] = (
-        dict(zip(order, _parallel(lambda item: _hosted_state(studio, item), order), strict=True))
-        if studio is not None
+        dict(zip(order, _parallel(lambda item: _hosted_state(client, item), order), strict=True))
+        if client is not None
         else {item: (None, []) for item in order}
     )
     pins = _pins(project, project_id)
@@ -921,9 +922,9 @@ def plan_project_push(
         raise ProjectError(f"Cannot push project {project.name}; nothing was uploaded.", problems)
 
     hosted_only: list[ResourceRef] = []
-    if studio is not None and not partial:
+    if client is not None and not partial:
         local = {(item.kind, slugify(item.name)) for item in order}
-        listed = _parallel(lambda kind: hosted_list(studio, kind), list(KINDS))
+        listed = _parallel(lambda kind: hosted_list(client, kind), list(KINDS))
         for kind, records in zip(KINDS, listed, strict=True):
             for record in records:
                 slug = str(record.get("slug") or slugify(str(record.get("name") or "")))
@@ -934,7 +935,7 @@ def plan_project_push(
 
 def apply_project_push(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     binding: ProjectBinding,
     plan: ProjectPushPlan,
     *,
@@ -969,7 +970,7 @@ def apply_project_push(
     to_push = [step.ref for step in plan.changes]
     return _commit(
         workspace,
-        studio,
+        client,
         binding,
         order,
         resources,
@@ -1082,7 +1083,7 @@ def select_revision(
     return found
 
 
-def unpushed_pins(studio: Studio, pins: Mapping[str, Mapping[str, str]]) -> list[ResourceRef]:
+def unpushed_pins(client: Client, pins: Mapping[str, Mapping[str, str]]) -> list[ResourceRef]:
     """The inputs a recorded run pinned that no hosted revision holds yet.
 
     Returns:
@@ -1092,13 +1093,13 @@ def unpushed_pins(studio: Studio, pins: Mapping[str, Mapping[str, str]]) -> list
     for key, pin in pins.items():
         ref = ResourceRef.parse(key)
         digest = pin.get("content_hash")
-        if not any(item.holds(digest) for item in _hosted_revisions(studio, ref)):
+        if not any(item.holds(digest) for item in _hosted_revisions(client, ref)):
             missing.append(ref)
     return missing
 
 
 def resolve_pinned(
-    studio: Studio, pins: Mapping[str, Mapping[str, str]], *, job_id: str | None = None
+    client: Client, pins: Mapping[str, Mapping[str, str]], *, job_id: str | None = None
 ) -> dict[ResourceRef, HostedRevision]:
     """Find the hosted revision of every input a recorded run pinned.
 
@@ -1119,7 +1120,7 @@ def resolve_pinned(
         ref = ResourceRef.parse(key)
         digest = pin.get("content_hash")
         match = next(
-            (item for item in _hosted_revisions(studio, ref) if digest and item.holds(digest)),
+            (item for item in _hosted_revisions(client, ref) if digest and item.holds(digest)),
             None,
         )
         if match is None:
@@ -1140,7 +1141,7 @@ def resolve_pinned(
 
 def pull(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     ref: ResourceRef,
     *,
     selector: str | None = None,
@@ -1157,7 +1158,7 @@ def pull(
 
     Args:
         workspace: Project resources.
-        studio: Hosted API addressed to the source project.
+        client: Hosted API addressed to the source project.
         ref: Resource to restore.
         selector: Revision number (``3``), version, or content hash.
             Defaults to the current revision.
@@ -1179,13 +1180,13 @@ def pull(
         if item in seen:
             return
         seen.add(item)
-        revision = _hosted_revision(studio, item, selector=wanted, revision_id=wanted_id)
+        revision = _hosted_revision(client, item, selector=wanted, revision_id=wanted_id)
         for dependency, dependency_id in revision.dependencies:
             # A dependency this project lacks is always restored; one it has is
             # replaced only when asked, so local edits are never lost.
             if with_deps or not _is_local(workspace, dependency):
                 restore(dependency, None, dependency_id)
-        steps.append(_restore(workspace, studio, item, revision, force=force))
+        steps.append(_restore(workspace, client, item, revision, force=force))
 
     restore(ref, selector, revision_id)
     lock = workspace.project.read_lock()
@@ -1194,7 +1195,7 @@ def pull(
     elif project_id:
         lock = lock.model_copy(update={"project_id": project_id})
     for step in steps:
-        revision = _hosted_revision(studio, step.ref, revision_id=step.revision_id)
+        revision = _hosted_revision(client, step.ref, revision_id=step.revision_id)
         lock.resources[str(step.ref)] = LockEntry(
             version=revision.version,
             number=revision.number,
@@ -1209,7 +1210,7 @@ def pull(
 
 
 def hosted_resource(
-    studio: Studio, ref: ResourceRef
+    client: Client, ref: ResourceRef
 ) -> tuple[dict[str, Any], list[HostedRevision]]:
     """The hosted parent record and its revisions, oldest first.
 
@@ -1219,20 +1220,20 @@ def hosted_resource(
     Raises:
         ProjectError: When the resource is not in the hosted project.
     """
-    api = _api(studio, ref)
+    api = _api(client, ref)
     parent = api.find(slugify(ref.name))
     if parent is None:
         raise ProjectError(f"{ref.info.label} {ref.name!r} is not in the hosted project.")
     return parent, _revisions(api, parent)
 
 
-def hosted_list(studio: Studio, kind: ResourceKind) -> list[dict[str, Any]]:
+def hosted_list(client: Client, kind: ResourceKind) -> list[dict[str, Any]]:
     """Every resource of one kind in the hosted project.
 
     Returns:
         Parent records as the service returns them.
     """
-    api: RevisionResourceAPI[Any] = getattr(studio, kind.collection)
+    api: RevisionResourceAPI[Any] = getattr(client, kind.collection)
     return [dict(item) for item in api.list()]
 
 
@@ -1379,7 +1380,7 @@ def _hash_mismatch(
 
 
 def _saved(
-    studio: Studio,
+    client: Client,
     prepared: _Prepared,
     record: dict[str, Any],
     resource_id: str | None,
@@ -1398,7 +1399,7 @@ def _saved(
     parent_id = str(
         record.get(f"{resource.ref.kind}_id") or record.get("resource_id") or resource_id or ""
     )
-    revision = _with_parent(studio, prepared, HostedRevision.from_payload(parent_id, record))
+    revision = _with_parent(client, prepared, HostedRevision.from_payload(parent_id, record))
     if not revision.holds(resource.content_hash):
         raise _Mismatch(
             _hash_mismatch(
@@ -1414,7 +1415,7 @@ def _saved(
     return revision
 
 
-def _with_parent(studio: Studio, prepared: _Prepared, revision: HostedRevision) -> HostedRevision:
+def _with_parent(client: Client, prepared: _Prepared, revision: HostedRevision) -> HostedRevision:
     """``revision``, with its parent's id looked up when the server left it out.
 
     Returns:
@@ -1422,7 +1423,7 @@ def _with_parent(studio: Studio, prepared: _Prepared, revision: HostedRevision) 
     """
     resource = prepared.resource
     if not revision.resource_id:
-        parent = _api(studio, resource.ref).find(slugify(resource.ref.name))
+        parent = _api(client, resource.ref).find(slugify(resource.ref.name))
         revision = HostedRevision(
             resource_id=str(parent["id"]) if parent else "",
             revision_id=revision.revision_id,
@@ -1437,7 +1438,7 @@ def _with_parent(studio: Studio, prepared: _Prepared, revision: HostedRevision) 
 
 
 def _push_one(
-    studio: Studio,
+    client: Client,
     resource: LocalResource,
     resolved: dict[ResourceRef, HostedRevision],
     *,
@@ -1454,7 +1455,7 @@ def _push_one(
     _upload(prepared, uploads)
     ids = [resolved[dependency].revision_id for dependency in resource.dependencies]
     try:
-        record = _api(studio, resource.ref).push(
+        record = _api(client, resource.ref).push(
             prepared.value,
             package_digest=prepared.digest,
             slug=slugify(resource.ref.name),
@@ -1470,7 +1471,7 @@ def _push_one(
         raise ProjectError(
             f"The server refused {resource.ref}.", _refusals(exc, str(resource.ref))
         ) from exc
-    return _saved(studio, prepared, record, resource_id, server)
+    return _saved(client, prepared, record, resource_id, server)
 
 
 def _refusals(exc: PluralError, ref: str | None = None) -> list[str]:
@@ -1551,7 +1552,7 @@ def _server_label(server: dict[str, Any]) -> str:
 
 def _restore(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     ref: ResourceRef,
     revision: HostedRevision,
     *,
@@ -1560,7 +1561,7 @@ def _restore(
     files: dict[str, str | bytes] | None = None
     payload = b""
     if revision.package_digest:
-        payload = studio.packages.download(revision.package_digest)
+        payload = client.packages.download(revision.package_digest)
         actual = f"sha256:{hashlib.sha256(payload).hexdigest()}"
         if actual != revision.package_digest:
             raise ProjectError(
@@ -1568,7 +1569,7 @@ def _restore(
                 f"{revision.package_digest}, received {actual}. Nothing was written."
             )
     else:
-        files = _files_from_definition(studio, ref, revision)
+        files = _files_from_definition(client, ref, revision)
     target = workspace.project.resource_dir(ref)
     workspace.project.state_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=workspace.project.state_dir) as scratch:
@@ -1641,7 +1642,7 @@ REBUILT_NOTE = (
 
 
 def pull_missing(
-    workspace: Workspace, studio: Studio, refs: list[ResourceRef], *, project_id: str
+    workspace: Workspace, client: Client, refs: list[ResourceRef], *, project_id: str
 ) -> list[PullStep]:
     """Pull each of ``refs`` that this project lacks but the hosted project holds.
 
@@ -1655,10 +1656,10 @@ def pull_missing(
     for ref in refs:
         if _is_local(workspace, ref):
             continue
-        parent, _revisions = _hosted_state(studio, ref)
+        parent, _revisions = _hosted_state(client, ref)
         if parent is None:
             continue
-        steps.extend(pull(workspace, studio, ref, project_id=project_id))
+        steps.extend(pull(workspace, client, ref, project_id=project_id))
     return steps
 
 
@@ -1676,7 +1677,7 @@ def _is_default(model: type[BaseModel], key: str, value: Any) -> bool:
 
 
 def _resource_files(
-    studio: Studio, ref: ResourceRef, revision: HostedRevision, resources: list[Any]
+    client: Client, ref: ResourceRef, revision: HostedRevision, resources: list[Any]
 ) -> dict[str, str | bytes]:
     """The files a hosted Task's resources hold, keyed by their path.
 
@@ -1693,7 +1694,7 @@ def _resource_files(
         if resource.delivery == "inline":
             files[path] = resource.content or ""
         elif resource.delivery == "blob" and resource.digest:
-            data = studio.blobs.download(resource.digest)
+            data = client.blobs.download(resource.digest)
             store_blob(data)
             files[path] = data
         else:
@@ -1705,7 +1706,7 @@ def _resource_files(
 
 
 def _files_from_definition(
-    studio: Studio, ref: ResourceRef, revision: HostedRevision
+    client: Client, ref: ResourceRef, revision: HostedRevision
 ) -> dict[str, str | bytes]:
     """Rebuild a manifest-only resource from the definition the server stored.
 
@@ -1726,7 +1727,7 @@ def _files_from_definition(
             f"restored. An {label} carries code, which only a push from its source directory "
             "uploads. Push it again from there."
         )
-    record = _api(studio, ref).revision(revision.resource_id, revision.revision_id)
+    record = _api(client, ref).revision(revision.resource_id, revision.revision_id)
     definition: dict[str, Any] = dict(record.get("definition") or {})
 
     def named(kind: str) -> list[str]:
@@ -1741,7 +1742,7 @@ def _files_from_definition(
         manifest["version"] = revision.version
     files: dict[str, str | bytes] = {}
     if ref.kind == TASK.name:
-        resources = _resource_files(studio, ref, revision, definition.get("resources") or [])
+        resources = _resource_files(client, ref, revision, definition.get("resources") or [])
         environments, verifiers = named(ENVIRONMENT.name), named(VERIFIER.name)
         if not environments or not verifiers:
             raise ProjectError(
@@ -1823,8 +1824,8 @@ def _lock_for(workspace: Workspace, binding: ProjectBinding) -> LockFile:
     return LockFile(project_id=binding.project_id, resources=dict(lock.resources))
 
 
-def _api(studio: Studio, ref: ResourceRef) -> RevisionResourceAPI[Any]:
-    return getattr(studio, ref.info.collection)  # type: ignore[no-any-return]
+def _api(client: Client, ref: ResourceRef) -> RevisionResourceAPI[Any]:
+    return getattr(client, ref.info.collection)  # type: ignore[no-any-return]
 
 
 def _revisions(api: RevisionResourceAPI[Any], parent: dict[str, Any]) -> list[HostedRevision]:
@@ -1834,7 +1835,7 @@ def _revisions(api: RevisionResourceAPI[Any], parent: dict[str, Any]) -> list[Ho
 
 
 def _hosted_state(
-    studio: Studio, ref: ResourceRef
+    client: Client, ref: ResourceRef
 ) -> tuple[dict[str, Any] | None, list[HostedRevision]]:
     """The hosted parent and its revisions, or an empty state when it is absent.
 
@@ -1842,32 +1843,32 @@ def _hosted_state(
         The parent record and its revisions. Both are empty when the resource
         is not in the hosted project.
     """
-    api = _api(studio, ref)
+    api = _api(client, ref)
     parent = api.find(slugify(ref.name))
     if parent is None:
         return None, []
     return parent, _revisions(api, parent)
 
 
-def _hosted_revisions(studio: Studio, ref: ResourceRef) -> list[HostedRevision]:
-    _parent, revisions = _hosted_state(studio, ref)
+def _hosted_revisions(client: Client, ref: ResourceRef) -> list[HostedRevision]:
+    _parent, revisions = _hosted_state(client, ref)
     return revisions
 
 
 def _hosted_revision(
-    studio: Studio,
+    client: Client,
     ref: ResourceRef,
     *,
     selector: str | None = None,
     revision_id: str | None = None,
 ) -> HostedRevision:
-    parent, revisions = hosted_resource(studio, ref)
+    parent, revisions = hosted_resource(client, ref)
     if revision_id is not None:
         for revision in revisions:
             if revision.revision_id == revision_id:
                 return revision
         try:
-            payload = _api(studio, ref).revision(str(parent["id"]), revision_id)
+            payload = _api(client, ref).revision(str(parent["id"]), revision_id)
         except NotFoundError:
             raise ProjectError(f"{ref} has no revision {revision_id}.") from None
         return HostedRevision.from_payload(str(parent["id"]), payload)

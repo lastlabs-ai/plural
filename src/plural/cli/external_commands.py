@@ -19,8 +19,8 @@ import yaml
 from plural.cli.common import JSON_OPTION, details, emit, handled, note, session, signed_in, success
 from plural.errors import ConfigurationError
 from plural.external.config import CONFIG_FILE, AgentConfig, render_template
+from plural.hosted import Client
 from plural.project import ProjectError
-from plural.studio import Studio
 
 external_app = typer.Typer(
     help=(
@@ -46,10 +46,10 @@ def _load(path: Path | None) -> AgentConfig:
         raise ProjectError(str(exc)) from None
 
 
-def _studio(config: AgentConfig) -> Studio:
+def _client(config: AgentConfig) -> Client:
     if os.environ.get(config.plural.api_key):
-        return config.studio()
-    return signed_in(session()).studio(project=config.plural.project)
+        return config.client()
+    return signed_in(session()).client(project=config.plural.project)
 
 
 @external_app.command("init")
@@ -114,7 +114,7 @@ def register(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTI
             supports_resume=agent.supports_resume,
         ),
     )
-    revision = _studio(config).agents.push(definition)
+    revision = _client(config).agents.push(definition)
     payload = {
         "agent": agent.name,
         "agent_id": revision.get("agent_id"),
@@ -135,7 +135,7 @@ def register(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTI
 def check(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION) -> None:
     """Check the config, the API key, the Agent's registration, and a signed ping."""
     from plural.external.client import KEY_VARIABLE, ping
-    from plural.studio import slugify
+    from plural.hosted.api import slugify
 
     config = _load(config_path)
     checks: list[dict[str, Any]] = [{"check": "config", "ok": True, "detail": "valid"}]
@@ -143,7 +143,7 @@ def check(config_path: Path | None = CONFIG_OPTION, as_json: bool = JSON_OPTION)
     if (tracing.enabled and tracing.production) or config.agent.url:
         variable = config.plural.api_key
         try:
-            found = _studio(config).agents.find(slugify(config.agent.name, fallback="agent"))
+            found = _client(config).agents.find(slugify(config.agent.name, fallback="agent"))
         except (ProjectError, ConfigurationError, httpx.HTTPError) as exc:
             checks.append({"check": "api key", "ok": False, "detail": str(exc)})
         except Exception as exc:  # noqa: BLE001 - reported as a failed check

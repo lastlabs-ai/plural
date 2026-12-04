@@ -54,8 +54,8 @@ contestants.
   [Tasks](../project/tasks.md).
 - The grader (Verifiers): deterministic checks, model judges, and human rubrics:
   [Verifiers](../project/verifiers.md).
-- How the contestant plays (Harnesses): the native loop, the built-in Hermes, Claude
-  Code, and Codex Harnesses, custom Harness classes, and secret grants:
+- How the contestant plays (Harnesses): the native loop, the built-in Claude
+  Code and Codex Harnesses, custom Harness classes, and secret grants:
   [Harnesses](../project/harnesses.md).
 - The contestants (Agents): models, instructions, and saved Agents:
   [Agents](../project/agents.md).
@@ -76,7 +76,6 @@ contestants.
 - Receipts, artifacts, logs, and redaction:
   [Artifacts and evidence](../running/artifacts.md).
 - `plural review list` and `review submit`: [Reviews](../running/reviews.md).
-- `plural session export` and `session import`: [Sessions](../running/sessions.md).
 - Train mode and exact token capture: [Training and RL](../running/training.md).
 
 ## Traces, datasets, and export
@@ -118,7 +117,7 @@ plural <env|task|verifier|harness|agent|benchmark> init|validate|push|pull|show|
 `plural app add|list|remove` edits an Environment's Apps. The other groups are
 `plural run`, `plural job`, `plural trial`, `plural review`, `plural reward`,
 `plural model`, `plural runtime`, `plural secret`, `plural credential`,
-`plural session`, `plural project`, and `plural auth`.
+`plural project`, and `plural auth`.
 
 ## Reference and operations
 

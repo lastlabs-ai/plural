@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from plural._deprecation import module_getattr
+from plural._renamed import module_getattr
 from plural.sandbox.base import SandboxProvider
 from plural.sandbox.daytona import (
     DaytonaClientAdapter,
@@ -36,9 +36,7 @@ from plural.sandbox.models import (
 )
 from plural.sandbox.registry import ProviderRegistry, default_registry
 
-_renamed = module_getattr(
-    "plural.sandbox", {"Capability": ("SandboxCapability", lambda: SandboxCapability)}
-)
+_renamed = module_getattr("plural.sandbox", {"Capability": "plural.sandbox.SandboxCapability"})
 
 
 def __getattr__(name: str) -> Any:

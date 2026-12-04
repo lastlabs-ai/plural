@@ -349,7 +349,7 @@ class Environment:
         ``initial_state`` maps each App's name to its starting state; with one
         App it may be that App's state directly. ``verifiers`` gives each
         :meth:`step` its reward: Verifiers with a ``reward`` hook, or functions
-        of one :class:`~plural.Step`.
+        of one :class:`~plural.verifiers.Step`.
 
         Returns:
             The opening observation and reset information.

@@ -17,7 +17,6 @@ from plural import (
     Episode,
     Runtime,
     State,
-    Step,
     VerifierOutput,
     action,
 )
@@ -34,7 +33,7 @@ from plural.metrics import (
     metric_failures,
 )
 from plural.sandbox import DownloadedFile
-from plural.verifiers import RubricCriterion, coerce_verifier_output, criterion_metrics
+from plural.verifiers import RubricCriterion, Step, coerce_verifier_output, criterion_metrics
 
 
 def _running(aggregate: str, **fields: Any) -> MetricSpec:

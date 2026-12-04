@@ -8,13 +8,15 @@ import pytest
 from fakes import FakeProvider
 from pydantic import ValidationError
 
-from plural import Credit, DeterministicVerifier, Episode, HindsightTrial, Step, total_reward
+from plural import DeterministicVerifier, Episode
 from plural.agents import AgentBinding, AgentDefinition
 from plural.execution import JobRunner, JobStore
 from plural.execution.replay import replay_verifier
 from plural.jobs import JobSpec, TaskJobSource, TITORecord
 from plural.rewards import (
     LEDGER_FILE,
+    Credit,
+    HindsightTrial,
     HindsightVerifier,
     RewardRecord,
     RewardTarget,
@@ -26,7 +28,7 @@ from plural.rewards import (
     training_export,
 )
 from plural.sandbox import ExecRequest, ExecResult, SandboxHandle
-from plural.verifiers import WeightedVerifier
+from plural.verifiers import Step, WeightedVerifier, total_reward
 
 EPISODE: list[dict[str, Any]] = [
     {"sequence": 1, "event_id": "e1", "kind": "environment.reset", "turn": None},

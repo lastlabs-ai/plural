@@ -1,6 +1,7 @@
 """Check the vault: opened or not, the same for both partners."""
 
-from plural import Episode, Step, VerifierOutput
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 SEATS = ("seat_1", "seat_2")
 

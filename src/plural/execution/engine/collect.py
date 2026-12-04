@@ -17,7 +17,6 @@ from plural.apps.host import STATES_FILE
 from plural.apps.workspace import BUNDLE_FILE
 from plural.atif import ATIF_FILE, episode_to_atif
 from plural.common import ErrorCode, HarnessPackage, content_hash
-from plural.evidence import first_json_mapping
 from plural.execution.apps import (
     AppHostTampered,
     HostReport,
@@ -61,6 +60,32 @@ if TYPE_CHECKING:
 
 _MAX_JUDGE_ARTIFACT_BYTES = 32_000
 _MAX_JUDGE_ARTIFACT_TOTAL_BYTES = 128_000
+
+
+def first_json_mapping(files: Sequence[Any], names: Sequence[str]) -> dict[str, Any]:
+    """Parse the first matching JSON object from downloaded files.
+
+    Args:
+        files: Downloaded Trial artifacts.
+        names: Preferred file names, in order.
+
+    Returns:
+        The first matching JSON object, or an empty mapping.
+    """
+    wanted = set(names)
+    for item in files:
+        path = getattr(item, "path", "")
+        if path not in wanted and not any(str(path).endswith(name) for name in names):
+            continue
+        data = getattr(item, "data", b"")
+        try:
+            payload = data.decode() if isinstance(data, bytes) else str(data)
+            value = json.loads(payload)
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if isinstance(value, dict):
+            return value
+    return {}
 
 
 def _bounded_artifact_evidence(

@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
-    AliasChoices,
     ConfigDict,
     Field,
     PrivateAttr,
@@ -24,7 +23,7 @@ from pydantic import (
     model_validator,
 )
 
-from plural._deprecation import renamed_attribute, renamed_keys
+from plural._renamed import refuse_renamed_keys, renamed_attribute
 from plural.apps.definition import SecretReference
 from plural.catalog import ModelCatalog
 from plural.common import FrozenModel, RoutingSpec, described
@@ -50,12 +49,9 @@ class VerifierRuntime(FrozenModel):
     provider: str = Field(default="docker", min_length=1)
     image: str | None = None
     network: NetworkMode = NetworkMode.PUBLIC
-    allowed_hosts: tuple[str, ...] = Field(
-        default=(), validation_alias=AliasChoices("allowed_hosts", "network_allowlist")
-    )
+    allowed_hosts: tuple[str, ...] = Field(default=())
     compute: ResourceRequirements = Field(
         default_factory=ResourceRequirements,
-        validation_alias=AliasChoices("compute", "resources"),
     )
     timeout_seconds: float = Field(default=60, gt=0)
 
@@ -65,7 +61,7 @@ class VerifierRuntime(FrozenModel):
     @model_validator(mode="before")
     @classmethod
     def _renamed_fields(cls, value: Any) -> Any:
-        return renamed_keys(value, RUNTIME_RENAMES, "VerifierRuntime")
+        return refuse_renamed_keys(value, RUNTIME_RENAMES, "VerifierRuntime")
 
     @model_validator(mode="after")
     def _network(self) -> VerifierRuntime:

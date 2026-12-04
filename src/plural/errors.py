@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from plural._deprecation import module_getattr
+from plural._renamed import module_getattr
 
 
 class PluralError(Exception):
@@ -128,9 +128,7 @@ def is_retryable(error: BaseException) -> bool:
     return isinstance(error, RETRYABLE_ERRORS)
 
 
-_renamed = module_getattr(
-    "plural.errors", {"TimeoutError": ("PluralTimeoutError", lambda: PluralTimeoutError)}
-)
+_renamed = module_getattr("plural.errors", {"TimeoutError": "plural.errors.PluralTimeoutError"})
 
 
 def __getattr__(name: str) -> Any:

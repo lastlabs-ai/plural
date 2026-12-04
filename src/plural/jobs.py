@@ -13,7 +13,6 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
-    AliasChoices,
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
@@ -22,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from plural._renamed import refuse_renamed_keys
 from plural.agents import Agent, AgentBinding, AgentDefinition
 from plural.catalog import ModelCatalog
 from plural.checkpoints import Checkpoint, History
@@ -1055,9 +1055,13 @@ class TrialSpec(FrozenModel):
     environment: EnvironmentIdentity
     verifier_digests: tuple[str, ...]
     harness: HarnessBinding | None = None
-    harness_grant: HarnessGrant | None = Field(
-        default=None, validation_alias=AliasChoices("harness_grant", "harness_stamp")
-    )
+    harness_grant: HarnessGrant | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _renamed_fields(cls, value: Any) -> Any:
+        return refuse_renamed_keys(value, {"harness_stamp": "harness_grant"}, "TrialSpec")
+
     mode: JobMode
     runtime_provider: str
     placement: dict[str, str] = Field(default_factory=dict)
@@ -1189,9 +1193,13 @@ class TrialReceipt(FrozenModel):
     verifier_digests: tuple[str, ...]
     agent_digest: str
     harness_digest: str = ""
-    harness_grant: HarnessGrant | None = Field(
-        default=None, validation_alias=AliasChoices("harness_grant", "harness_stamp")
-    )
+    harness_grant: HarnessGrant | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _renamed_fields(cls, value: Any) -> Any:
+        return refuse_renamed_keys(value, {"harness_stamp": "harness_grant"}, "TrialReceipt")
+
     mode: JobMode
     runtime_provider: str
     placement: dict[str, str] = Field(default_factory=dict)
@@ -1341,7 +1349,7 @@ class TrialResult(FrozenModel):
     """The seed the Apps started from, the same for every Agent on this attempt
     of the Task. ``None`` for a Trial run before seeds were recorded."""
     stop_reason: str = ""
-    """How the episode ended, one of :data:`plural.STOP_REASONS`; ``error``
+    """How the episode ended, one of :data:`plural.verifiers.STOP_REASONS`; ``error``
     for a failed Trial whose Harness reported none, empty when unreported."""
     step_reward_total: float = 0.0
     """The episode total of per-step rewards in the reward ledger, each

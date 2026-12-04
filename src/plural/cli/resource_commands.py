@@ -26,7 +26,7 @@ from plural.cli.common import (
     emit,
     handled,
     muted,
-    project_studio,
+    project_client,
     relative,
     rows,
     session,
@@ -35,6 +35,7 @@ from plural.cli.common import (
 )
 from plural.cli.secret_commands import secret_status
 from plural.harness.builtins import BUILTIN_HARNESS_NAMES, builtin_schema, get_builtin
+from plural.hosted.api import slugify
 from plural.project import (
     KINDS,
     LocalResource,
@@ -62,7 +63,6 @@ from plural.project.sync import (
 )
 from plural.project.templates import STARTER_MODEL, resource_scaffold, starter_scaffolds
 from plural.project.versions import holds_version
-from plural.studio import slugify
 
 NAME_HELP = "Resource name. Defaults to the resource directory you are in."
 VERSIONED_NAME_HELP = f"The resource: {REF_HELP}. Defaults to the resource directory you are in."
@@ -146,8 +146,8 @@ def _agent_credentials(agent: Any) -> list[dict[str, Any]]:
     saved: set[str] = set()
     if set(declared) - set(os.environ):
         try:
-            studio = signed_in(session()).studio(project=False)
-            saved = {str(item["name"]) for item in studio.credentials.list()}
+            client = signed_in(session()).client(project=False)
+            saved = {str(item["name"]) for item in client.credentials.list()}
         except (PluralError, ProjectError, OSError, httpx.HTTPError):
             saved = set()
     return [
@@ -386,10 +386,10 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
         """
         space = workspace()
         ref = _ref(space, kind, name)
-        studio, binding = project_studio(space, session())
+        client, binding = project_client(space, session())
         result = push(
             space,
-            studio,
+            client,
             binding,
             ref,
             with_deps=with_deps,
@@ -412,8 +412,8 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
         """
         space = workspace()
         ref = _ref(space, kind, name)
-        studio, binding = project_studio(space, session())
-        result = release(space, studio, binding, ref, version)
+        client, binding = project_client(space, session())
+        result = release(space, client, binding, ref, version)
         _emit_push(binding.project_slug, result.steps, as_json=as_json)
 
     @app.command("pull")
@@ -445,10 +445,10 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
             deprecated("--revision" if revision else "--version", f"{name or 'NAME'}@REF")
         space = workspace()
         ref, selector = _versioned_ref(space, kind, name, revision or version)
-        studio, binding = project_studio(space, session())
+        client, binding = project_client(space, session())
         steps = pull(
             space,
-            studio,
+            client,
             ref,
             selector=selector,
             force=force,
@@ -542,8 +542,8 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
             return
         if local:
             raise ProjectError(f"No local {kind.label} named {ref.name!r} in this project.")
-        studio, binding = project_studio(space, session())
-        parent, revisions = hosted_resource(studio, ref)
+        client, binding = project_client(space, session())
+        parent, revisions = hosted_resource(client, ref)
         if version is not None:
             revisions = [select_revision(ref, revisions, version)]
         current_id = parent.get("current_revision_id")
@@ -634,10 +634,10 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
             if space.project.read_binding() is None or current.token is None:
                 note = "Hosted resources not shown: this directory is not registered or signed in."
                 if hosted:
-                    project_studio(space, current)
+                    project_client(space, current)
             else:
-                studio, _binding = project_studio(space, current)
-                for record in hosted_list(studio, kind):
+                client, _binding = project_client(space, current)
+                for record in hosted_list(client, kind):
                     items.append(
                         {
                             "location": "hosted",
@@ -715,8 +715,8 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
             typer.confirm(f"Delete {kind.label} {ref.name} from {where}?", abort=True)
         hosted_status = None
         if hosted:
-            studio, binding = project_studio(space, session())
-            api = getattr(studio, kind.collection)
+            client, binding = project_client(space, session())
+            api = getattr(client, kind.collection)
             parent = api.find(slugify(ref.name))
             if parent is None:
                 hosted_status = f"not in hosted project {binding.project_slug}"
@@ -1081,7 +1081,7 @@ def _share_checks(checks: list[Any]) -> int:
     Returns:
         How many checks were recorded.
     """
-    from plural.studio import slugify
+    from plural.hosted.api import slugify
 
     if not checks:
         return 0
@@ -1089,7 +1089,7 @@ def _share_checks(checks: list[Any]) -> int:
         current = session()
         if current.token is None:
             return 0
-        tasks = current.studio().tasks
+        tasks = current.client().tasks
     except Exception:  # noqa: BLE001 - recording is a convenience, never a failure
         return 0
     recorded = 0
@@ -1153,8 +1153,8 @@ def _maybe_push(space: Workspace, ref: ResourceRef, enabled: bool, *, changed: b
         if changed:
             typer.echo(f"Push the change with `plural benchmark push {ref.name}`.")
         return
-    studio, binding = project_studio(space, session())
-    result = push(space, studio, binding, ref)
+    client, binding = project_client(space, session())
+    result = push(space, client, binding, ref)
     step = result.steps[-1]
     typer.echo(f"Pushed {ref} {step.label} to {binding.project_slug} ({step.status}).")
 

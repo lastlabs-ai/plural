@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 from pydantic import (
-    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -20,7 +19,7 @@ from pydantic import (
     model_validator,
 )
 
-from plural._deprecation import renamed_attribute, renamed_keys, warn_renamed
+from plural._renamed import refuse_renamed_keys, renamed, renamed_attribute
 from plural.common import (
     ContextStrategy,
     FileDeclaration,
@@ -63,7 +62,6 @@ class HarnessDefinition(FrozenModel):
     secrets: tuple[str, ...] = ()
     env_vars: tuple[str, ...] = Field(
         default=(),
-        validation_alias=AliasChoices("env_vars", "environment"),
         description="Names of environment variables passed through to the Harness process.",
     )
     healthcheck: tuple[str, ...] | None = None
@@ -99,7 +97,7 @@ class HarnessDefinition(FrozenModel):
     def _ergonomic_values(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
-        payload = dict(renamed_keys(value, {"environment": "env_vars"}, "HarnessDefinition"))
+        payload = dict(refuse_renamed_keys(value, {"environment": "env_vars"}, "HarnessDefinition"))
         command = payload.get("command")
         if isinstance(command, str):
             payload["command"] = tuple(shlex.split(command))
@@ -284,12 +282,14 @@ class Harness(BaseModel, ABC):
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
-        """Carry a subclass's deprecated ``environment`` over to ``env_vars``."""
+        """Refuse a subclass that declares the old ``environment`` attribute.
+
+        Raises:
+            TypeError: Naming ``env_vars``.
+        """
         super().__pydantic_init_subclass__(**kwargs)
         if "environment" in cls.__dict__:
-            warn_renamed(f"{cls.__name__}.environment", f"{cls.__name__}.env_vars")
-            if "env_vars" not in cls.__dict__:
-                cls.env_vars = tuple(cls.environment)
+            raise TypeError(renamed(f"{cls.__name__}.environment", f"{cls.__name__}.env_vars"))
 
     def model_post_init(self, context: Any, /) -> None:
         """Bind the subclass source immediately after validation."""

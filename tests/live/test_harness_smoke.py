@@ -37,7 +37,6 @@ AGENTS = {
     "native": "smoke-native",
     "claude-code": "smoke-claude-code",
     "codex": "smoke-codex",
-    "hermes": "smoke-hermes",
 }
 
 
@@ -76,9 +75,9 @@ def _gateway_usage(
 
     for key, value in env.items():
         monkeypatch.setenv(key, value)
-    studio = signed_in(session()).studio()
-    (trial,) = studio.jobs.trials(hosted_job)
-    return dict(studio.trials.gateway_usage(str(trial["execution_id"])))
+    client = signed_in(session()).client()
+    (trial,) = client.jobs.trials(hosted_job)
+    return dict(client.trials.gateway_usage(str(trial["execution_id"])))
 
 
 def _reported(harness: str, artifacts: Path) -> tuple[int | None, int]:
@@ -91,10 +90,6 @@ def _reported(harness: str, artifacts: Path) -> tuple[int | None, int]:
         for line in (artifacts / "trajectory.jsonl").read_text().splitlines()
         if line.strip()
     ]
-    if harness == "hermes":
-        usage = record["usage"]
-        assert usage["provider"] == "custom", usage
-        return int(usage["api_calls"]), int(usage["output_tokens"])
     events = [
         json.loads(line)
         for line in str(record["stdout"]).splitlines()

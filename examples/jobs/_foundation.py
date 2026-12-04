@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from plural import Benchmark, CatalogContext, Environment, Job, ModelCatalog, Runtime, Task
-from plural.catalog import ModelSpec
+from plural import Benchmark, Environment, Job, Runtime, Task
+from plural.catalog import CatalogContext, ModelCatalog, ModelSpec
 from plural.execution import JobStore
 from plural.project.resources import load_harness_directory
 from plural.sandbox import NetworkMode

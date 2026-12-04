@@ -308,13 +308,13 @@ def _hosted_id_names_the_recorded_trial(project: Path, original: str) -> None:
             calls.append(trial_id)
             return hosted
 
-    studio = type("Studio", (), {"trials": _Trials()})
-    assert local_trial_id(space, original, lambda: studio) == original
+    client = type("Client", (), {"trials": _Trials()})
+    assert local_trial_id(space, original, lambda: client) == original
     assert calls == []
-    assert local_trial_id(space, "0b6c-hosted", lambda: studio) == original
+    assert local_trial_id(space, "0b6c-hosted", lambda: client) == original
     hosted["attempt"] = 9
     with pytest.raises(ProjectError, match="not recorded from this project folder"):
-        local_trial_id(space, "0b6c-hosted", lambda: studio)
+        local_trial_id(space, "0b6c-hosted", lambda: client)
     record_path.write_text(json.dumps(record))
 
 
@@ -631,7 +631,7 @@ def test_a_hosted_trial_forks_from_a_folder_without_its_record(
     restored: list[dict[Any, str]] = []
 
     def version_workspace(
-        workspace: Workspace, studio: Any, binding: Any, versions: Any, *, carry: Any = ()
+        workspace: Workspace, client: Any, binding: Any, versions: Any, *, carry: Any = ()
     ) -> Workspace:
         restored.append(dict(versions))
         return workspace
@@ -640,14 +640,14 @@ def test_a_hosted_trial_forks_from_a_folder_without_its_record(
     monkeypatch.setattr(
         forks,
         "_hosted_agent",
-        lambda studio, revision_id, title: (
+        lambda client, revision_id, title: (
             forks.ResourceRef(AGENT.name, "scripted"),
             SimpleNamespace(content_hash=agent.content_hash),
         ),
     )
-    studio: Any = SimpleNamespace(trials=_Trials())
+    client: Any = SimpleNamespace(trials=_Trials())
     binding = ProjectBinding(project_id="p", api_url="http://127.0.0.1:1", project_slug="wordle")
-    shadow, source = forks.hosted_trial_source(space, studio, binding, "hosted-1")
+    shadow, source = forks.hosted_trial_source(space, client, binding, "hosted-1")
     assert restored == [
         {
             forks.ResourceRef("task", "storm"): "sha256:" + "a" * 64,
@@ -688,9 +688,9 @@ def test_a_hosted_trial_forks_from_a_folder_without_its_record(
 
 def test_a_diagnostic_fork_naming_other_agents_records_only_their_own_attempts() -> None:
     from plural.checkpoints import Checkpoint
+    from plural.hosted.api import JobsAPI
     from plural.jobs import JobSpec
     from plural.project import Project, Workspace
-    from plural.studio import JobsAPI
 
     space = Workspace(Project.at(ROOT / "examples" / "wordle"))
     original = Agent(name="original", model="openai/gpt-5.6-luna")
@@ -713,12 +713,12 @@ def test_a_diagnostic_fork_naming_other_agents_records_only_their_own_attempts()
 
     sent: list[dict[str, Any]] = []
 
-    class _Studio:
+    class _Client:
         def request(self, method: str, path: str, *, json: dict[str, Any]) -> dict[str, Any]:
             sent.append(json)
             return {}
 
-    JobsAPI(_Studio()).submit(  # type: ignore[arg-type]
+    JobsAPI(_Client()).submit(  # type: ignore[arg-type]
         spec,
         source_revision_id="task-rev",
         agent_revision_ids=["rev-original", "rev-other"],

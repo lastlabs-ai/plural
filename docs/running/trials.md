@@ -187,12 +187,12 @@ their retries and cost.
 ```python
 from pathlib import Path
 
+from plural import Client
 from plural.execution.report import publish_job
 from plural.execution.store import JobStore
-from plural.studio import Studio
 
-studio = Studio(api_root="https://pluralintel.com/api/v1", token=TOKEN, project=PROJECT_ID)
-publish_job(studio, JobStore(Path(".plural/jobs")), LOCAL_JOB_ID, HOSTED_JOB_ID)
+client = Client(api_key=TOKEN, project=PROJECT_ID)
+publish_job(client, JobStore(Path(".plural/jobs")), LOCAL_JOB_ID, HOSTED_JOB_ID)
 ```
 
 Publishing is idempotent: running it again records nothing new, including for

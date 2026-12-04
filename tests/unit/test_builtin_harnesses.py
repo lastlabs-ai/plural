@@ -19,7 +19,6 @@ from plural.harness.builtins import (
 from plural.harness.vendor_harnesses import (
     ClaudeCodeHarness,
     CodexHarness,
-    HermesHarness,
 )
 from plural.project import Project, ProjectError, ResourceRef, Workspace
 from plural.project.resources import load_harness_directory
@@ -53,11 +52,10 @@ def test_agent_accepts_builtin_name_and_kwargs() -> None:
 
 
 def test_builtins_use_the_standard_harness_run_interface() -> None:
-    classes = (HermesHarness, ClaudeCodeHarness, CodexHarness)
+    classes = (ClaudeCodeHarness, CodexHarness)
     assert all(issubclass(item, Harness) for item in classes)
     assert all(callable(item.run) for item in classes)
     for name, class_name in (
-        ("hermes", "HermesHarness"),
         ("claude-code", "ClaudeCodeHarness"),
         ("codex", "CodexHarness"),
     ):
@@ -102,12 +100,12 @@ def test_config_file_is_normalized_into_agent_hash(tmp_path: Path) -> None:
 
 
 def test_version_override_changes_package_lock() -> None:
-    default = resolve_builtin_package("hermes", {})
-    overridden = resolve_builtin_package("hermes", {"version": "0.18.2"})
-    assert default.definition.revision == get_builtin("hermes").pinned_version
-    assert overridden.definition.revision == "0.18.2"
+    default = resolve_builtin_package("codex", {})
+    overridden = resolve_builtin_package("codex", {"version": "0.152.0"})
+    assert default.definition.revision == get_builtin("codex").pinned_version
+    assert overridden.definition.revision == "0.152.0"
     assert default.content_hash != overridden.content_hash
-    assert overridden.definition.setup[0][-1] == "0.18.2"
+    assert overridden.definition.setup[0][-1] == "0.152.0"
 
 
 def _agent_project(root: Path, agent_yaml: str) -> Workspace:
@@ -145,14 +143,14 @@ def test_agent_yaml_keeps_compact_builtin_and_matches_python(tmp_path: Path) -> 
 
 def test_builtin_names_cannot_be_redeclared_as_project_harnesses(tmp_path: Path) -> None:
     project = write_project(tmp_path / "support-desk")
-    directory = project.root / "harnesses/hermes"
+    directory = project.root / "harnesses/codex"
     directory.mkdir()
     (directory / "harness.yaml").write_text(
-        "name: hermes\nversion: 0.1.0\npython: harness.py:Hermes\n", encoding="utf-8"
+        "name: codex\nversion: 0.1.0\npython: harness.py:Codex\n", encoding="utf-8"
     )
     with pytest.raises(ProjectError) as caught:
-        Workspace(project).load(ResourceRef("harness", "hermes"))
-    assert "'hermes' is a built-in Harness" in " ".join(caught.value.problems)
+        Workspace(project).load(ResourceRef("harness", "codex"))
+    assert "'codex' is a built-in Harness" in " ".join(caught.value.problems)
 
 
 def test_custom_class_harness_loads_the_same_everywhere(tmp_path: Path) -> None:
@@ -199,4 +197,4 @@ def test_cli_lists_builtins_and_shows_their_schema(
 
 def test_normalize_kwargs_rejects_unknown_fields() -> None:
     with pytest.raises(ValueError, match="Invalid harness_config"):
-        normalize_kwargs("hermes", {"unknown": True})
+        normalize_kwargs("codex", {"unknown": True})

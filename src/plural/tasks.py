@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
+from plural._renamed import refuse_renamed_keys
 from plural.benchmarks.rules import (
     BenchmarkCategory,
     BenchmarkScoring,
@@ -401,9 +402,12 @@ def _seat_instruction_errors(
 
 
 def _party_short_form(payload: dict[str, Any]) -> None:
-    """Accept ``party: N`` for :attr:`Task.party_size`, as older ``task.yaml`` files wrote it."""
-    if "party" in payload and "party_size" not in payload:
-        payload["party_size"] = payload.pop("party")
+    """Refuse the old ``party: N`` for :attr:`Task.party_size`.
+
+    Raises:
+        ValueError: Naming ``party_size``.
+    """
+    refuse_renamed_keys(payload, {"party": "party_size"}, "Task")
 
 
 def _omit_party_defaults(data: dict[str, Any]) -> None:

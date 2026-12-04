@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from plural.errors import ConfigurationError
 
 if TYPE_CHECKING:
-    from plural.studio import Studio
+    from plural.hosted import Client
 
 CONFIG_FILE = "plural-agent.yaml"
 CONFIG_VARIABLE = "PLURAL_AGENT_CONFIG"
@@ -259,7 +259,7 @@ class AgentConfig(_Section):
         except ValidationError as exc:
             raise ConfigurationError(f"A PLURAL_TRACE_* override is invalid:\n{exc}") from None
 
-    def studio(self, environ: Mapping[str, str] | None = None) -> Studio:
+    def client(self, environ: Mapping[str, str] | None = None) -> Client:
         """The Plural API, with the key in ``plural.api_key``.
 
         Returns:
@@ -269,7 +269,7 @@ class AgentConfig(_Section):
             ConfigurationError: When that environment variable is not set.
         """
         from plural.config import resolve_gateway_url
-        from plural.studio import Studio, studio_base_url
+        from plural.hosted import Client
 
         env = os.environ if environ is None else environ
         variable = self.plural.api_key
@@ -280,8 +280,8 @@ class AgentConfig(_Section):
                 "runs, or set tracing.production to false to trace only Plural Jobs."
             )
         api = self.plural.api_url or env.get("PLURAL_API_URL")
-        root = studio_base_url(api) if api else studio_base_url(resolve_gateway_url(None, env))
-        return Studio(api_root=root, token=key, project=self.plural.project)
+        api_url = api or resolve_gateway_url(None, env)
+        return Client.connect(api_url=api_url, api_key=key, project=self.plural.project)
 
 
 def _flag(variable: str, value: str) -> bool:

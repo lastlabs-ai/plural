@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 from plural.agents import AgentBinding, AgentDefinition
 from plural.catalog import ModelCatalog
 from plural.common import RoutingSpec
 from plural.environments.definition import EnvironmentDefinition
-from plural.importers.mercor import import_mercor_trial
-from plural.jobs import BenchmarkJobSource, JobSpec, TrialReceipt
+from plural.jobs import BenchmarkJobSource, JobSpec
 from plural.tasks import BenchmarkDefinition, TaskDefinition
 from plural.trajectory import normalize_trajectory
 from plural.verifiers import DeterministicVerifier, VerifierRuntime, WeightedVerifier
@@ -126,105 +122,3 @@ def test_planning_pins_benchmark_task_and_catalog_endpoint() -> None:
     assert trial.model.catalog_updated_at == catalog.updated_at
     assert plan.lock.task_pins == (trial.task_pin,)
     assert plan.lock.model_resolutions == (trial.model,)
-
-
-def test_mercor_import_normalizes_and_writes_unverified_bundle(tmp_path: Path) -> None:
-    source = tmp_path / "mercor"
-    (source / "agent").mkdir(parents=True)
-    (source / "verifier").mkdir()
-    (source / "artifacts").mkdir()
-    (source / "config.json").write_text(
-        json.dumps(
-            {
-                "task": {"name": "case", "version": "1.0.0"},
-                "benchmark": {"name": "suite", "version": "3.0.0"},
-                "trial_name": "mercor-case__abc123",
-                "agent": {
-                    "name": "archipelago",
-                    "model_name": "text-completion-openai/Qwen3.6-35B-A3B",
-                },
-                "environment": {
-                    "type": "modal",
-                    "kwargs": {"modal_app_name": "do-not-copy"},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    (source / "agent" / "trajectory.json").write_text(
-        json.dumps(
-            {
-                "messages": [{"role": "assistant", "content": "done"}],
-                "actions": [{"type": "action", "name": "finish"}],
-            }
-        ),
-        encoding="utf-8",
-    )
-    (source / "agent" / "tito_transitions.json").write_text(
-        json.dumps([{"input": "a", "output": "b"}]),
-        encoding="utf-8",
-    )
-    (source / "verifier" / "reward.json").write_text(
-        json.dumps({"reward": 0.75, "evidence": ["evidence.txt"]}),
-        encoding="utf-8",
-    )
-    (source / "trial.log").write_text("trial\n", encoding="utf-8")
-    (source / "agent" / "start.log").write_text("start\n", encoding="utf-8")
-    (source / "agent" / "rollout.log").write_text("complete\n", encoding="utf-8")
-    (source / "verifier" / "report.txt").write_text("report\n", encoding="utf-8")
-    (source / "verifier" / "grader.log").write_text("grade\n", encoding="utf-8")
-    original_manifest = [
-        {
-            "source": "/logs/artifacts",
-            "destination": "artifacts",
-            "type": "directory",
-            "status": "failed",
-        },
-        {
-            "source": "/logs/missing",
-            "destination": "missing",
-            "type": "file",
-            "status": "completed",
-        },
-    ]
-    (source / "artifacts" / "manifest.json").write_text(
-        json.dumps(original_manifest),
-        encoding="utf-8",
-    )
-
-    destination = tmp_path / "imported-trial"
-    imported = import_mercor_trial(source, destination=destination)
-    assert imported.provenance == "imported_unverified"
-    assert "environment" in imported.config
-    assert "modal_app_name" not in json.dumps(imported.config)
-    assert imported.score == 0.75
-    assert imported.tito_transitions == [{"input": "a", "output": "b"}]
-    assert [event.kind for event in imported.trajectory.events] == ["message", "action"]
-    assert imported.logs == (
-        "agent/rollout.log",
-        "agent/start.log",
-        "trial.log",
-        "verifier/grader.log",
-        "verifier/report.txt",
-    )
-    assert imported.artifact_manifest == original_manifest
-    assert [item.status for item in imported.artifact_transfers] == ["failed", "completed"]
-
-    execution = destination / "executions" / "0"
-    receipt = TrialReceipt.model_validate_json(
-        (execution / "receipt.json").read_text(encoding="utf-8")
-    )
-    assert receipt.trust == "imported_unverified"
-    assert receipt.runtime_provider == "imported"
-    assert receipt.model.catalog_model_id == "text-completion-openai/Qwen3.6-35B-A3B"
-    assert not (execution / "artifacts/missing").exists()
-    assert (execution / "logs/trial.log").read_text(encoding="utf-8") == "trial\n"
-    assert (execution / "logs/agent/start.log").read_text(encoding="utf-8") == "start\n"
-    assert (execution / "logs/agent/rollout.log").read_text(encoding="utf-8") == "complete\n"
-    assert (execution / "logs/verifier/report.txt").read_text(encoding="utf-8") == "report\n"
-    assert (execution / "logs/verifier/grader.log").read_text(encoding="utf-8") == "grade\n"
-    metadata = json.loads((destination / "import.json").read_text(encoding="utf-8"))
-    assert metadata["artifact_manifest"] == original_manifest
-    selected = json.loads((destination / "selected.json").read_text(encoding="utf-8"))
-    assert selected["execution_id"] == 0
-    assert selected["receipt_hash"] == receipt.receipt_hash

@@ -32,7 +32,7 @@ class _Credentials:
 
 
 @dataclass
-class _Studio:
+class _Client:
     credentials: _Credentials
 
 
@@ -51,7 +51,7 @@ def _agent(name: str, *credentials: str) -> AgentDefinition:
 
 def test_every_agent_you_run_uses_your_saved_values(monkeypatch: pytest.MonkeyPatch) -> None:
     saved = _Credentials({"CRM_TOKEN": "mine-1234", "ERP_KEY": "erp-5678"})
-    monkeypatch.setattr(credential_commands, "_studio", lambda: _Studio(saved))
+    monkeypatch.setattr(credential_commands, "_client", lambda: _Client(saved))
     spec = _Spec(_agent("sales", "CRM_TOKEN"), _agent("ops", "ERP_KEY", "DESK"), _agent("bare"))
 
     found = credential_commands.stored_credentials(spec, None, err=True)  # type: ignore[arg-type]
@@ -68,7 +68,7 @@ def test_a_key_that_cannot_read_your_credentials_falls_back_to_the_environment(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     refused = _Credentials({"CRM_TOKEN": "mine-1234"}, refuse=True)
-    monkeypatch.setattr(credential_commands, "_studio", lambda: _Studio(refused))
+    monkeypatch.setattr(credential_commands, "_client", lambda: _Client(refused))
 
     found = credential_commands.stored_credentials(
         _Spec(_agent("sales", "CRM_TOKEN")),  # type: ignore[arg-type]
@@ -81,8 +81,8 @@ def test_a_key_that_cannot_read_your_credentials_falls_back_to_the_environment(
 
 
 def test_no_lookup_when_no_agent_carries_a_credential(monkeypatch: pytest.MonkeyPatch) -> None:
-    def never() -> _Studio:
+    def never() -> _Client:
         raise AssertionError("looked up credentials no Agent carries")
 
-    monkeypatch.setattr(credential_commands, "_studio", never)
+    monkeypatch.setattr(credential_commands, "_client", never)
     assert credential_commands.stored_credentials(_Spec(_agent("bare")), None, err=True) == {}  # type: ignore[arg-type]

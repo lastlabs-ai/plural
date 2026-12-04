@@ -203,9 +203,9 @@ def scope(
     account_id = account_record["id"] if account_record else current.account_id
     account_slug = account_record["slug"] if account_record else profile.account_slug
     if project:
-        studio = current.studio(project=False)
-        studio.account = account_id
-        found = studio.projects.find(project)
+        client = current.client(project=False)
+        client.account = account_id
+        found = client.projects.find(project)
         if found is None:
             raise ProjectError(
                 f"No project named {project!r} is available to you"
@@ -251,7 +251,7 @@ def _restriction(current: Session) -> AuthStatus:
 
 
 def _account(current: Session, selector: str) -> dict[str, Any]:
-    accounts = current.studio(project=False).accounts.list()
+    accounts = current.client(project=False).accounts.list()
     for item in accounts:
         if selector == "personal" and item.get("type") == "personal":
             return dict(item)
@@ -264,7 +264,7 @@ def _account(current: Session, selector: str) -> dict[str, Any]:
 def _settle_account(current: Session, profile: Profile) -> Profile:
     """Keep the saved account and project if the new credential still reaches them."""
     try:
-        accounts = current.studio(project=False).accounts.list()
+        accounts = current.client(project=False).accounts.list()
     except Exception:  # noqa: BLE001
         return profile
     by_id = {str(item.get("id")): item for item in accounts}

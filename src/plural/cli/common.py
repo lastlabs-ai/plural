@@ -18,8 +18,8 @@ from pydantic import BaseModel, ValidationError
 
 from plural.auth import AuthHTTPError, Session, resolve_session
 from plural.errors import PluralError
+from plural.hosted import Client
 from plural.project import Project, ProjectBinding, ProjectError, Workspace
-from plural.studio import Studio
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -44,6 +44,16 @@ def fail(message: str, problems: Iterable[str] = (), *, code: int = 1) -> NoRetu
     for problem in problems:
         typer.echo(f"  - {problem}", err=True)
     raise typer.Exit(code)
+
+
+def removed(old: str, instead: str) -> NoReturn:
+    """Fail because ``old`` is gone, saying what to use instead.
+
+    Raises:
+        typer.Exit: Always, with status 2.
+    """
+    typer.echo(f"Error: `{old}` was removed; {instead}.", err=True)
+    raise typer.Exit(2)
 
 
 def deprecated(old: str, new: str) -> None:
@@ -184,7 +194,7 @@ def signed_in(current: Session) -> Session:
     return current
 
 
-def project_studio(space: Workspace, current: Session) -> tuple[Studio, ProjectBinding]:
+def project_client(space: Workspace, current: Session) -> tuple[Client, ProjectBinding]:
     """Hosted access to the project this directory is bound to.
 
     The active scope must agree with the binding. Account scope may reach any
@@ -220,9 +230,9 @@ def project_studio(space: Workspace, current: Session) -> tuple[Studio, ProjectB
             f"{binding.project_slug}` (or `plural auth scope --account` for account scope), "
             "then retry."
         )
-    studio = current.studio(project=binding.project_id)
-    studio.account = binding.account_id or studio.account
-    return studio, binding
+    client = current.client(project=binding.project_id)
+    client.account = binding.account_id or client.account
+    return client, binding
 
 
 def relative(path: Path, root: Path) -> str:
@@ -246,7 +256,7 @@ __all__ = [
     "heading",
     "muted",
     "note",
-    "project_studio",
+    "project_client",
     "relative",
     "rows",
     "session",

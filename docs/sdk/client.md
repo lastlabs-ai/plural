@@ -214,7 +214,7 @@ as the values the spreadsheet last saved, never evaluated.
 To see which models exist and what they cost, read the bundled catalog:
 
 ```python
-from plural import ModelCatalog
+from plural.catalog import ModelCatalog
 
 catalog = ModelCatalog()
 print("Snapshot:", catalog.updated_at)
@@ -251,7 +251,8 @@ A failed model call raises a subclass of `PluralError`, such as
 again could help:
 
 ```python
-from plural import Client, Message, PluralError
+from plural import Client, Message
+from plural.errors import PluralError
 from plural.errors import AuthenticationError, is_retryable
 
 try:

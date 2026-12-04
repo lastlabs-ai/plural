@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import (
-    AliasChoices,
     Field,
     SerializerFunctionWrapHandler,
     ValidationInfo,
@@ -17,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from plural._deprecation import renamed_attribute, renamed_keys
+from plural._renamed import refuse_renamed_keys, renamed_attribute
 from plural.agents.tool_overrides import ToolOverride, tool_override_map
 from plural.catalog import ModelCatalog
 from plural.common import (
@@ -42,7 +41,8 @@ AGENT_RENAMES = {
     "auth_mode": "auth",
     "secret_names": "secrets",
 }
-"""Old Agent field names, accepted on input for one release, and their new names."""
+"""Old Agent field names and their new names. Input with an old name is refused;
+content hashes still use the old names, so identities don't change."""
 
 
 @lru_cache(maxsize=1)
@@ -233,12 +233,11 @@ def context_into_harness_config(value: Any) -> Any:
     context = payload.pop("context")
     if context is None:
         return payload
-    key = "harness_kwargs" if "harness_kwargs" in payload else "harness_config"
-    config = dict(payload.get(key) or {})
+    config = dict(payload.get("harness_config") or {})
     if config.get("context") not in (None, context):
         raise ValueError("This Agent sets context twice. Set it once, in harness_config.context.")
     config["context"] = context
-    payload[key] = config
+    payload["harness_config"] = config
     return payload
 
 
@@ -275,7 +274,6 @@ class Agent(FrozenModel):
     harness: HarnessDefinition | Harness | str | None = None
     harness_config: dict[str, Any] = Field(
         default_factory=dict,
-        validation_alias=AliasChoices("harness_config", "harness_kwargs"),
         description=(
             "Options for the Agent's Harness. A built-in Harness validates them; a custom "
             "one reads them in self.config, over its own config. context chooses one of "
@@ -285,12 +283,10 @@ class Agent(FrozenModel):
     )
     auth: AuthMode = Field(
         default="environment",
-        validation_alias=AliasChoices("auth", "auth_mode"),
         description="How the Harness authenticates to the model; none when it calls no model.",
     )
     secrets: tuple[str, ...] = Field(
         default=(),
-        validation_alias=AliasChoices("secrets", "secret_names"),
         description="Names of the Harness's declared secrets this Agent grants it.",
     )
     endpoint: str | None = None
@@ -324,7 +320,7 @@ class Agent(FrozenModel):
     @model_validator(mode="before")
     @classmethod
     def _renamed_fields(cls, value: Any) -> Any:
-        return renamed_keys(value, AGENT_RENAMES, "Agent")
+        return refuse_renamed_keys(value, AGENT_RENAMES, "Agent")
 
     @model_validator(mode="before")
     @classmethod
@@ -608,14 +604,9 @@ class AgentDefinition(FrozenModel):
     harness_package: HarnessPackage | None = None
     harness_config: dict[str, Any] = Field(
         default_factory=dict,
-        validation_alias=AliasChoices("harness_config", "harness_kwargs"),
     )
-    auth: AuthMode = Field(
-        default="environment", validation_alias=AliasChoices("auth", "auth_mode")
-    )
-    secrets: tuple[str, ...] = Field(
-        default=(), validation_alias=AliasChoices("secrets", "secret_names")
-    )
+    auth: AuthMode = Field(default="environment")
+    secrets: tuple[str, ...] = Field(default=())
     endpoint: str | None = None
     """An OpenAI-compatible base URL the native Harness calls instead of the gateway."""
     endpoint_key: str | None = None
@@ -649,14 +640,13 @@ class AgentDefinition(FrozenModel):
     def _context_from_harness_config(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
-        key = "harness_config" if "harness_config" in value else "harness_kwargs"
-        config = value.get(key)
+        config = value.get("harness_config")
         if not isinstance(config, dict) or "context" not in config:
             return value
         options, context = without_context(config)
         if value.get("context") is not None and context is not None:
             raise ValueError("Set the context policy once, in harness_config.context")
-        return {**value, key: options, "context": context}
+        return {**value, "harness_config": options, "context": context}
 
     harness_kwargs = renamed_attribute("harness_kwargs", "harness_config")
     auth_mode = renamed_attribute("auth_mode", "auth")
@@ -665,7 +655,7 @@ class AgentDefinition(FrozenModel):
     @model_validator(mode="before")
     @classmethod
     def _renamed_fields(cls, value: Any) -> Any:
-        return renamed_keys(value, AGENT_RENAMES, "AgentDefinition")
+        return refuse_renamed_keys(value, AGENT_RENAMES, "AgentDefinition")
 
     @model_validator(mode="after")
     def _package_matches_binding(self) -> AgentDefinition:

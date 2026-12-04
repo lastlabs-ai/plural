@@ -119,7 +119,7 @@
       },
       "template": {
         "harness": {
-          "name": "hermes",
+          "name": "triage-harness",
           "revision": "1.0.0",
           "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
@@ -131,7 +131,7 @@
           "digest": "will-be-replaced"
         },
         "harness": {
-          "name": "hermes",
+          "name": "triage-harness",
           "revision": "1.0.0",
           "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },

@@ -1,6 +1,7 @@
 """Reward a support episode: each step that moves the ticket on, and the outcome."""
 
-from plural import Episode, Step, VerifierOutput
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 ORDER = ("open", "triaged", "drafted", "resolved")
 

@@ -27,7 +27,7 @@ def test_a_preinstalled_cli_counts_only_at_the_pinned_version(
     assert install._is_version(codex, "0.153.2")
     assert not install._is_version(claude, "2.1.23")
     assert not install._is_version(codex, "0.153.20")
-    assert install._version_on_path("hermes") is None
+    assert install._version_on_path("no-such-cli") is None
 
 
 def test_an_image_with_the_pinned_cli_installs_nothing(

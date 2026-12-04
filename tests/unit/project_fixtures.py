@@ -78,7 +78,8 @@ FILES = {
         reward: verify.py:reward
     """,
     "verifiers/resolved/verify.py": """
-        from plural import Episode, VerifierOutput, Step
+        from plural import Episode, VerifierOutput
+        from plural.verifiers import Step
 
 
         def check(episode: Episode) -> VerifierOutput:

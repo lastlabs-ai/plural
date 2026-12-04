@@ -57,7 +57,8 @@ The Task gives the drawing as a file. A small App holds what the agent submits, 
 Verifier compares it with the count only the Verifier knows:
 
 ```python
-from plural import App, DeterministicVerifier, Environment, Resource, Runtime, State, Task
+from plural import App, DeterministicVerifier, Environment, Runtime, State, Task
+from plural.environments import Resource
 from plural import VerifierOutput, action
 
 

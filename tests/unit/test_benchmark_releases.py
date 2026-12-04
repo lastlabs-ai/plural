@@ -3,18 +3,12 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from plural import (
-    Benchmark,
-    BenchmarkCategory,
-    BenchmarkScoring,
-    Environment,
-    EvaluationTrack,
-    ExecutionLimits,
-    Runtime,
-    Task,
-)
+from plural import Benchmark, Environment, Runtime, Task
 from plural.benchmarks import (
     AttemptEvidence,
+    BenchmarkCategory,
+    BenchmarkScoring,
+    EvaluationTrack,
     PublicationManifest,
     TrackConformance,
     aggregate_configuration,
@@ -32,6 +26,7 @@ from plural.benchmarks.publication import (
     ManifestTask,
 )
 from plural.benchmarks.results import MeasuredMean
+from plural.environments import ExecutionLimits
 from plural.identity import revision_hash
 from plural.verifiers import DeterministicVerifier, RubricCriterion
 
