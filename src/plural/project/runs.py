@@ -1790,7 +1790,7 @@ def _load_local(workspace: Workspace, job_id: str) -> tuple[JobSpec, RunRecord]:
 
 
 def _relocate_sources(workspace: Workspace, spec: JobSpec) -> JobSpec:
-    """Point a portable Job's local sources at this project's snapshots of them.
+    """Point a Job's local sources at this project's snapshots of them.
 
     A Job that ran in another folder, such as a detached run's sandbox, names
     its snapshots by that folder's path. Its identity names them by content,
@@ -1799,8 +1799,6 @@ def _relocate_sources(workspace: Workspace, spec: JobSpec) -> JobSpec:
     Returns:
         The spec, with each source that is missing here found by its digest.
     """
-    if not spec.portable:
-        return spec
 
     def here(kind: str, name: str, source: PackageSource) -> PackageSource:
         if source.kind != "local" or source.digest is None or Path(source.uri).exists():
