@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-04
+
+### Changed
+
+- `plural.Client` is the one hosted client: it lives in `plural.hosted` and also calls models through the gateway. Its hosted APIs (`projects`, `jobs`, `trials`, …) are ready when it is built; its model providers, router and trace writer are built on the first model call, so a client used only for the hosted API opens no provider and writes no trace. `Client.connect(api_url=, api_key=, …)` builds one from explicit values without reading the environment.
+- The top level of `plural` holds only the primitives and what a project author writes: `Agent`, `App`, `State`, `action`, `initial`, `Environment`, `Runtime`, `Task`, `Benchmark`, `Verifier`, `DeterministicVerifier`, `AgentVerifier`, `HumanVerifier`, `Episode`, `VerifierOutput`, `Harness`, `HarnessAgent`, `HarnessEnvironment`, `HarnessTask`, `HarnessResult`, `Message`, `Tool`, `Job`, `JobResult`, `TrialResult` and `Client`. Every other name is imported from its module (for example `plural.rewards.HindsightTrial`, `plural.verifiers.STOP_REASONS`, `plural.catalog.ModelCatalog`); importing it from `plural` fails naming that module.
+- Built-in Claude Code and Codex Agents have new content hashes, because their Harness's source changed. A hosted Agent using one adds a revision on its next push.
+
+### Removed
+
+- Every renamed name, with no alias: an old name fails with "`<old>` is now `<new>`". This covers `plural.Plural` and `plural.Studio` (now `plural.Client`), `plural.Capability`, `plural.Outcome`, `plural.TimeoutError` and `plural.Trial`; the modules `plural.client` and `plural.studio` (now `plural.hosted`); and the keys `harness_kwargs`, `auth_mode`, `secret_names` (Agent), `environment` (Harness), `network_allowlist`, `build_timeout_sec`, `resources` (Runtime), `harness_stamp` (Trial records), `version` (resource references and the Harness protocol), `manifest` (Harness packages) and `party` (Tasks). Content hashes are unchanged by the renames. Local Job folders and artifacts written before 0.11 that use the old keys no longer load.
+- `plural session` and `plural.sessions`: an Agent's position is a Checkpoint (`plural trial checkpoint`, `fork`, `resume`).
+- The Hermes built-in Harness, until it can use an Environment's actions.
+- The Mercor importer (`plural.importers`) and `plural.evidence`.
+
 ## [0.31.0] - 2026-12-04
 
 ### Changed
