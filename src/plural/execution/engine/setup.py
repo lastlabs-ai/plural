@@ -1,0 +1,506 @@
+"""Provision the Runtime and set up the Harness, the workspace and the App host."""
+
+from __future__ import annotations
+
+import asyncio
+import fnmatch
+import shlex
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from plural.apps.daemon import MANAGED
+from plural.common import ErrorCode, HarnessPackage
+from plural.execution.apps import (
+    WORKSPACE,
+    AppHostSession,
+    app_private_files,
+    host_files,
+    host_inputs,
+    verifier_sources,
+)
+from plural.execution.bootstrap import (
+    RUNTIME_VERSION_VARIABLE,
+    PluralDistribution,
+    install_plural,
+    missing_packages,
+    needed_extras,
+    needs_plural,
+    prepare_requirements,
+    resolve_distribution,
+)
+from plural.execution.engine.errors import ExecutionFailure
+from plural.execution.engine.plan import _Attempt, _Player, _requirements, _runtime_image
+from plural.execution.engine.policy import _refuse_shared_files
+from plural.execution.inputs import resource_uploads
+from plural.execution.policy import resolve_effective_policy
+from plural.execution.seats import (
+    SeatSetupError,
+    prepare_seats,
+    restore_workspace,
+    seat_environment,
+)
+from plural.harness.retrieval import (
+    materialize_package,
+    reference_files,
+    retrieve_archive,
+    source_digest,
+)
+from plural.harness.runner import HarnessRunner
+from plural.jobs import JobMode
+from plural.sandbox import (
+    CapabilityError,
+    FileUpload,
+    SandboxHandle,
+    SandboxProvider,
+)
+from plural.sandbox.conformance import conformance_status
+from plural.snapshots import GitBundle
+from plural.tasks import validate_task_state
+
+if TYPE_CHECKING:
+    from plural.execution.engine.trial import TrialRunner
+
+
+"""What the gateway metered on a local Trial execution's key, or None."""
+ISOLATION_REQUIRED = (
+    "This Trial did not run: the sandbox could not keep the agent away from the graders.\n"
+    "The image needs passwordless sudo and useradd, or start from Plural's base image:\n"
+    "  image: ghcr.io/lastlabs-ai/plural-sandbox:py3.12\n"
+    "To run anyway for a quick local check, set isolation: best_effort (results will be "
+    "marked unverified)."
+)
+
+
+def _restore_inputs(self: TrialRunner) -> dict[str, Any]:
+    """What the App host restores, with a diagnostic change's edits to step *k*."""
+    checkpoint = self.checkpoint
+    if checkpoint is None:
+        return {}
+    restore = checkpoint.restore_inputs()
+    point = self._fork_point()
+    if point is None:
+        return {"restore": restore}
+    return {
+        "restore": {
+            **restore,
+            "observation": point.observation,
+            "rendered": point.rendered,
+            "forced": point.forced,
+        },
+        "oracles": point.oracles,
+    }
+
+
+async def _restore_workspace(
+    self: TrialRunner,
+    provider: SandboxProvider,
+    handle: SandboxHandle,
+    seat_users: Mapping[str, str | None] | None = None,
+) -> None:
+    """Put the checkpoint's workspace snapshot back, before the App host restores the Apps.
+
+    A seat's folder is restored by the seat's own OS user, named in
+    ``seat_users``, so the files in it are the seat's.
+
+    Raises:
+        ExecutionFailure: When the snapshot can't be read.
+    """
+    checkpoint = self.checkpoint
+    if checkpoint is None or not checkpoint.workspace.commit:
+        return
+    bundle = self._checkpoint_bundle()
+    if bundle is None:
+        raise ExecutionFailure(
+            ErrorCode.CONFIGURATION,
+            f"The checkpoint after step {checkpoint.step} of Trial {checkpoint.trial_id} "
+            "has a workspace snapshot, but its workspace.bundle is not on this machine, so "
+            "the workspace can't be restored. Run it from the project that holds the Trial.",
+        )
+    try:
+        entries = await asyncio.to_thread(GitBundle(bundle).entries, checkpoint.workspace.commit)
+    except (OSError, RuntimeError) as exc:
+        raise ExecutionFailure(
+            ErrorCode.ENVIRONMENT_FAILED,
+            f"Could not read the checkpoint's workspace snapshot: {exc}",
+        ) from exc
+    try:
+        await restore_workspace(provider, handle, entries, seat_users or {})
+    except SeatSetupError as exc:
+        raise ExecutionFailure(
+            ErrorCode.ENVIRONMENT_FAILED, f"Could not restore the workspace: {exc}"
+        ) from exc
+
+
+def _snapshot_ignore(self: TrialRunner, players: Sequence[_Player]) -> list[str]:
+    """What a workspace snapshot leaves out.
+
+    The Job's resources, the Harnesses' own files, and the Apps' private
+    files, which the host can read and the Agent never may.
+    """
+    ignored: list[str] = ["resources/"]
+    for name in app_private_files(self.task.environment):
+        # A recordings entry may name a folder.
+        ignored.extend((f"environment/{name}", f"environment/{name}/"))
+    for player in players:
+        source = player.source
+        if source is None or not Path(source).is_dir():
+            continue
+        prefix = player.stage.removeprefix("/workspace/").strip("/")
+        # Python's bytecode for the Harness's own modules, written as it loads.
+        ignored.append(f"{prefix}/__pycache__/")
+        for path in Path(source).rglob("*"):
+            if path.is_file():
+                ignored.append(f"{prefix}/{path.relative_to(source).as_posix()}")
+    return ignored
+
+
+async def _preflight_harness(
+    self: TrialRunner, provider: SandboxProvider, package: HarnessPackage
+) -> None:
+    agent = self.agent
+    manifest = package.definition
+    if manifest.implementation != "runnable":
+        raise ExecutionFailure(ErrorCode.CONFIGURATION, "Harness is not runnable")
+    if not any(fnmatch.fnmatchcase(agent.model, item) for item in manifest.supported_models):
+        raise CapabilityError(f"Harness {manifest.name!r} does not support model {agent.model!r}")
+    if self.job_spec.mode is JobMode.TRAIN and not manifest.supports_tito:
+        raise ExecutionFailure(
+            ErrorCode.TITO_UNSUPPORTED,
+            f"train mode requires exact TITO capture; Harness {manifest.name!r} "
+            "does not declare supports_tito",
+        )
+    declared = await provider.capabilities()
+    resolve_effective_policy(
+        environment=self.task.environment,
+        agent=agent.agent,
+        grant=self.spec.harness_grant,
+        project=self.project_policy,
+        provider=declared,
+        requested_target=self.task.environment.runtime.requested_target,
+    )
+    await provider.preflight(_requirements(self.task, package))
+    packages = self.task.environment.runtime.packages.python
+    if provider.name == "local" and packages:
+        missing = missing_packages(packages)
+        if missing:
+            quoted = " ".join(shlex.quote(item) for item in missing)
+            raise ExecutionFailure(
+                ErrorCode.CONFIGURATION,
+                "The Environment needs Python packages this Python does not have: "
+                f"{', '.join(missing)}. The local Runtime installs nothing, so install "
+                f"them into {sys.executable}, such as with `pip install {quoted}`.",
+            )
+    if agent.external is not None:
+        return
+    source = materialize_package(package)
+    if (
+        source is not None
+        and package.source.digest is not None
+        and source_digest(source) != package.source.digest
+    ):
+        raise ValueError(f"Harness source lock mismatch for {agent.name!r}")
+
+
+def _plural_distribution(
+    self: TrialRunner, provider: SandboxProvider, package: HarnessPackage
+) -> PluralDistribution | None:
+    """The Plural a non-local sandbox needs for this Trial, and the
+    Environment's packages, if it runs Plural code or installs any."""
+    packages = self.task.environment.runtime.packages.python
+    if provider.name == "local" or not (
+        packages or needs_plural(self.task, package) or self._wants_host()
+    ):
+        return None
+    return resolve_distribution(
+        self.environ.get(RUNTIME_VERSION_VARIABLE), needed_extras(self.task), packages
+    )
+
+
+async def _stage_environment(
+    self: TrialRunner, provider: SandboxProvider, handle: SandboxHandle
+) -> Sequence[FileUpload]:
+    """Upload the Environment's source and files, and the Task's.
+
+    Returns:
+        The files under ``/workspace/resources``.
+    """
+    source = self.task.environment.source
+    root = None
+    if source is not None:
+        if source.kind == "oci":
+            raise ExecutionFailure(
+                ErrorCode.CONFIGURATION, "OCI Environment source staging is unsupported"
+            )
+        root = (
+            Path(source.uri).expanduser().resolve()
+            if source.kind == "local"
+            else retrieve_archive(source.uri, source.digest or "")
+        )
+        if source.digest is not None and source_digest(root) != source.digest:
+            raise ValueError("Environment source lock mismatch")
+        await provider.upload_files(
+            handle, self._environment_uploads(root), root="/workspace/environment"
+        )
+    uploads = await asyncio.to_thread(
+        resource_uploads,
+        self.task.environment.resources,
+        self.task.resources,
+        root,
+        self.resource_resolvers,
+    )
+    await provider.upload_files(handle, uploads, root="/workspace/resources")
+    if self.task.state:
+        validate_task_state(
+            task_id=self.task.task_id,
+            environment=self.task.environment,
+            state=self.task.state,
+        )
+    return uploads
+
+
+def _environment_uploads(self: TrialRunner, root: Path) -> list[FileUpload]:
+    """The Environment's source files, without any Verifier's code or reference.
+
+    The Agent can read the Environment's workspace, so a Verifier or a
+    reference policy kept in the same folder is left out.
+
+    Returns:
+        The files to upload.
+
+    Raises:
+        ExecutionFailure: When an App's own file is also a Verifier's.
+        ValueError: When the source holds a symlink.
+    """
+    root = root.resolve()
+    hidden = [path for path in verifier_sources(self.task) if path.is_relative_to(root)]
+    hidden.extend(root / name for name in reference_files(root))
+    _refuse_shared_files(self.task, root)
+    uploads: list[FileUpload] = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"bundle contains a symlink: {path.relative_to(root)}")
+        if not path.is_file() or any(path == item or path.is_relative_to(item) for item in hidden):
+            continue
+        uploads.append(
+            FileUpload(
+                path=path.relative_to(root).as_posix(),
+                data=path.read_bytes(),
+                mode=path.stat().st_mode & 0o777,
+            )
+        )
+    return uploads
+
+
+async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
+    task, package, players, provider = (
+        attempt.task,
+        attempt.package,
+        attempt.players,
+        attempt.provider,
+    )
+    async with attempt.phase("agent_setup"):
+        for player in players:
+            if player is players[0] or player.package is not players[0].package:
+                await self._preflight_harness(provider, player.package)
+            if player.binding.external is None:
+                player.source = materialize_package(player.package)
+        requirements = _requirements(task, package)
+        if any(
+            _runtime_image(_requirements(task, item.package)) != _runtime_image(requirements)
+            for item in players
+        ):
+            raise ExecutionFailure(
+                ErrorCode.CONFIGURATION,
+                "The seats' Harnesses need different Runtime images, but every seat "
+                "of a Trial runs in one Runtime. Give their Agents Harnesses that "
+                "share one.",
+            )
+    requirements = await self._execution_requirements(
+        provider, task, requirements, attempt.execution_id
+    )
+    attempt.sandbox_requirements = requirements
+    attempt.requirements = requirements
+    distribution = self._plural_distribution(provider, package)
+    attempt.distribution = distribution
+    self._hosted = self._wants_host()
+    checkpoint = self.checkpoint
+    if checkpoint is not None:
+        problem = task.environment.fork_problem or (
+            None
+            if self._hosted
+            else "its Agent runs as its own service, with no App host to restore"
+        )
+        if problem:
+            raise ExecutionFailure(
+                ErrorCode.CONFIGURATION,
+                f"This Trial starts from step {checkpoint.step} of Trial "
+                f"{checkpoint.trial_id}, but its Environment can't be restored: {problem}.",
+            )
+    async with attempt.phase("environment_setup"):
+        if distribution is not None:
+            requirements = await prepare_requirements(provider, requirements, distribution)
+            attempt.requirements = requirements
+        handle = await provider.create(requirements)
+    self._active[(provider.name, handle.sandbox_id)] = handle
+    attempt.sandbox = handle
+    attempt.conformance = await conformance_status(provider)
+    self.store.emit(
+        self.spec.job_id,
+        "environment_ready",
+        "running",
+        trial_id=self.spec.trial_id,
+        execution_id=attempt.execution_id,
+        data={"provider": provider.name, "image": handle.image_identity},
+    )
+    return handle
+
+
+async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
+    task, agent, players, provider = attempt.task, attempt.agent, attempt.players, attempt.provider
+    requirements, distribution, host_env = (
+        attempt.requirements,
+        attempt.distribution,
+        attempt.host_env,
+    )
+    assert requirements is not None
+    async with attempt.phase("agent_setup"):
+        for player in players:
+            if player.source is not None:
+                await provider.upload_bundle(handle, player.source, root=player.stage)
+    async with attempt.phase("environment_setup"):
+        staged_files = await self._stage_environment(provider, handle)
+        if agent.external is not None:
+            self._resource_files = {item.path: item.data for item in staged_files}
+        if distribution is not None:
+            plural_env = await install_plural(
+                provider, handle, distribution, network=requirements.network
+            )
+            for player in players:
+                player.env.update(plural_env)
+            host_env.update(plural_env)
+    # Setup runs as root, so it runs before any App secret, seat token, or
+    # other seat's file is in the Runtime for it to read.
+    async with attempt.phase("agent_setup"):
+        for player in players:
+            await HarnessRunner(provider).setup(
+                handle,
+                player.package.definition,
+                self._run_request(task, player).model_copy(update={"workspace": player.stage}),
+                env=player.env,
+                timeout_seconds=task.environment.limits.max_seconds,
+            )
+    async with attempt.phase("environment_setup"):
+        if self._hosted:
+            try:
+                staged = host_files(task)
+            except ValueError as exc:
+                raise ExecutionFailure(ErrorCode.CONFIGURATION, str(exc)) from exc
+            isolation = await provider.isolate_apps(handle)
+            if isolation.app_user is None and requirements.isolation == "required":
+                raise ExecutionFailure(ErrorCode.ENVIRONMENT_FAILED, ISOLATION_REQUIRED)
+            await provider.upload_files(handle, staged, root=WORKSPACE)
+            isolated = self._seats_isolated(task)
+            if self.seat_names:
+                seat_users = (
+                    await provider.isolate_seats(handle, self.seat_names) if isolated else {}
+                )
+                for player in players:
+                    player.user = seat_users.get(str(player.seat)) or (isolation.agent_user)
+                try:
+                    separated = await prepare_seats(
+                        provider,
+                        handle,
+                        {str(item.seat): item.user for item in players},
+                        shared=(WORKSPACE, "/workspace/resources"),
+                    )
+                except SeatSetupError as exc:
+                    raise ExecutionFailure(ErrorCode.ENVIRONMENT_FAILED, str(exc)) from exc
+                if isolated and not separated:
+                    raise ExecutionFailure(
+                        ErrorCode.ENVIRONMENT_FAILED,
+                        f"Runtime {provider.name} could not give each seat an "
+                        "OS user of its own that cannot read another seat's "
+                        "folder, so the party did not play. Docker and Daytona "
+                        "can; a Daytona image needs passwordless sudo and "
+                        "useradd.",
+                    )
+                attempt.seat_isolation = "os_user" if isolated else "none"
+            else:
+                players[0].user = isolation.agent_user
+            await self._restore_workspace(
+                provider,
+                handle,
+                {str(item.seat): item.user for item in players} if self.seat_names else None,
+            )
+            host = AppHostSession(
+                provider,
+                handle,
+                env=host_env,
+                token=attempt.control,
+                isolation=isolation,
+                private_files=app_private_files(task.environment),
+            )
+            attempt.host = host
+            await host.start(
+                secrets=attempt.app_secrets,
+                inputs={
+                    **host_inputs(task, seed=attempt.seed),
+                    "workspace": "/workspace",
+                    "snapshot_mib": task.environment.limits.workspace_snapshot_mib,
+                    "snapshot_ignore": self._snapshot_ignore(players),
+                    **self._restore_inputs(),
+                },
+                seats={str(item.seat): str(item.token) for item in players if item.seat},
+            )
+            attempt.app_isolation = "os_user" if host.isolated else "none"
+            self._live = (provider, handle, host, players[0])
+            if not host.isolated and requirements.isolation == "required":
+                raise ExecutionFailure(ErrorCode.ENVIRONMENT_FAILED, ISOLATION_REQUIRED)
+            if not self.seat_names:
+                await provider.open_workspace(
+                    handle,
+                    isolation,
+                    ("/workspace/harness", WORKSPACE, "/workspace/resources"),
+                )
+            elif not isolated:
+                # Isolated seats share these read-only, so none can leave
+                # another a file outside the Apps; shared seats may.
+                await provider.open_workspace(
+                    handle, isolation, (WORKSPACE, "/workspace/resources")
+                )
+            for player in players:
+                player.env[MANAGED] = "1"
+    for player in players:
+        if player.seat is not None:
+            player.env.update(seat_environment(player.seat, str(player.token)))
+    request = self._run_request(task, players[0])
+    self.store.emit(
+        self.spec.job_id,
+        "running",
+        "running",
+        trial_id=self.spec.trial_id,
+        execution_id=attempt.execution_id,
+        data={
+            "task_id": task.task_id,
+            "mode": self.job_spec.mode.value,
+            "capability_denials": list(request.capability_denials),
+        },
+        message=(
+            "Environment denied harness tools; Trial continues"
+            if request.capability_denials
+            else ""
+        ),
+    )
+
+
+async def _teardown(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
+    provider = attempt.provider
+    self._active.pop((provider.name, handle.sandbox_id), None)
+    async with attempt.phase("cleanup"):
+        try:
+            if attempt.host is not None:
+                await attempt.host.stop()
+        finally:
+            await provider.destroy(handle)
