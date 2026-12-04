@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-04
+
+### Changed
+
+- `plural --help` lists the core groups: `init`, `run`, `job`, `trial`, `agent`, `env`, `task`, `verifier`, `harness`, `benchmark`, `model` and `auth`. `plural --help-all` also lists `project`, `secret` and `runtime`.
+- Commands moved into the group of the thing they act on: `plural init` (was `plural project init`); `plural env app add|list|remove` (was `plural app`); `plural agent init NAME --config`, `plural agent register` and `plural agent check` (were `plural external init|register|check`); `plural secret list|set|delete --for agent` (was `plural credential`), where `--for` defaults to `project`; `plural trial review list|submit` (was `plural review`); `plural trial reward` (was `plural reward show`); and `plural job export JOB --rewards` (was `plural reward export --job JOB`).
+- Rewards exist only in training Jobs (`JobSpec(mode=JobMode.TRAIN)`). An evaluation Job runs no `reward` or `hindsight` hook, stages none of their code in the App host, keeps no `rewards.jsonl`, and reports `step_reward_total` as `None` on the Trial and each seat. `plural verifier try|apply` replays only `check` and `measure` on an evaluation Trial, and `plural trial reward` and `plural job export --rewards` refuse one.
+
+### Added
+
+- `plural trial export TRIAL --format atif|chat` writes a Trial's record as an ATIF trajectory or as chat messages.
+
+### Removed
+
+- Every old command and option, with no alias: each fails with exit code 2, naming its replacement. This covers `plural app`, `review`, `reward`, `rewards`, `models`, `credential`, `external` and `session`; `plural project init`, `plural env add`, `plural env eject-files` (now `plural env app add ENV --files-server --copy`) and `plural job push` (now `plural job record`); and `--track` (now `--record`), `plural env app add --env` (now `--server-env`), `plural auth scope .` (now `--account`) and `pull --revision|--version` (now `NAME@REF`).
+- `check: total_reward` and `plural.verifiers.total_reward`, `Episode.rewards`, `Episode.seat_rewards` and `EpisodeOutcome.total_reward`: rewards never become a score. A Verifier scores with its own `check`.
+- The Inspector's `rewards` evidence tool.
+
 ## [0.32.0] - 2026-12-04
 
 ### Changed
@@ -1070,7 +1088,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/lastlabs-ai/plural/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/lastlabs-ai/plural/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/lastlabs-ai/plural/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/lastlabs-ai/plural/compare/v0.30.0...v0.30.1
