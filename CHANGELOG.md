@@ -7,14 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-04
+
 ### Changed
 
 - A Job is named by content, wherever it was planned. Its id and content hash name each local source by its digest, never its path, so the same project plans the same Job, Trial and checkpoint ids in any folder on any machine. A Job's id also carries its run's nonce, `run_id`, so two runs never share one; its content hash never does, so identical runs have identical hashes and different ids.
-- Local Job folders written before 1.0 don't open in 1.0: a command that reads one says so and suggests running the Job again. `plural job list` and `plural job show` still list and show them. Hosted records are unaffected.
+- Local Job folders written by Plural 0.30.1 or earlier don't open: a command that reads one says so and suggests running the Job again. `plural job list` and `plural job show` still list and show them. Hosted records are unaffected.
+- `plural.execution.engine` is a package with one module per phase of a Trial (plan, policy, setup, execute, collect, verify, score). It exports the same names as before.
 
 ### Removed
 
 - `JobSpec.portable`. Every Job is named by content.
+
+### Fixed
+
+- Stopping an App host that is already stopping succeeds, instead of raising when the host resets the connection as it exits.
 
 ## [0.30.1] - 2026-12-03
 
