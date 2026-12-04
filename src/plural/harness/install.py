@@ -13,13 +13,9 @@ NPM_PACKAGES = {
     "claude-code": "@anthropic-ai/claude-code",
     "codex": "@openai/codex",
 }
-PIP_PACKAGES = {
-    "hermes": "hermes-agent",
-}
 BINARIES = {
     "claude-code": "claude",
     "codex": "codex",
-    "hermes": "hermes",
 }
 
 
@@ -27,7 +23,7 @@ def main(argv: list[str] | None = None) -> None:
     """Install one built-in CLI into the Runtime workspace or system prefix."""
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) != 2:
-        raise SystemExit("usage: python install.py {hermes|claude-code|codex} VERSION")
+        raise SystemExit("usage: python install.py {claude-code|codex} VERSION")
     name, version = args
     if name not in BINARIES:
         raise SystemExit(f"unknown built-in Harness {name!r}")
@@ -52,10 +48,7 @@ def main(argv: list[str] | None = None) -> None:
             file=sys.stderr,
         )
     try:
-        if name in NPM_PACKAGES:
-            _install_npm(NPM_PACKAGES[name], version, provider, prefix)
-        else:
-            _install_pip(PIP_PACKAGES[name], version, provider, prefix, binary)
+        _install_npm(NPM_PACKAGES[name], version, provider, prefix)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or b"").decode("utf-8", errors="replace")
         raise SystemExit(
@@ -122,24 +115,6 @@ def _install_npm(package: str, version: str, provider: str, prefix: Path) -> Non
         _run((npm, "install", "--global", "--prefix", str(prefix), spec))
         return
     _run((npm, "install", "--global", spec))
-
-
-def _install_pip(package: str, version: str, provider: str, prefix: Path, binary: str) -> None:
-    python = sys.executable
-    spec = f"{package}=={version}"
-    if provider != "local":
-        _run((python, "-m", "pip", "install", spec))
-        return
-    # Its own environment: Plural's may have no pip (uv makes none), and the CLI's
-    # dependencies stay out of it.
-    venv = prefix / "venvs" / package
-    if not (venv / "bin" / "python").exists():
-        _run((python, "-m", "venv", str(venv)))
-    _run((str(venv / "bin" / "python"), "-m", "pip", "install", "--quiet", spec))
-    (prefix / "bin").mkdir(parents=True, exist_ok=True)
-    link = prefix / "bin" / binary
-    if not link.exists():
-        link.symlink_to(venv / "bin" / binary)
 
 
 def _ensure_node() -> None:

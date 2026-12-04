@@ -353,7 +353,7 @@ def test_a_verifier_tries_and_applies_its_rewards_on_a_stored_trial(
             'return 1.0 if step.current_state["done"] else 0.0',
             'return 0.5 if step.apps["queue"].state.done else 0.0',
         )
-        + "\n\nfrom plural import HindsightTrial, RewardTarget\n\n\n"
+        + "\n\nfrom plural.rewards import HindsightTrial, RewardTarget\n\n\n"
         "def scored(trial: HindsightTrial):\n"
         "    for step in trial.steps('submit'):\n"
         "        yield trial.credit(RewardTarget.step(step['event_id']), trial.score or 0)\n"

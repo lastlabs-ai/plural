@@ -20,6 +20,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from plural._renamed import refuse_renamed_keys
 from plural.common import ContextStrategy, HarnessTool
 from plural.environments.definition import (
     Clock,
@@ -237,14 +238,8 @@ class TaskManifest(ManifestModel):
     def _removed_fields(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
-        value = dict(value)
-        if "party" in value:
-            if "party_size" in value:
-                raise ValueError(
-                    f"Task {value.get('name')!r} sets party and party_size. Keep party_size."
-                )
-            value["party_size"] = value.pop("party")
-        return without_reset_options(value, value.get("name"))
+        refuse_renamed_keys(value, {"party": "party_size"}, "Task")
+        return without_reset_options(dict(value), value.get("name"))
 
 
 class HarnessManifest(ManifestModel):

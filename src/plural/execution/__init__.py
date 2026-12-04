@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from plural._deprecation import module_getattr
+from plural._renamed import module_getattr
 from plural.execution.engine import ExecutionFailure, JobRunner, TrialRunner, VerifierOutput
 from plural.execution.policy import (
     EffectivePolicy,
@@ -25,7 +25,7 @@ __all__ = [
     "resolve_effective_policy",
 ]
 
-_renamed = module_getattr("plural.execution", {"Trial": ("TrialRunner", lambda: TrialRunner)})
+_renamed = module_getattr("plural.execution", {"Trial": "plural.execution.TrialRunner"})
 
 
 def __getattr__(name: str) -> Any:

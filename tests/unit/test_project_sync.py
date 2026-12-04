@@ -776,14 +776,14 @@ def test_a_field_error_from_the_server_keeps_its_location() -> None:
     import httpx
 
     from plural.errors import InvalidRequestError
-    from plural.studio import _raise_http
+    from plural.hosted.api import raise_http
 
     response = httpx.Response(
         422,
         json={"detail": [{"loc": ["body", "expected"], "msg": "Extra inputs are not permitted"}]},
     )
     with pytest.raises(InvalidRequestError) as raised:
-        _raise_http(response)
+        raise_http(response)
     assert raised.value.message == "expected: Extra inputs are not permitted"
     assert raised.value.body == response.json()
 

@@ -13,12 +13,12 @@ from typing import Any
 import httpx
 
 from plural.errors import PluralError
+from plural.hosted import Client
 from plural.inspector.findings import InspectionRecord
 from plural.inspector.report import JobReport
 from plural.project.layout import ProjectError
 from plural.project.resources import Workspace
 from plural.project.runs import RUN_RECORD, local_job_spec, push_local_job
-from plural.studio import Studio
 
 
 def hosted_job_id(workspace: Workspace, job_id: str) -> str | None:
@@ -35,7 +35,7 @@ def hosted_job_id(workspace: Workspace, job_id: str) -> str | None:
 
 
 def hosted_trial_ids(
-    workspace: Workspace, studio: Studio, job_id: str, hosted: str
+    workspace: Workspace, client: Client, job_id: str, hosted: str
 ) -> dict[str, str]:
     """Each local Trial id of a recorded Job, mapped to its hosted Trial id.
 
@@ -46,7 +46,7 @@ def hosted_trial_ids(
     tasks = {item.content_hash: item.task_id for item in spec.tasks}
     agents = {item.name: item.agent.content_hash for item in spec.agents}
     remote: dict[tuple[str, str, int], str] = {}
-    for item in studio.jobs.trials(hosted):
+    for item in client.jobs.trials(hosted):
         pins = _object(item.get("pins"))
         task = _object(pins.get("task"))
         key = (str(task.get("name")), str(pins.get("agent")), int(item.get("attempt") or 0))
@@ -89,7 +89,7 @@ def _translate(value: Any, ids: dict[str, str]) -> Any:
 
 
 def record_forks(
-    workspace: Workspace, studio: Studio, record: InspectionRecord
+    workspace: Workspace, client: Client, record: InspectionRecord
 ) -> tuple[dict[str, str], list[str]]:
     """Record each fork Job an inspection ran, as a fork of the hosted Job it inspected.
 
@@ -105,7 +105,7 @@ def record_forks(
         if not (workspace.project.jobs_dir / job_id / RUN_RECORD).is_file():
             continue
         try:
-            recorded[job_id] = push_local_job(workspace, studio, job_id).job.job_id
+            recorded[job_id] = push_local_job(workspace, client, job_id).job.job_id
         except (PluralError, ProjectError, httpx.HTTPError) as exc:
             problems.append(f"fork Job {job_id} wasn't recorded: {exc}")
     return recorded, problems
@@ -113,7 +113,7 @@ def record_forks(
 
 def upload_inspection(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     record: InspectionRecord,
     problems: list[str] | None = None,
 ) -> str | None:
@@ -129,17 +129,17 @@ def upload_inspection(
     hosted = hosted_job_id(workspace, record.job_id)
     if hosted is None:
         return None
-    forks, failed = record_forks(workspace, studio, record)
+    forks, failed = record_forks(workspace, client, record)
     if problems is not None:
         problems.extend(failed)
-    ids = hosted_trial_ids(workspace, studio, record.job_id, hosted)
+    ids = hosted_trial_ids(workspace, client, record.job_id, hosted)
     payload = _translate(_link_forks(record.model_dump(mode="json"), forks), ids)
     payload["job_id"] = hosted
-    studio.jobs.put_inspection(hosted, payload)
+    client.jobs.put_inspection(hosted, payload)
     return hosted
 
 
-def upload_report(workspace: Workspace, studio: Studio, report: JobReport) -> str | None:
+def upload_report(workspace: Workspace, client: Client, report: JobReport) -> str | None:
     """Replace the hosted Job's report, when the Job was recorded.
 
     Returns:
@@ -148,15 +148,15 @@ def upload_report(workspace: Workspace, studio: Studio, report: JobReport) -> st
     hosted = hosted_job_id(workspace, report.job_id)
     if hosted is None:
         return None
-    ids = hosted_trial_ids(workspace, studio, report.job_id, hosted)
+    ids = hosted_trial_ids(workspace, client, report.job_id, hosted)
     if report.compare_job_id is not None:
         other = hosted_job_id(workspace, report.compare_job_id)
         if other is not None:
-            ids.update(hosted_trial_ids(workspace, studio, report.compare_job_id, other))
+            ids.update(hosted_trial_ids(workspace, client, report.compare_job_id, other))
             ids[report.compare_job_id] = other
     ids[report.job_id] = hosted
     payload = _translate(report.model_dump(mode="json"), ids)
-    studio.jobs.put_report(hosted, payload)
+    client.jobs.put_report(hosted, payload)
     return hosted
 
 

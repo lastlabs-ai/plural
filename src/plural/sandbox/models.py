@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from plural._deprecation import module_getattr
+from plural._renamed import module_getattr
 
 
 class SandboxModel(BaseModel):
@@ -185,7 +185,8 @@ RUNTIME_RENAMES = {
     "build_timeout_sec": "build_timeout_seconds",
     "resources": "compute",
 }
-"""Old Runtime field names, accepted on input for one release, and their new names."""
+"""Old Runtime field names and their new names. Input with an old name is refused;
+content hashes still use the old names, so identities don't change."""
 
 
 def runtime_hash_payload(runtime: dict[str, Any]) -> dict[str, Any]:
@@ -410,7 +411,7 @@ def safe_relative_path(value: str) -> str:
 
 
 _renamed = module_getattr(
-    "plural.sandbox.models", {"Capability": ("SandboxCapability", lambda: SandboxCapability)}
+    "plural.sandbox.models", {"Capability": "plural.sandbox.SandboxCapability"}
 )
 
 

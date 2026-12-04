@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from plural import Resource, Runtime, RuntimeVariable, Secret
+from plural import Runtime
 from plural.apps.definition import AppAction, AppDefinition
+from plural.environments import Resource, RuntimeVariable, Secret
 from plural.environments.definition import EnvironmentDefinition
 from plural.execution.apps import (
     app_secret_values,

@@ -385,7 +385,6 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ model       List the models you may run.                                                         │
 │ runtime     Choose where Environments run.                                                       │
 │ secret      Set the project's setup values, stored encrypted in the hosted project.              │
-│ session     Export and redeploy portable agent sessions.                                         │
 │ external    Register an agent that runs as its own service, and trace its runs to Plural.        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
@@ -2721,61 +2720,6 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --from-env          Read the value from the environment variable of that name.                   │
 │ --json              Print machine-readable JSON.                                                 │
 │ --help              Show this message and exit.                                                  │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural session`
-
-```text
-
- Usage: plural session [OPTIONS] COMMAND [ARGS]...
-
- Export and redeploy portable agent sessions.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --help          Show this message and exit.                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ export  Export a session bundle from a hosted Trial or local files.                              │
-│ import  Redeploy a bundle as a separate instance directory.                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural session export`
-
-```text
-
- Usage: plural session export [OPTIONS]
-
- Export a session bundle from a hosted Trial or local files.
-
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --trial                   <str>   Hosted Trial id.                                               │
-│ --agent-file              <path>  Agent YAML or JSON file.                                       │
-│ --environment-file        <path>  Environment YAML or JSON file.                                 │
-│ --state                   <path>  State JSON file.                                               │
-│ --data                    <str>   Data reference to record.                                      │
-│ --data-dir                <path>  Directory bundled into data/.                                  │
-│ --name                    <str>   Snapshot name.                                                 │
-│ --out                     <path>  Bundle directory. [default: sessions]                          │
-│ --help                            Show this message and exit.                                    │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
-
-### `plural session import`
-
-```text
-
- Usage: plural session import [OPTIONS] {bundle}
-
- Redeploy a bundle as a separate instance directory.
-
-╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
-│ *    bundle      <path>  Session bundle directory. [required]                                    │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --out         <path>  Parent directory for the new instance.                                     │
-│ --help                Show this message and exit.                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

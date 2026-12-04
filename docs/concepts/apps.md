@@ -355,7 +355,7 @@ often on more than one App, so per-step rewards come from the Task's Verifiers, 
 can read every App:
 
 ```python
-from plural import Step
+from plural.verifiers import Step
 
 
 def solved(step: Step) -> float:

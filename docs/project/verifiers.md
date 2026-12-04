@@ -223,7 +223,7 @@ A score at the end is one number for a whole attempt. For training, it helps to 
 actions as they happen. Give the Verifier a `reward` function in the same `verify.py`:
 
 ```python
-from plural import Step
+from plural.verifiers import Step
 
 ORDER = ("open", "triaged", "drafted", "resolved")
 
@@ -301,7 +301,7 @@ hindsight: verify.py:fewer_guesses
 ```
 
 ```python
-from plural import HindsightTrial
+from plural.rewards import HindsightTrial
 
 
 def fewer_guesses(trial: HindsightTrial):
@@ -362,7 +362,8 @@ reward: verify.py:progress
 ```
 
 ```python
-from plural import DeterministicVerifier, total_reward
+from plural import DeterministicVerifier
+from plural.verifiers import total_reward
 
 DeterministicVerifier(name="progress", check=total_reward, reward=progress)
 ```
@@ -488,7 +489,7 @@ metrics:
 ```
 
 ```python
-from plural import Step
+from plural.verifiers import Step
 
 
 def measure(step: Step) -> dict[str, float]:
@@ -544,7 +545,8 @@ appropriately empathetic.
 This example judges a support reply on two criteria:
 
 ```python
-from plural import AgentVerifier, RubricCriterion
+from plural import AgentVerifier
+from plural.verifiers import RubricCriterion
 
 reply_quality = AgentVerifier(
     name="reply-quality",
@@ -637,7 +639,8 @@ for high-impact decisions, subjective judgments, or checking that an AI judge ag
 with people.
 
 ```python
-from plural import HumanVerifier, RubricCriterion
+from plural import HumanVerifier
+from plural.verifiers import RubricCriterion
 
 human_review = HumanVerifier(
     name="customer-review",

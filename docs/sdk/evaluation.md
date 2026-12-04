@@ -111,7 +111,7 @@ If your project uses a model that is not in the public catalog, such as your own
 endpoint, add it with `CatalogContext`:
 
 ```python
-from plural import CatalogContext, ModelCatalog
+from plural.catalog import CatalogContext, ModelCatalog
 from plural.catalog import ModelSpec
 from plural.catalog import ModelEndpoint
 from plural.project import Project, Workspace

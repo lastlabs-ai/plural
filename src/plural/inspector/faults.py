@@ -33,6 +33,7 @@ from typing import Any
 
 import yaml
 
+from plural.hosted import Client
 from plural.inspector.evidence import JobEvidence, TrialEvidence
 from plural.inspector.run import (
     TEMPLATE,
@@ -46,7 +47,6 @@ from plural.inspector.run import (
 from plural.project.layout import Project
 from plural.project.resources import Workspace
 from plural.project.runs import RunRequest, local_job_spec, plan_run, run_local
-from plural.studio import Studio
 
 BENCH = "inspector-bench"
 BENCH_FILE = "bench.json"
@@ -401,12 +401,12 @@ def run_bench(
     model: str | None = None,
     fork_models: Sequence[str] = (),
     concurrency: int = 4,
-    studio: Studio | None = None,
+    client: Client | None = None,
 ) -> dict[str, Any]:
     """Run the Inspector on the bench and score it.
 
     The cases are grouped by the Job they came from, and each group runs with a
-    fork key minted for that Job alone; without ``studio`` the forks are off.
+    fork key minted for that Job alone; without ``client`` the forks are off.
     ``fork_models`` limits the models a fork may switch to; empty allows any.
 
     Returns:
@@ -437,7 +437,7 @@ def run_bench(
     for number, (subject, names) in enumerate(sorted(groups.items()), start=1):
         name = f"{BENCH}-{number}"
         write_benchmark(root, name, names, f"The bench's failed Trials from Job {subject}.")
-        with fork_key(studio, subject) as key:
+        with fork_key(client, subject) as key:
             plan = plan_run(
                 space,
                 RunRequest(benchmark=name, agent="inspector", concurrency=concurrency),
@@ -725,7 +725,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         model=args.model,
         fork_models=args.fork_model,
         concurrency=args.concurrency,
-        studio=_studio(args.project),
+        client=_client(args.project),
     )
     print(json.dumps({key: summary[key] for key in summary if key != "rows"}, indent=2))
     return 0
@@ -740,7 +740,7 @@ def _with_levels(faults: Sequence[Fault], **levels: Sequence[Any] | None) -> tup
     )
 
 
-def _studio(project: str | None) -> Studio | None:
+def _client(project: str | None) -> Client | None:
     from plural.auth import resolve_session
 
     current = resolve_session()
@@ -748,7 +748,7 @@ def _studio(project: str | None) -> Studio | None:
         print("Forks are off: sign in, or set PLURAL_API_KEY, to mint fork keys.", file=sys.stderr)
         return None
     with suppress(Exception):
-        return current.studio(project=project)
+        return current.client(project=project)
     print("Forks are off: no hosted project to mint fork keys in.", file=sys.stderr)
     return None
 

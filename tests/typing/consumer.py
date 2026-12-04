@@ -14,16 +14,15 @@ from plural import (
     Job,
     JobResult,
     Message,
-    ModelCatalog,
-    RetryPolicy,
     Runtime,
     Task,
     TrialResult,
 )
+from plural.catalog import ModelCatalog
 from plural.common import ErrorCode
 from plural.environments import TraceDataset
 from plural.execution import JobStore
-from plural.jobs import JobPlan, TrialReceipt
+from plural.jobs import JobPlan, RetryPolicy, TrialReceipt
 from plural.sandbox import NetworkMode, SandboxProvider
 from plural.tracing import Trace
 from plural.types import Usage

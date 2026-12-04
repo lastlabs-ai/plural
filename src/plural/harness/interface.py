@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from plural._deprecation import renamed_attribute
+from plural._renamed import renamed_attribute
 from plural.common import FrozenModel
 from plural.harness.deadline import call_timeout, episode_deadline
 from plural.harness.episode import EpisodeRecorder

@@ -261,11 +261,11 @@ async def test_daytona_sends_whole_seconds_and_reports_timeouts() -> None:
     await official.exec(("true",), cwd="/workspace", env={}, timeout=None)
     assert [item["timeout"] for item in sent] == [121, None]
 
-    class Studio:
+    class Client:
         def request(self, method: str, path: str, **kwargs: object) -> object:
             return {"exit_code": -1, "stdout": "", "stderr": "", "timed_out": True}
 
-    hosted = _HostedSandbox(cast(Any, Studio()), {"id": "sb-1"})
+    hosted = _HostedSandbox(cast(Any, Client()), {"id": "sb-1"})
     for sandbox in (official, hosted):
         client = FakeDaytonaClient()
         client.sandbox = cast(Any, sandbox)

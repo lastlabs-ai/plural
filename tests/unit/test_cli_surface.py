@@ -48,10 +48,9 @@ def test_top_level_commands_are_the_documented_set() -> None:
         "model",
         "runtime",
         "secret",
-        "session",
         "external",
     }
-    assert _hidden(root) == {"rewards", "models"}
+    assert _hidden(root) == {"rewards", "models", "session"}
 
 
 def test_resource_groups_share_one_verb_set_and_nothing_publishes() -> None:
@@ -118,7 +117,6 @@ def test_auth_project_job_and_model_verbs(group: str, verbs: set[str]) -> None:
         (["models", "list", "--help"], "plural model"),
         (["rewards", "show", "--help"], "plural reward"),
         (["auth", "scope", "."], "plural auth scope --account"),
-        (["session", "import", "missing", "--dest", "out"], "--out"),
     ],
 )
 def test_deprecated_names_still_work_and_name_the_new_form(
@@ -265,3 +263,10 @@ def test_a_run_exits_nonzero_when_its_job_did_not_succeed(
     except typer.Exit as exc:
         exit_code = exc.exit_code
     assert exit_code == code
+
+
+def test_plural_session_is_gone_and_points_to_checkpoints() -> None:
+    result = CliRunner().invoke(app, ["session", "export", "trial-1", "--out", "x"])
+    assert result.exit_code == 2
+    assert "`plural session` was removed" in result.output
+    assert "plural trial checkpoint" in result.output

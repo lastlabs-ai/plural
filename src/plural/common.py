@@ -11,9 +11,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import to_jsonable_python
 
+from plural._renamed import refuse_renamed_keys
 from plural.identity import revision_hash
 
 SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -64,7 +65,7 @@ def _sort_unordered(value: Any) -> Any:
 
 
 def canonical_json(value: Any) -> str:
-    """Return deterministic JSON for content identity and studio transport."""
+    """Return deterministic JSON for content identity and client transport."""
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="json", exclude_none=False)
     else:
@@ -238,11 +239,7 @@ class HarnessProtocol(FrozenModel):
 
     schema_version: Literal["2"] = "2"
     name: str = Field(min_length=1)
-    revision: str = Field(
-        default="0.1.0",
-        min_length=1,
-        validation_alias=AliasChoices("revision", "version"),
-    )
+    revision: str = Field(default="0.1.0", min_length=1)
     description: str = ""
     protocol: Literal["plural-harness-v1", "acp"] = "plural-harness-v1"
     protocol_adapter: Literal["acp-client-v1"] | None = None
@@ -281,6 +278,11 @@ class HarnessProtocol(FrozenModel):
             raise ValueError("items must be non-empty strings")
         return value
 
+    @model_validator(mode="before")
+    @classmethod
+    def _renamed_fields(cls, value: Any) -> Any:
+        return refuse_renamed_keys(value, {"version": "revision"}, "HarnessProtocol")
+
     @model_validator(mode="after")
     def _valid_definition(self) -> HarnessProtocol:
         if self.protocol == "acp" and self.protocol_adapter != "acp-client-v1":
@@ -308,19 +310,13 @@ class HarnessProtocol(FrozenModel):
 class HarnessPackage(FrozenModel):
     """Content-addressed harness definition and source."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
-
-    definition: HarnessProtocol = Field(validation_alias=AliasChoices("definition", "manifest"))
+    definition: HarnessProtocol
     source: PackageSource
 
     @model_validator(mode="before")
     @classmethod
-    def _accept_legacy_manifest_key(cls, value: Any) -> Any:
-        if isinstance(value, dict) and "definition" not in value and "manifest" in value:
-            payload = dict(value)
-            payload["definition"] = payload.pop("manifest")
-            return payload
-        return value
+    def _renamed_fields(cls, value: Any) -> Any:
+        return refuse_renamed_keys(value, {"manifest": "definition"}, "HarnessPackage")
 
     @property
     def content_hash(self) -> str:

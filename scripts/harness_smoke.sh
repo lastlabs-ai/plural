@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Harness smoke test, as one command for a nightly schedule: the native loop, Claude
-# Code, Codex and Hermes each run a Task only a file write can pass, through the real
+# Code and Codex each run a Task only a file write can pass, through the real
 # gateway, and fail if any model call goes around it.
 #
 # Needs PLURAL_API_KEY, PLURAL_SMOKE_PROJECT (the hosted project the key records into),

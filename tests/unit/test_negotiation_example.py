@@ -152,14 +152,10 @@ def test_each_seat_is_gated_on_a_deal_inside_its_own_limit(
     assert {seat: judge(specs, {"fair_deal": fair[seat]}).passed for seat in fair} == verdicts
 
 
-def test_party_size_is_one_name_and_older_task_files_still_load(root: Path) -> None:
+def test_party_size_is_one_name_and_the_old_party_fails_naming_it(root: Path) -> None:
     task = root / "tasks/bike-deal/task.yaml"
     pinned = Workspace(Project.at(root)).load(ResourceRef("task", "bike-deal")).value
     assert pinned.party_size == 2
     _edit(task, "party_size: 2\n", "party: 2\n")
-    older = Workspace(Project.at(root)).load(ResourceRef("task", "bike-deal")).value
-    assert older.party_size == 2
-    assert older._definition().content_hash == pinned._definition().content_hash
-    _edit(task, "party: 2\n", "party: 2\nparty_size: 2\n")
-    with pytest.raises(ProjectError, match="sets party and party_size"):
+    with pytest.raises(ProjectError, match=r"Task\.party is now Task\.party_size"):
         Workspace(Project.at(root)).load(ResourceRef("task", "bike-deal"))

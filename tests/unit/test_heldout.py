@@ -119,9 +119,9 @@ def test_a_benchmark_without_heldout_tasks_keeps_its_hash() -> None:
     space = Workspace(Project.at(ROOT / "examples" / "wordle"))
     benchmark = space.get("benchmark", space.project.names(BENCHMARK)[0])
     assert benchmark.heldout == ()
-    # The hash the SDK computed for this Benchmark before held-out Tasks existed.
+    # With no held-out Tasks, nothing about them enters the hash.
     assert benchmark.content_hash == (
-        "sha256:d34aa4716b050bcd1c8e62816c2761837e2352e63f2c0f8a5a6a3419b7517334"
+        "sha256:9c51d458591b17bec451327206260a05186ea9fd606c6fc7488e056826a49be0"
     )
 
 

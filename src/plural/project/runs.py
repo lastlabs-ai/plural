@@ -43,6 +43,8 @@ from plural.errors import PluralError
 from plural.execution.capacity import recommend_concurrency
 from plural.execution.episode_server import EpisodeServerOptions
 from plural.harness.retrieval import source_digest
+from plural.hosted import Client
+from plural.hosted.api import slugify
 from plural.jobs import (
     AgentAggregate,
     BenchmarkJobSource,
@@ -76,7 +78,6 @@ from plural.project.sync import (
     revision_label,
     unpushed_pins,
 )
-from plural.studio import Studio, slugify
 from plural.tasks import Benchmark, TaskDefinition
 from plural.verifiers import DeterministicVerifier, WeightedVerifier
 
@@ -182,11 +183,11 @@ class Tracking:
     when the failure was the network or the service, not the data.
     """
 
-    studio: Studio
+    client: Client
     hosted_job_id: str | None = None
     errors: list[str] = field(default_factory=list)
     retryable: bool = True
-    client: ClientJob | None = None
+    client_job: ClientJob | None = None
     """The hosted Job, when it was created before the run, as for a detached run."""
 
 
@@ -640,7 +641,7 @@ def run_roots(plan: RunPlan) -> list[ResourceRef]:
 
 
 def push_run_inputs(
-    workspace: Workspace, studio: Studio, binding: ProjectBinding, plan: RunPlan
+    workspace: Workspace, client: Client, binding: ProjectBinding, plan: RunPlan
 ) -> list[PushStep]:
     """Push every revision a run needs that the hosted project does not hold yet.
 
@@ -654,16 +655,16 @@ def push_run_inputs(
     Raises:
         ProjectError: When a resource cannot be pushed, before anything is uploaded.
     """
-    push_plan = plan_project_push(workspace, studio, binding.project_id, roots=run_roots(plan))
+    push_plan = plan_project_push(workspace, client, binding.project_id, roots=run_roots(plan))
     if not push_plan.changes:
         return []
-    steps = apply_project_push(workspace, studio, binding, push_plan)
+    steps = apply_project_push(workspace, client, binding, push_plan)
     return [step for step in steps if step.status == "pushed"]
 
 
 def submit_client_job(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     spec: JobSpec,
     record: RunRecord,
     *,
@@ -681,7 +682,7 @@ def submit_client_job(
     Raises:
         ProjectError: When an input the Job pinned is not pushed with the same content.
     """
-    resolved = resolve_pinned(studio, record.inputs, job_id=record.job_id)
+    resolved = resolve_pinned(client, record.inputs, job_id=record.job_id)
     source = ResourceRef.parse(record.source)
     if source not in resolved:
         raise ProjectError(f"Job {record.job_id} does not pin its source {source}.")
@@ -693,7 +694,7 @@ def submit_client_job(
     if spec.fork is not None:
         return _submit_fork(
             workspace,
-            studio,
+            client,
             spec,
             source=source,
             resolved=resolved,
@@ -706,7 +707,7 @@ def submit_client_job(
         else None
     )
     return _submit(
-        studio,
+        client,
         spec,
         agent=None if agent_ref else _agent_value(workspace, spec.agents[0].agent),
         source=source,
@@ -721,7 +722,7 @@ def submit_client_job(
 
 def _submit_fork(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     spec: JobSpec,
     *,
     source: ResourceRef,
@@ -762,7 +763,7 @@ def _submit_fork(
         if revision is not None and revision.content_hash == binding.agent.content_hash:
             revision_ids.append(revision.revision_id)
             continue
-        pushed = studio.agents.push(
+        pushed = client.agents.push(
             _agent_value(workspace, binding.agent),
             resource_id=parent.resource_id if parent is not None else None,
             current=False,
@@ -774,8 +775,8 @@ def _submit_fork(
         )
         revision_ids.append(str(pushed["id"]))
         agents[binding.content_hash] = (binding.name, binding.agent.content_hash)
-    _stamp_harness(studio, spec, resolved)
-    record = studio.jobs.submit(
+    _stamp_harness(client, spec, resolved)
+    record = client.jobs.submit(
         spec,
         source_revision_id=resolved[source].revision_id,
         agent_revision_ids=revision_ids,
@@ -787,7 +788,7 @@ def _submit_fork(
     return ClientJob(record=record, agents=agents)
 
 
-def push_local_job(workspace: Workspace, studio: Studio, job_id: str) -> PushedJob:
+def push_local_job(workspace: Workspace, client: Client, job_id: str) -> PushedJob:
     """Record a finished local Job, and every execution it ran, in the hosted project.
 
     Pushing again, or pushing a Job that was tracked, reuses the same hosted
@@ -808,25 +809,25 @@ def push_local_job(workspace: Workspace, studio: Studio, job_id: str) -> PushedJ
     record = finished_local_job(workspace, job_id)
     directory = workspace.project.jobs_dir / job_id
     store = JobStore(workspace.project.jobs_dir)
-    client = submit_client_job(workspace, studio, store.load_spec(job_id), record)
+    client_job = submit_client_job(workspace, client, store.load_spec(job_id), record)
     try:
         published = publish_job(
-            studio,
+            client,
             store,
             job_id,
-            client.job_id,
+            client_job.job_id,
             worker_id="plural-cli",
-            agents=client.agents,
+            agents=client_job.agents,
             republish=True,
         )
     except PublishError as exc:
         raise ProjectError(f"Could not record Job {job_id}: {exc}") from None
     _write_record(
         directory,
-        replace(record, hosted_job_id=client.job_id, hosted_project_id=studio.project),
+        replace(record, hosted_job_id=client_job.job_id, hosted_project_id=client.project),
     )
     return PushedJob(
-        job=client,
+        job=client_job,
         executions=len(published),
         republished=sum(item.republished for item in published),
     )
@@ -836,7 +837,7 @@ _COPY_IGNORED = (".plural", ".git", ".venv", "node_modules", "__pycache__", ".DS
 
 
 def push_pinned(
-    workspace: Workspace, studio: Studio, binding: ProjectBinding, job_id: str
+    workspace: Workspace, client: Client, binding: ProjectBinding, job_id: str
 ) -> list[PushStep]:
     """Push the exact inputs a finished local Job ran that the hosted project lacks.
 
@@ -853,7 +854,7 @@ def push_pinned(
             copy reproduce.
     """
     record = finished_local_job(workspace, job_id)
-    missing = unpushed_pins(studio, record.inputs)
+    missing = unpushed_pins(client, record.inputs)
     if not missing:
         return []
     wanted = {
@@ -887,7 +888,7 @@ def push_pinned(
                 continue
             result = push(
                 copy,
-                studio,
+                client,
                 binding,
                 ref,
                 with_deps=True,
@@ -1008,7 +1009,7 @@ def _agent_value(workspace: Workspace, definition: AgentDefinition) -> Agent:
 
 
 def _submit(
-    studio: Studio,
+    client: Client,
     spec: JobSpec,
     *,
     agent: Agent | None,
@@ -1031,13 +1032,13 @@ def _submit(
             + (f"-{_harness_name(agent)}" if agent.harness is not None else "")
         )
         renamed = agent.model_copy(update={"name": name})
-        pushed = studio.agents.push(
+        pushed = client.agents.push(
             renamed,
             harness_revision_id=resolved[harness_ref].revision_id if harness_ref else None,
         )
         hosted = (renamed.name, renamed.content_hash)
         agent_revision_id = str(pushed["id"])
-    _stamp_harness(studio, spec, resolved)
+    _stamp_harness(client, spec, resolved)
     agents = {binding.content_hash: hosted}
     opponent_ids = []
     for opponent in spec.agents[len(spec.agents) - len(spec.opponents) :]:
@@ -1046,7 +1047,7 @@ def _submit(
             raise ProjectError(f"Job {client_job_id} does not pin its opponent {ref}.")
         opponent_ids.append(resolved[ref].revision_id)
         agents[opponent.content_hash] = (opponent.name, opponent.agent.content_hash)
-    record = studio.jobs.submit(
+    record = client.jobs.submit(
         spec,
         source_revision_id=resolved[source].revision_id,
         agent_revision_ids=[agent_revision_id],
@@ -1447,7 +1448,7 @@ def _harness_name(agent: Agent) -> str:
 
 
 def _stamp_harness(
-    studio: Studio, spec: JobSpec, resolved: Mapping[ResourceRef, HostedRevision]
+    client: Client, spec: JobSpec, resolved: Mapping[ResourceRef, HostedRevision]
 ) -> None:
     """Record that each Environment admits each Agent's custom Harness.
 
@@ -1476,7 +1477,7 @@ def _stamp_harness(
                 continue
             seen.add((revision.revision_id, harness.revision_id))
             grant = resolve_trial_harness_grant(task.environment, binding.agent)
-            studio.environments.stamp_harness(
+            client.environments.stamp_harness(
                 environment_id=revision.resource_id,
                 revision_id=revision.revision_id,
                 harness_revision_id=harness.revision_id,
@@ -1561,7 +1562,7 @@ def _execute(
             "PLURAL_API_KEY, or pass --env-file."
         )
     bound = workspace.project.read_binding()
-    project_id = tracking.studio.project if tracking is not None else None
+    project_id = tracking.client.project if tracking is not None else None
     if project_id is None and bound is not None:
         project_id = bound.project_id
     if project_id:
@@ -1571,18 +1572,20 @@ def _execute(
     if tracking is not None and resume_from:
         raise ProjectError("A resumed Trial runs locally; record its Job afterwards.")
     if tracking is not None:
-        client = tracking.client or submit_client_job(workspace, tracking.studio, spec, record)
-        tracking.hosted_job_id = client.job_id
+        client_job = tracking.client_job or submit_client_job(
+            workspace, tracking.client, spec, record
+        )
+        tracking.hosted_job_id = client_job.job_id
         record = replace(
-            record, hosted_job_id=client.job_id, hosted_project_id=tracking.studio.project
+            record, hosted_job_id=client_job.job_id, hosted_project_id=tracking.client.project
         )
         tracker = HostedTracker(
-            tracking.studio,
+            tracking.client,
             store,
             spec,
             spec.plan(workspace.catalog),
-            client.job_id,
-            agents=client.agents,
+            client_job.job_id,
+            agents=client_job.agents,
         )
         store.on_event = tracker.observe
     job_dir = store.job_path(spec.job_id)
@@ -1615,7 +1618,7 @@ def _execute(
     if tracker is not None and tracking is not None:
         tracking.errors = tracker.close()
         if tracking.errors:
-            _finish_recording(tracking, store, spec.job_id, client.agents)
+            _finish_recording(tracking, store, spec.job_id, client_job.agents)
     return spec.job_id, result
 
 
@@ -1631,7 +1634,7 @@ def _finish_recording(
     assert tracking.hosted_job_id is not None
     try:
         publish_job(
-            tracking.studio,
+            tracking.client,
             store,
             job_id,
             tracking.hosted_job_id,
@@ -1645,7 +1648,7 @@ def _finish_recording(
         tracking.errors = []
         return
     with contextlib.suppress(PluralError):
-        tracking.studio.jobs.transition(
+        tracking.client.jobs.transition(
             tracking.hosted_job_id,
             "failed",
             error_code="recording_incomplete",

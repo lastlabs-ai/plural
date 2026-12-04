@@ -896,7 +896,7 @@ def test_the_fork_key_reaches_the_app_host_alone(
             failed_job["job_id"],
             depth="standard",
             environ=environ,
-            studio=SimpleNamespace(jobs=jobs),  # type: ignore[arg-type]
+            client=SimpleNamespace(jobs=jobs),  # type: ignore[arg-type]
             trial_ids=[failed_job["trials"]["nymph"]],
         )
     finally:
@@ -1144,7 +1144,7 @@ def test_an_inspection_fork_is_recorded_as_a_fork_of_the_inspected_job(
     monkeypatch.setattr(
         runs,
         "resolve_pinned",
-        lambda _studio, inputs, job_id: {
+        lambda _client, inputs, job_id: {
             ResourceRef.parse(key): revision(ResourceRef.parse(key)) for key in inputs
         },
     )
@@ -1161,18 +1161,18 @@ def test_an_inspection_fork_is_recorded_as_a_fork_of_the_inspected_job(
             submitted.append(options)
             return {"id": "hosted-fork"}
 
-    class Studio:
+    class Client:
         agents = Agents()
         jobs = Jobs()
 
     with pytest.raises(ProjectError, match="was never recorded"):
-        runs.submit_client_job(space, Studio(), spec, record)  # type: ignore[arg-type]
+        runs.submit_client_job(space, Client(), spec, record)  # type: ignore[arg-type]
     original = project / ".plural" / "jobs" / failed_job["job_id"] / runs.RUN_RECORD
     original.write_text(
         json.dumps({**json.loads(original.read_text()), "hosted_job_id": "hosted-inspected"})
     )
-    client = runs.submit_client_job(space, Studio(), spec, record)  # type: ignore[arg-type]
-    assert client.job_id == "hosted-fork"
+    client_job = runs.submit_client_job(space, Client(), spec, record)  # type: ignore[arg-type]
+    assert client_job.job_id == "hosted-fork"
     assert submitted[0]["forked_from_job_id"] == "hosted-inspected"
     assert len(submitted[0]["agent_revision_ids"]) == len(spec.agents)
     assert f"rev-{control.name}" in submitted[0]["agent_revision_ids"]

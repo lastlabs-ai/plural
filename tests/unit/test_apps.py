@@ -10,21 +10,14 @@ from typing import Any
 
 import pytest
 
-from plural import (
-    App,
-    Environment,
-    Resource,
-    Runtime,
-    State,
-    Step,
-    action,
-    initial,
-)
+from plural import App, Environment, Runtime, State, action, initial
 from plural.apps import daemon
 from plural.apps.definition import AppAction, AppDefinition, derive_control
 from plural.apps.host import AppHost
 from plural.apps.mcp import MCPError
+from plural.environments import Resource
 from plural.environments.definition import EnvironmentDefinition
+from plural.verifiers import Step
 
 SERVER = Path(__file__).resolve().parents[1] / "fixtures" / "mcp_records_server.py"
 
@@ -391,10 +384,10 @@ def test_a_project_secret_fills_a_setting_you_have_not_exported(
             calls.append(names)
             return {"environ": {"CRM_TOKEN": "stored"}} if names == ["CRM_TOKEN"] else {}
 
-    class Studio:
+    class Client:
         secrets = Secrets()
 
-    monkeypatch.setattr(secret_commands, "_project_studio", lambda: (Studio(), "demo"))
+    monkeypatch.setattr(secret_commands, "_project_client", lambda: (Client(), "demo"))
     monkeypatch.delenv("CRM_TOKEN", raising=False)
     use_secret_source(secret_commands.project_secret_source())
     try:
@@ -426,7 +419,7 @@ def test_a_project_secret_fills_a_setting_you_have_not_exported(
         def unreachable() -> Any:
             raise httpx.ConnectError("refused")
 
-        monkeypatch.setattr(secret_commands, "_project_studio", unreachable)
+        monkeypatch.setattr(secret_commands, "_project_client", unreachable)
         use_secret_source(secret_commands.project_secret_source())
         with pytest.raises(MCPError, match="CRM_TOKEN is not set"):
             expand("${CRM_TOKEN}")

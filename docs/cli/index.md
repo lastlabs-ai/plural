@@ -75,7 +75,6 @@ plural secret list|set|delete
 plural credential list|set|delete
 plural auth login|logout|status
 plural auth scope [--account | --project NAME] [--org ORG]
-plural session export|import
 ```
 
 Arguments in brackets are optional. A resource name you leave out defaults to the

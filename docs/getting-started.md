@@ -177,7 +177,8 @@ Replace `verifiers/solved/verify.py` with:
 ```python
 """Score 1 when the secret was guessed, and credit the guess that solved it."""
 
-from plural import Episode, VerifierOutput, Step
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 
 def check(episode: Episode) -> VerifierOutput:

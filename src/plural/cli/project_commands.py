@@ -121,8 +121,8 @@ def show(
     if local:
         raise ProjectError(f"No local project named {name!r} here.")
     current = signed_in(session())
-    studio = current.studio(project=False)
-    found = studio.projects.find(name)
+    client = current.client(project=False)
+    found = client.projects.find(name)
     if found is None:
         raise ProjectError(f"No project named {name!r}, locally or in your hosted account.")
     payload = {"location": "hosted", **found}
@@ -169,8 +169,8 @@ def push(
     space = workspace()
     project = space.project
     binding = _register(project, signed_in(session()), connect=connect, hosted_name=hosted_name)
-    studio = session().studio(project=binding.project_id)
-    plan = plan_project_push(space, studio, binding.project_id, force=force)
+    client = session().client(project=binding.project_id)
+    plan = plan_project_push(space, client, binding.project_id, force=force)
     payload = _push_payload(binding, plan)
     if not as_json:
         _print_push_plan(binding, plan)
@@ -182,7 +182,7 @@ def push(
         else:
             success("Everything is already pushed.")
         return
-    steps = apply_project_push(space, studio, binding, plan, force=force, bump=bumped)
+    steps = apply_project_push(space, client, binding, plan, force=force, bump=bumped)
     payload["steps"] = [
         {
             "resource": str(step.ref),
@@ -253,25 +253,25 @@ def _register(
     if hosted_name:
         check_name(hosted_name, "project")
     existing = project.read_binding()
-    studio = current.studio(project=False)
+    client = current.client(project=False)
     if existing is not None and existing.api_url.rstrip("/") == current.api_url.rstrip("/"):
         if hosted_name and hosted_name != existing.project_slug:
             raise ProjectError(
                 f"This directory is already bound to {existing.project_slug!r}. "
                 "Remove .plural/project.json to bind it somewhere else."
             )
-        studio.account = existing.account_id or studio.account
+        client.account = existing.account_id or client.account
         try:
-            record = studio.projects.get(existing.project_id)
+            record = client.projects.get(existing.project_id)
         except Exception:  # noqa: BLE001
             record = None
         if record is not None:
             _select(current, existing)
             return existing
     assert current.token is not None
-    with AuthClient(current.api_url) as client:
-        restriction = client.status(current.token)
-    found = studio.projects.find(target)
+    with AuthClient(current.api_url) as auth:
+        restriction = auth.status(current.token)
+    found = client.projects.find(target)
     if found is None:
         if connect:
             raise ProjectError(
@@ -282,7 +282,7 @@ def _register(
                 "This API key is limited to one project and cannot create projects. Sign in "
                 "with `plural auth login`, or use an account-level API key."
             )
-        found = studio.projects.create(name=target, description=project.manifest.description)
+        found = client.projects.create(name=target, description=project.manifest.description)
     elif not connect:
         raise ProjectError(
             f"{target!r} already exists in this account. "

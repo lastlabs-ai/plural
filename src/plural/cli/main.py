@@ -7,7 +7,7 @@ import typer
 from plural.apps.mcp import use_secret_source
 from plural.cli.app_commands import app_app
 from plural.cli.auth_commands import auth_app
-from plural.cli.common import deprecated
+from plural.cli.common import deprecated, removed
 from plural.cli.credential_commands import credential_app
 from plural.cli.external_commands import external_app
 from plural.cli.inspector_commands import agent_revise, job_inspect, job_report, trial_ask
@@ -18,7 +18,6 @@ from plural.cli.reward_commands import rewards_app, verifier_apply, verifier_try
 from plural.cli.run_commands import job_app, review_app, run, trial_app
 from plural.cli.runtime_commands import runtime_app
 from plural.cli.secret_commands import project_secret_source, secret_app
-from plural.cli.session import session_app
 from plural.project import KINDS
 
 app = typer.Typer(
@@ -90,7 +89,6 @@ app.add_typer(rewards_app, name="reward")
 app.add_typer(models_app, name="model")
 app.add_typer(runtime_app, name="runtime")
 app.add_typer(secret_app, name="secret")
-app.add_typer(session_app, name="session")
 app.add_typer(external_app, name="external")
 
 
@@ -100,6 +98,19 @@ def _deprecated_rewards() -> None:
 
 def _deprecated_models() -> None:
     deprecated("plural models", "plural model")
+
+
+@app.command(
+    "session",
+    hidden=True,
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+)
+def _removed_session() -> None:
+    removed(
+        "plural session",
+        "an Agent's position is a Checkpoint now (`plural trial checkpoint`, "
+        "`plural trial fork`, `plural trial resume`)",
+    )
 
 
 app.add_typer(rewards_app, name="rewards", hidden=True, callback=_deprecated_rewards)

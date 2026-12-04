@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from plural._deprecation import module_getattr
+from plural._renamed import module_getattr
 from plural.execution.engine.collect import _bounded_artifact_evidence as _bounded_artifact_evidence
 from plural.execution.engine.errors import ExecutionFailure as ExecutionFailure
 from plural.execution.engine.errors import _classify as _classify
@@ -47,7 +47,7 @@ __all__ = [
 ]
 
 _renamed = module_getattr(
-    "plural.execution.engine", {"Trial": ("TrialRunner", lambda: TrialRunner)}
+    "plural.execution.engine", {"Trial": "plural.execution.engine.TrialRunner"}
 )
 
 

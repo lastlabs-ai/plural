@@ -230,7 +230,7 @@ def resource_scaffold(
         harness_line = (
             f"harness: {harness}\n"
             if harness
-            else "# Optional: a built-in harness (claude-code, codex, hermes) or one in "
+            else "# Optional: a built-in harness (claude-code, codex) or one in "
             "harnesses/.\n# harness: <harness-name>\n"
         )
         return Scaffold(
@@ -620,7 +620,8 @@ weight: 1
 _VERIFIER_PY = '''\
 """Verify an episode: score the finished episode with check, and reward each action with reward."""
 
-from plural import Episode, VerifierOutput, Step
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 
 def check(episode: Episode) -> VerifierOutput:
@@ -641,7 +642,8 @@ def reward(step: Step) -> float | None:
 _STARTER_VERIFIER_PY = '''\
 """Verify an episode: score the finished episode with check, and reward each action with reward."""
 
-from plural import Episode, VerifierOutput, Step
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 
 def check(episode: Episode) -> VerifierOutput:

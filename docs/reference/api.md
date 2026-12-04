@@ -17,14 +17,26 @@ Model constructors are described by their field contracts rather than duplicatin
 
 ## plural.Client
 
-Unified client for routing, tracing, and (via other modules) environments.
+The Plural client: models through the gateway, and the hosted API.
 
 ```text
+One credential reaches both. ``chat`` and ``stream`` call models through the
+hosted gateway, or straight to providers with your own keys; the resource
+attributes (``environments``, ``tasks``, ``jobs``, ``trials`` and the rest)
+call the hosted API for one account and, optionally, one project.
+
 Args:
-    api_key: Hosted plural gateway API key. Mutually exclusive with building
-        providers solely from ``providers`` / env vars when you want direct mode.
-    providers: Mapping of provider slug to API key string or Provider instance.
-    base_url: Gateway base URL when using ``api_key``.
+    api_key: A Plural API key or signed-in access token. Without it, and
+        without ``providers``, reads ``PLURAL_API_KEY`` and then the
+        ``plural auth login`` session.
+    providers: Mapping of provider slug to API key string or Provider
+        instance, to call providers directly with your own keys.
+    base_url: Gateway base URL. The hosted API root is derived from it.
+    project: Project id sent as ``X-Project-Id``; needed when ``api_key``
+        is account-scoped. Project-scoped keys already know their project.
+        Also reads ``PLURAL_PROJECT``.
+    account: Account id sent as ``X-Account-Id`` to act for an
+        organization. The server still applies the user's permissions.
     catalog: Optional model catalog.
     policy: Optional routing policy.
     sink: Trace sink. Defaults to ``.plural/traces.jsonl``.
@@ -35,9 +47,7 @@ Args:
     max_cost_usd: Optional per-request budget.
     default_headers: Extra headers for the gateway client.
     tags: Default tags applied to every trace.
-    project: Project id required when ``api_key`` is account-scoped.
-        Project-scoped keys already know the project. Also reads
-        ``PLURAL_PROJECT``.
+    trace_dir: Directory for the default trace sink.
 
 Examples:
     Hosted gateway (reads ``PLURAL_API_KEY``)::
@@ -51,12 +61,50 @@ Examples:
     Account key (project required)::
 
         client = Client(api_key="plural_...", project="<project_id>")
-        env = Environment(name="refund-support", version="0.1.0")
-        client.create(env)
+        client.push(Environment(name="refund-support"))
 ```
 
 ```python
-plural.Client(*, api_key: 'str | None' = None, providers: 'Mapping[str, str | Provider] | None' = None, base_url: 'str | None' = None, catalog: 'ModelCatalog | None' = None, policy: 'RoutingPolicy | None' = None, sink: 'Sink | None' = None, redactor: 'Redactor | None' = None, sampler: 'Sampler | None' = None, capture_content: 'bool | None' = None, max_retries: 'int' = 2, max_cost_usd: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, tags: 'dict[str, str] | None' = None, trace_dir: 'str | Path | None' = None, project: 'str | None' = None) -> 'None'
+plural.Client(*, api_key: 'str | None' = None, providers: 'Mapping[str, str | Provider] | None' = None, base_url: 'str | None' = None, project: 'str | None' = None, account: 'str | None' = None, catalog: 'ModelCatalog | None' = None, policy: 'RoutingPolicy | None' = None, sink: 'Sink | None' = None, redactor: 'Redactor | None' = None, sampler: 'Sampler | None' = None, capture_content: 'bool | None' = None, max_retries: 'int' = 2, max_cost_usd: 'float | None' = None, default_headers: 'dict[str, str] | None' = None, tags: 'dict[str, str] | None' = None, trace_dir: 'str | Path | None' = None) -> 'None'
+```
+
+### plural.Client.connect
+
+```python
+connect(*, api_url: 'str', api_key: 'str | None', project: 'str | None' = None, account: 'str | None' = None, refresh: 'Callable[[], str | None] | None' = None, http: 'httpx.Client | None' = None) -> 'Client'
+```
+
+A client for exactly this credential, reading nothing from the environment.
+
+```text
+Args:
+    api_url: The Plural server, as in ``PLURAL_API_URL``. The gateway is
+        its ``/v1`` and the hosted API its ``/api/v1``.
+    api_key: A Plural API key or signed-in access token.
+    project: Project id, or ``None`` to address the account only.
+    account: Account id to act for.
+    refresh: Called once after a 401 to obtain a fresh access token.
+    http: HTTP client, injectable for tests. Without one, the client
+        opens its own on first use and keeps its connections alive.
+
+Returns:
+    The client.
+```
+
+### plural.Client.with_project
+
+```python
+with_project(self, project: 'str | None') -> 'Client'
+```
+
+The same credential, account and connections, addressed to another project.
+
+```text
+Args:
+    project: Project id, or ``None`` to address the account only.
+
+Returns:
+    The client.
 ```
 
 ### plural.Client.is_authenticated
@@ -101,6 +149,98 @@ Args:
 
 Returns:
     The hosted revision record.
+```
+
+### plural.Client.request
+
+```python
+request(self, method: 'str', path: 'str', *, json: 'Any' = None, params: 'JsonObject | None' = None, content: 'bytes | Path | None' = None, content_type: 'str | None' = None, project: 'bool' = True, timeout: 'float | httpx.Timeout | None' = 60) -> 'Any'
+```
+
+Call the hosted API and return its decoded JSON body.
+
+```text
+Args:
+    method: HTTP method.
+    path: Path under the API root, such as ``/jobs``.
+    json: JSON body.
+    params: Query parameters.
+    content: Raw body, or a file streamed in chunks.
+    content_type: Content type for ``content``.
+    project: Whether to send the project header.
+    timeout: Request timeout.
+
+Returns:
+    The decoded body, or ``{}`` for an empty response.
+```
+
+### plural.Client.request_bytes
+
+```python
+request_bytes(self, method: 'str', path: 'str', *, params: 'JsonObject | None' = None) -> 'bytes'
+```
+
+Call the hosted API and return the raw body.
+
+```text
+Args:
+    method: HTTP method.
+    path: Path under the API root.
+    params: Query parameters.
+
+Returns:
+    The response body.
+```
+
+### plural.Client.server_version
+
+```python
+server_version(self) -> 'JsonObject | None'
+```
+
+The Plural the server checks revisions with, and the fields it accepts.
+
+```text
+Returns:
+    The server's version record, or ``None`` for a server too old to say.
+```
+
+### plural.Client.push_batch
+
+```python
+push_batch(self, items: 'Sequence[JsonObject]', *, force: 'bool' = False, dry_run: 'bool' = False) -> 'JsonObject'
+```
+
+Save every item's revision in order, or none of them.
+
+```text
+Each item is one :meth:`RevisionResourceAPI.batch_item`. A dependency
+pushed in the same batch is named ``batch:<ref>``.
+
+Args:
+    items: The batch items.
+    force: Save even when the server would refuse a stale dependency.
+    dry_run: Check the batch without saving it.
+
+Returns:
+    The server's record of the batch.
+```
+
+### plural.Client.watch
+
+```python
+watch(self, path: 'str', *, cursor: 'int' = 0) -> 'Iterator[JsonObject]'
+```
+
+Follow a hosted event stream until the server ends it.
+
+```text
+Args:
+    path: Path of the stream under the API root.
+    cursor: The first event to read.
+
+Yields:
+    Each event's data.
 ```
 
 ### plural.Client.chat
@@ -1708,7 +1848,7 @@ Start an episode in this process.
 ``initial_state`` maps each App's name to its starting state; with one
 App it may be that App's state directly. ``verifiers`` gives each
 :meth:`step` its reward: Verifiers with a ``reward`` hook, or functions
-of one :class:`~plural.Step`.
+of one :class:`~plural.verifiers.Step`.
 
 Returns:
     The opening observation and reset information.
@@ -1838,7 +1978,7 @@ Args:
     context: The context.
 ```
 
-## plural.Step
+## plural.verifiers.Step
 
 One action the Agent took, as a Verifier's ``reward`` hook sees it.
 
@@ -1857,7 +1997,7 @@ zero-sum game.
 ```
 
 ```python
-plural.Step(task: 'StepTask', turn: 'int', app: 'str', action: 'str', arguments: 'Mapping[str, Any]', observation: 'Any' = None, error: 'str | None' = None, previous_state: 'Any' = None, current_state: 'Any' = None, apps: 'Mapping[str, Any]' = <factory>, seat: 'str | None' = None, seats: 'tuple[str, ...]' = (), source: "Literal['agent', 'environment']" = 'agent', now: 'float | None' = None) -> None
+plural.verifiers.Step(task: 'StepTask', turn: 'int', app: 'str', action: 'str', arguments: 'Mapping[str, Any]', observation: 'Any' = None, error: 'str | None' = None, previous_state: 'Any' = None, current_state: 'Any' = None, apps: 'Mapping[str, Any]' = <factory>, seat: 'str | None' = None, seats: 'tuple[str, ...]' = (), source: "Literal['agent', 'environment']" = 'agent', now: 'float | None' = None) -> None
 ```
 
 ## plural.environments.types.Observation
@@ -2084,10 +2224,10 @@ Raises:
     ConfigurationError: When an override has the wrong form.
 ```
 
-### plural.external.config.AgentConfig.studio
+### plural.external.config.AgentConfig.client
 
 ```python
-studio(self, environ: 'Mapping[str, str] | None' = None) -> 'Studio'
+client(self, environ: 'Mapping[str, str] | None' = None) -> 'Client'
 ```
 
 The Plural API, with the key in ``plural.api_key``.
@@ -2402,7 +2542,7 @@ Args:
     config: The agent and tracing config.
     environ: Where the API key and overrides are read; defaults to
         ``os.environ``.
-    studio: The Plural API client, for tests. Built from the API key when
+    client: The Plural API client, for tests. Built from the API key when
         omitted.
 
 Raises:
@@ -2411,7 +2551,7 @@ Raises:
 ```
 
 ```python
-plural.external.tracing.Tracer(config: 'AgentConfig', *, environ: 'Mapping[str, str] | None' = None, studio: 'Any' = None) -> 'None'
+plural.external.tracing.Tracer(config: 'AgentConfig', *, environ: 'Mapping[str, str] | None' = None, client: 'Any' = None) -> 'None'
 ```
 
 ### plural.external.tracing.Tracer.from_config
@@ -3635,7 +3775,7 @@ Returns:
 plural.environments.export.verifiers.to_verifiers_trace(trace: 'Trace') -> 'dict[str, Any]'
 ```
 
-## plural.ModelCatalog
+## plural.catalog.ModelCatalog
 
 In-memory model catalog loaded from a bundled JSON snapshot.
 
@@ -3650,10 +3790,10 @@ Examples:
 ```
 
 ```python
-plural.ModelCatalog(path: 'str | Path | None' = None, *, entries: 'Iterable[ModelSpec | Mapping[str, Any]]' = (), include_bundled: 'bool' = True) -> 'None'
+plural.catalog.ModelCatalog(path: 'str | Path | None' = None, *, entries: 'Iterable[ModelSpec | Mapping[str, Any]]' = (), include_bundled: 'bool' = True) -> 'None'
 ```
 
-### plural.ModelCatalog.add
+### plural.catalog.ModelCatalog.add
 
 ```python
 add(self, *entries: 'ModelSpec | Mapping[str, Any]') -> 'ModelCatalog'
@@ -3670,7 +3810,7 @@ Returns:
     This catalog, for convenient construction.
 ```
 
-### plural.ModelCatalog.with_entries
+### plural.catalog.ModelCatalog.with_entries
 
 ```python
 with_entries(self, *entries: 'ModelSpec | Mapping[str, Any]') -> 'ModelCatalog'
@@ -3683,7 +3823,7 @@ Returns:
     A copy containing the effective bundled and project entries.
 ```
 
-### plural.ModelCatalog.load_bundled
+### plural.catalog.ModelCatalog.load_bundled
 
 ```python
 load_bundled(self) -> 'None'
@@ -3691,7 +3831,7 @@ load_bundled(self) -> 'None'
 
 Load the package-bundled catalog snapshot.
 
-### plural.ModelCatalog.load_path
+### plural.catalog.ModelCatalog.load_path
 
 ```python
 load_path(self, path: 'Path') -> 'None'
@@ -3704,7 +3844,7 @@ Args:
     path: Path to a JSON catalog file.
 ```
 
-### plural.ModelCatalog.models
+### plural.catalog.ModelCatalog.models
 
 ```python
 models(self) -> 'list[ModelSpec]'
@@ -3717,7 +3857,7 @@ Returns:
     A list of :class:`ModelSpec` entries.
 ```
 
-### plural.ModelCatalog.ids
+### plural.catalog.ModelCatalog.ids
 
 ```python
 ids(self) -> 'list[str]'
@@ -3725,7 +3865,7 @@ ids(self) -> 'list[str]'
 
 Return registered model IDs in catalog order.
 
-### plural.ModelCatalog.suggest
+### plural.catalog.ModelCatalog.suggest
 
 ```python
 suggest(self, model_id: 'str', *, limit: 'int' = 5) -> 'list[str]'
@@ -3742,7 +3882,7 @@ Returns:
     Close catalog IDs, or a short prefix of the catalog.
 ```
 
-### plural.ModelCatalog.get
+### plural.catalog.ModelCatalog.get
 
 ```python
 get(self, model_id: 'str') -> 'ModelSpec | None'
@@ -3758,7 +3898,7 @@ Returns:
     The matching :class:`ModelSpec`, or ``None``.
 ```
 
-### plural.ModelCatalog.require
+### plural.catalog.ModelCatalog.require
 
 ```python
 require(self, model_id: 'str') -> 'ModelSpec'
@@ -3777,7 +3917,7 @@ Raises:
     NotFoundError: If the model is not in the catalog.
 ```
 
-### plural.ModelCatalog.refresh_from_openrouter
+### plural.catalog.ModelCatalog.refresh_from_openrouter
 
 ```python
 refresh_from_openrouter(self, url: 'str' = 'https://openrouter.ai/api/v1/models') -> 'int'
@@ -3797,7 +3937,7 @@ Note:
     tooling, not runtime hot paths.
 ```
 
-### plural.ModelCatalog.write_snapshot
+### plural.catalog.ModelCatalog.write_snapshot
 
 ```python
 write_snapshot(self, path: 'Path') -> 'None'

@@ -56,7 +56,7 @@ class _Agents:
         return {"id": "agr_1", "agent_id": "ag_takeoff"}
 
 
-class _Studio:
+class _Client:
     def __init__(self) -> None:
         self.traces = _Traces()
         self.agents = _Agents()
@@ -71,8 +71,8 @@ def _config(**tracing: Any) -> AgentConfig:
     )
 
 
-def _tracer(studio: _Studio, **tracing: Any) -> Tracer:
-    return Tracer(_config(**tracing), environ={"PLURAL_API_KEY": API_KEY}, studio=studio)
+def _tracer(client: _Client, **tracing: Any) -> Tracer:
+    return Tracer(_config(**tracing), environ={"PLURAL_API_KEY": API_KEY}, client=client)
 
 
 def _work(run: Run) -> None:
@@ -129,8 +129,8 @@ def test_production_tracing_needs_an_api_key_and_jobs_alone_do_not() -> None:
 
 
 def test_a_run_becomes_one_production_trace_of_the_agent() -> None:
-    studio = _Studio()
-    tracer = _tracer(studio)
+    client = _Client()
+    tracer = _tracer(client)
 
     with tracer.run(input="Count the doors on A-201.", metadata={"customer": "acme"}) as run:
         assert current_run() is run
@@ -139,7 +139,7 @@ def test_a_run_becomes_one_production_trace_of_the_agent() -> None:
     assert current_run() is None
     assert tracer.flush()
 
-    [(payload, links)] = studio.traces.sent
+    [(payload, links)] = client.traces.sent
     assert links == {"in_progress": False, "agent_id": "ag_takeoff"}
     trace = Trace.model_validate(payload)
     assert trace.trace_kind == "production"
@@ -163,9 +163,9 @@ def test_a_run_becomes_one_production_trace_of_the_agent() -> None:
 
 
 def test_what_is_not_captured_never_leaves_the_service() -> None:
-    studio = _Studio()
+    client = _Client()
     tracer = _tracer(
-        studio,
+        client,
         capture={"messages": False, "tool_arguments": False, "tool_results": False},
         redact=[r"\b\d{3}-\d{2}-\d{4}\b"],
     )
@@ -176,7 +176,7 @@ def test_what_is_not_captured_never_leaves_the_service() -> None:
         run.finish("12 doors")
     tracer.flush()
 
-    sent = json.dumps(studio.traces.sent)
+    sent = json.dumps(client.traces.sent)
     assert "123-45-6789" not in sent and "count the doors" not in sent
     assert "A-201" not in sent and '"doors": 12' not in sent
     assert API_KEY not in sent and API_KEY not in json.dumps(run.atif())
@@ -184,76 +184,76 @@ def test_what_is_not_captured_never_leaves_the_service() -> None:
 
 
 def test_a_long_run_is_written_while_it_goes_and_the_final_write_wins() -> None:
-    studio = _Studio()
-    tracer = _tracer(studio, flush="steps:2")
+    client = _Client()
+    tracer = _tracer(client, flush="steps:2")
 
     with tracer.run() as run:
         for index in range(5):
             run.tool("step", {"n": index}, index)
         tracer.flush()
-        partial = list(studio.traces.sent)
+        partial = list(client.traces.sent)
         run.finish("done")
     tracer.flush()
 
     assert partial and all(links["in_progress"] for _, links in partial)
-    final, links = studio.traces.sent[-1]
+    final, links = client.traces.sent[-1]
     assert links["in_progress"] is False
     assert len([step for step in final["steps"] if step["type"] == "action"]) == 5
     run.tool("late", {}, None)
     tracer.flush()
-    assert studio.traces.sent[-1][1]["in_progress"] is False
+    assert client.traces.sent[-1][1]["in_progress"] is False
 
 
 def test_interval_flushing_writes_an_idle_run() -> None:
-    studio = _Studio()
-    tracer = _tracer(studio, flush={"mode": "interval", "interval_seconds": 1})
+    client = _Client()
+    tracer = _tracer(client, flush={"mode": "interval", "interval_seconds": 1})
 
     with tracer.run() as run:
         run.tool("step", {}, 1)
         deadline = time.monotonic() + 5
-        while not studio.traces.sent and time.monotonic() < deadline:
+        while not client.traces.sent and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert studio.traces.sent and studio.traces.sent[0][1]["in_progress"] is True
+        assert client.traces.sent and client.traces.sent[0][1]["in_progress"] is True
     tracer.flush()
-    assert studio.traces.sent[-1][1]["in_progress"] is False
+    assert client.traces.sent[-1][1]["in_progress"] is False
 
 
 def test_a_trace_past_its_size_limit_drops_steps_and_says_so() -> None:
-    studio = _Studio()
-    tracer = _tracer(studio, max_trace_bytes=20_000)
+    client = _Client()
+    tracer = _tracer(client, max_trace_bytes=20_000)
 
     with tracer.run() as run:
         for index in range(200):
             run.tool("read", {"page": index}, "x" * 400)
     tracer.flush()
 
-    payload, _ = studio.traces.sent[-1]
+    payload, _ = client.traces.sent[-1]
     assert len(json.dumps(payload)) <= 20_000
     assert payload["metadata"]["dropped_steps"] > 0
     assert run.atif()["extra"]["dropped_steps"] > 0
 
 
 def test_sampling_keeps_no_production_run_at_rate_zero() -> None:
-    studio = _Studio()
-    tracer = _tracer(studio, sample_rate=0.0)
+    client = _Client()
+    tracer = _tracer(client, sample_rate=0.0)
 
     with tracer.run() as run:
         _work(run)
     tracer.flush()
 
-    assert not run.recording and studio.traces.sent == []
+    assert not run.recording and client.traces.sent == []
 
 
 def test_a_failed_run_is_marked_failed() -> None:
-    studio = _Studio()
-    tracer = _tracer(studio)
+    client = _Client()
+    tracer = _tracer(client)
 
     with pytest.raises(RuntimeError), tracer.run() as run:
         run.tool("step", {}, 1)
         raise RuntimeError("model down")
     tracer.flush()
 
-    payload, _ = studio.traces.sent[-1]
+    payload, _ = client.traces.sent[-1]
     assert payload["failed"] is True
     assert payload["metadata"]["error"] == "RuntimeError: model down"
 
@@ -263,9 +263,9 @@ def test_opentelemetry_spans_from_any_framework_become_one_run() -> None:
 
     from plural.external.otel import instrument
 
-    studio = _Studio()
+    client = _Client()
     provider = TracerProvider()
-    instrument(_tracer(studio), provider=provider)
+    instrument(_tracer(client), provider=provider)
     spans = provider.get_tracer("crewai")
 
     output = [{"role": "assistant", "parts": [{"type": "text", "content": "12 doors"}]}]
@@ -328,9 +328,9 @@ def test_opentelemetry_spans_from_any_framework_become_one_run() -> None:
             },
         ):
             pass
-    _tracer_flush(studio)
+    _tracer_flush(client)
 
-    [(payload, _)] = studio.traces.sent
+    [(payload, _)] = client.traces.sent
     assert [step["type"] for step in payload["steps"]] == ["llm", "action", "llm"]
     call = payload["steps"][0]["response"]["choices"][0]["message"]["tool_calls"][0]
     assert call["function"]["name"] == "count_doors"
@@ -339,9 +339,9 @@ def test_opentelemetry_spans_from_any_framework_become_one_run() -> None:
     assert payload["metadata"]["answer"] == "12 doors"
 
 
-def _tracer_flush(studio: _Studio, timeout: float = 5) -> None:
+def _tracer_flush(client: _Client, timeout: float = 5) -> None:
     deadline = time.monotonic() + timeout
-    while not studio.traces.sent and time.monotonic() < deadline:
+    while not client.traces.sent and time.monotonic() < deadline:
         time.sleep(0.02)
 
 
@@ -382,14 +382,14 @@ def test_a_langchain_run_records_its_model_and_tool_calls() -> None:
         messages.append(model.invoke(messages))
         return {"messages": messages}
 
-    studio = _Studio()
-    tracer = _tracer(studio)
+    client = _Client()
+    tracer = _tracer(client)
     RunnableLambda(agent).invoke(
         "Count the doors on A-201.", config={"callbacks": [PluralCallbackHandler(tracer)]}
     )
     tracer.flush()
 
-    [(payload, _)] = studio.traces.sent
+    [(payload, _)] = client.traces.sent
     kinds = [step["type"] for step in payload["steps"]]
     assert kinds == ["llm", "action", "llm"]
     assert payload["steps"][1]["name"] == "count_doors"
@@ -404,8 +404,8 @@ def test_an_openai_agents_run_records_its_generations_and_functions() -> None:
 
     from plural.external.openai_agents import PluralTracingProcessor
 
-    studio = _Studio()
-    tracer = _tracer(studio)
+    client = _Client()
+    tracer = _tracer(client)
     agents.set_trace_processors([PluralTracingProcessor(tracer)])
     try:
         with agents.trace("takeoff"):
@@ -441,7 +441,7 @@ def test_an_openai_agents_run_records_its_generations_and_functions() -> None:
         agents.set_trace_processors([])
     tracer.flush()
 
-    [(payload, _)] = studio.traces.sent
+    [(payload, _)] = client.traces.sent
     assert [step["type"] for step in payload["steps"]] == ["llm", "action", "llm"]
     assert payload["steps"][1]["arguments"] == {"sheet": "A-201"}
     assert payload["steps"][0]["usage"]["prompt_tokens"] == 40
@@ -548,8 +548,8 @@ def test_the_cli_writes_registers_and_checks_an_external_agent(
     from plural.cli.main import app
 
     url, _ = agent_service
-    studio = _Studio()
-    monkeypatch.setattr(external_commands, "_studio", lambda config: studio)
+    client = _Client()
+    monkeypatch.setattr(external_commands, "_client", lambda config: client)
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
 
@@ -563,7 +563,7 @@ def test_the_cli_writes_registers_and_checks_an_external_agent(
     registered = runner.invoke(app, ["external", "register", "--json"])
     assert registered.exit_code == 0, registered.output
     assert json.loads(registered.output)["agent_id"] == "ag_takeoff"
-    [pushed] = studio.agents.pushed
+    [pushed] = client.agents.pushed
     assert pushed.external is not None
     assert (pushed.external.url, pushed.external.signing_key) == (url, "TAKEOFF_SIGNING_KEY")
 

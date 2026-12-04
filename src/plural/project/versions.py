@@ -17,6 +17,7 @@ import shutil
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from plural.hosted import Client
 from plural.project.layout import (
     BINDING_FILE,
     PROJECT_FILE,
@@ -27,7 +28,6 @@ from plural.project.layout import (
 from plural.project.manifests import LockEntry, ProjectBinding
 from plural.project.resources import Workspace
 from plural.project.sync import pull
-from plural.studio import Studio
 
 _PROJECT_FILES = (PROJECT_FILE, "pyproject.toml")
 
@@ -77,7 +77,7 @@ def holds_version(workspace: Workspace, ref: ResourceRef, selector: str) -> bool
 
 def version_workspace(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     binding: ProjectBinding,
     versions: Mapping[ResourceRef, str],
     *,
@@ -107,7 +107,7 @@ def version_workspace(
             continue
         pull(
             shadow,
-            studio,
+            client,
             ref,
             selector=selector,
             force=True,

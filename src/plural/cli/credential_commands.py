@@ -32,9 +32,9 @@ from plural.cli.common import (
 )
 from plural.credentials import CredentialValue
 from plural.errors import PluralError
+from plural.hosted import Client
 from plural.jobs import JobSpec
 from plural.project import ProjectError
-from plural.studio import Studio
 
 credential_app = typer.Typer(
     help=(
@@ -60,15 +60,15 @@ def _name(value: str) -> str:
         )
 
 
-def _studio() -> Studio:
-    return signed_in(session()).studio(project=False)
+def _client() -> Client:
+    return signed_in(session()).client(project=False)
 
 
 @credential_app.command("list")
 @handled
 def credential_list(as_json: bool = JSON_OPTION) -> None:
     """List the credentials you saved, never their values."""
-    items = _studio().credentials.list()
+    items = _client().credentials.list()
     emit(
         items,
         as_json=as_json,
@@ -104,7 +104,7 @@ def credential_set(
         value = sys.stdin.read().rstrip("\n")
     if not value:
         fail(f"{name} needs a value.")
-    item = _studio().credentials.set(name, value)
+    item = _client().credentials.set(name, value)
     emit(
         item,
         as_json=as_json,
@@ -119,7 +119,7 @@ def credential_delete(
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Delete one of your saved credentials."""
-    _studio().credentials.delete(_name(name))
+    _client().credentials.delete(_name(name))
     emit(
         {"name": name, "deleted": True},
         as_json=as_json,
@@ -154,7 +154,7 @@ def stored_credentials(
         return {}
     names = sorted({name for group in wanted.values() for name in group})
     try:
-        grant = _resolve(_studio(), names)
+        grant = _resolve(_client(), names)
     except (PluralError, ProjectError, OSError, httpx.HTTPError) as exc:
         typer.echo(f"! Credentials: {exc} Using credentials from your environment.", err=True)
         return {}
@@ -180,7 +180,7 @@ def account_credential_source() -> Callable[[str], str | None]:
         if name not in found:
             found[name] = None
             try:
-                grant = _resolve(_studio(), [name])
+                grant = _resolve(_client(), [name])
             except (PluralError, ProjectError, OSError, httpx.HTTPError):
                 return None
             if name in grant:
@@ -190,8 +190,8 @@ def account_credential_source() -> Callable[[str], str | None]:
     return lookup
 
 
-def _resolve(studio: Studio, names: list[str]) -> dict[str, CredentialValue]:
-    found = studio.credentials.resolve(names).get("credentials") or {}
+def _resolve(client: Client, names: list[str]) -> dict[str, CredentialValue]:
+    found = client.credentials.resolve(names).get("credentials") or {}
     out: dict[str, CredentialValue] = {}
     for name, item in found.items():
         if not isinstance(item, dict) or not item.get("value"):

@@ -38,6 +38,8 @@ from plural.execution.metering import GatewayUsage
 from plural.execution.steps import STEPS_FILE, episode_terminated
 from plural.execution.store import JobStore
 from plural.harness.episode import EPISODE_FILE, EPISODE_SCHEMA
+from plural.hosted import Client
+from plural.hosted.api import UPLOAD_TIMEOUT
 from plural.jobs import (
     ForkRecord,
     JobPlan,
@@ -48,7 +50,6 @@ from plural.jobs import (
 )
 from plural.metrics import METRICS_FILE
 from plural.rewards import LEDGER_FILE, read_ledger
-from plural.studio import UPLOAD_TIMEOUT, Studio
 from plural.usage import TokenUsage, UsageTotals
 
 EVENT_BATCH = 200
@@ -356,13 +357,13 @@ def agent_pins(spec: JobSpec) -> dict[str, AgentPin]:
     }
 
 
-def _advance(studio: Studio, execution_id: str, status: str, worker_id: str, until: str) -> str:
+def _advance(client: Client, execution_id: str, status: str, worker_id: str, until: str) -> str:
     """Move a hosted execution forward through provisioning to ``until``."""
     steps = ("provisioning", "running")
     if status not in _ADVANCE or _ADVANCE[status] > steps.index(until):
         return status
     for step in steps[_ADVANCE[status] : steps.index(until) + 1]:
-        studio.request(
+        client.request(
             "POST",
             f"/trial-executions/{quote(execution_id)}/transition",
             json={"status": step, "worker_id": worker_id},
@@ -371,7 +372,7 @@ def _advance(studio: Studio, execution_id: str, status: str, worker_id: str, unt
 
 
 def publish_execution(
-    studio: Studio,
+    client: Client,
     trial_id: str,
     execution_root: Path,
     *,
@@ -396,7 +397,7 @@ def publish_execution(
         (execution_root / "result.json").read_text(encoding="utf-8")
     )
     receipt = result.receipt
-    trial = studio.trials.get(trial_id)
+    trial = client.trials.get(trial_id)
     pins = trial.get("pins") or {}
     for label, local, hosted in (
         ("Environment", receipt.environment_digest, pins.get("environment")),
@@ -406,7 +407,7 @@ def publish_execution(
             raise PublishError(f"{label} {local} does not match the hosted pin {hosted}")
     verifier_results = _hosted_results(result.verifier_results, list(pins.get("verifiers") or []))
 
-    execution = studio.trials.create_execution(
+    execution = client.trials.create_execution(
         trial_id,
         idempotency_key=execution_key(receipt.job_id, receipt.trial_id, receipt.execution_id),
         worker_id=worker_id,
@@ -424,9 +425,9 @@ def publish_execution(
             _report(result, artifacts_root, records, worker_id, seat_definitions),
             verifier_results,
         )
-        done = studio.request("POST", f"{path}/transition", json={**body, "republish": True})
+        done = client.request("POST", f"{path}/transition", json={**body, "republish": True})
         return Published(execution_id, str(done.get("status") or status), 0, 0, True)
-    status = _advance(studio, execution_id, status, worker_id, "running")
+    status = _advance(client, execution_id, status, worker_id, "running")
 
     events = episode_events(records, stream_id=trial_id, execution_id=execution_id)
     started = receipt.started_at or receipt.completed_at
@@ -439,7 +440,7 @@ def publish_execution(
             offset=len(records),
         )
     for batch in _batches(events):
-        studio.request("POST", "/events/batch", json={"events": batch})
+        client.request("POST", "/events/batch", json={"events": batch})
 
     manifest_path = artifacts_root / "manifest.json"
     manifest = (
@@ -450,7 +451,7 @@ def publish_execution(
     uploaded = 0
     for entry in manifest:
         relative = str(entry["path"])
-        studio.request(
+        client.request(
             "POST",
             f"{path}/artifacts",
             params={
@@ -466,8 +467,8 @@ def publish_execution(
 
     report = _report(result, artifacts_root, records, worker_id, seat_definitions)
     if result.status in {"succeeded", "awaiting_review"}:
-        studio.request("POST", f"{path}/transition", json={"status": "verifying"})
-    done = studio.request(
+        client.request("POST", f"{path}/transition", json={"status": "verifying"})
+    done = client.request(
         "POST", f"{path}/transition", json=_final_body(result, report, verifier_results)
     )
     return Published(execution_id, str(done.get("status") or result.status), len(events), uploaded)
@@ -568,14 +569,14 @@ def fork_report(fork: ForkRecord) -> dict[str, Any]:
 _HostedKey = tuple[str, str, int]
 
 
-def _hosted_trials(studio: Studio, hosted_job_id: str) -> dict[_HostedKey, str]:
+def _hosted_trials(client: Client, hosted_job_id: str) -> dict[_HostedKey, str]:
     """Each hosted Trial by its Task's name, its Agent's content hash, and attempt.
 
     The pins hold the Task's name and the Agent's hash, never a display title.
     A server that returns no pins is keyed by the names it does return.
     """
     found: dict[_HostedKey, str] = {}
-    for item in studio.jobs.trials(hosted_job_id):
+    for item in client.jobs.trials(hosted_job_id):
         attempt = int(item["attempt"])
         pins = item.get("pins")
         pins = pins if isinstance(pins, dict) else {}
@@ -630,7 +631,7 @@ def _agent_pin(digest: str, pins: Mapping[str, AgentPin]) -> AgentPin | None:
 
 
 def publish_job(
-    studio: Studio,
+    client: Client,
     store: JobStore,
     local_job_id: str,
     hosted_job_id: str,
@@ -649,7 +650,7 @@ def publish_job(
     again (see ``publish_execution``).
     """
     pins = dict(agents) if agents is not None else agent_pins(store.load_spec(local_job_id))
-    hosted = _hosted_trials(studio, hosted_job_id)
+    hosted = _hosted_trials(client, hosted_job_id)
     published: list[Published] = []
     trials_root = store.job_path(local_job_id) / "trials"
     for trial_root in sorted(path for path in trials_root.iterdir() if path.is_dir()):
@@ -671,7 +672,7 @@ def publish_job(
                 )
             published.append(
                 publish_execution(
-                    studio,
+                    client,
                     target,
                     execution_root,
                     worker_id=worker_id,
@@ -684,7 +685,7 @@ def publish_job(
 
 
 def publish_rewards(
-    studio: Studio,
+    client: Client,
     store: JobStore,
     local_job_id: str,
     hosted_job_id: str,
@@ -703,7 +704,7 @@ def publish_rewards(
         How many records the hosted ledgers did not have.
     """
     pins = dict(agents) if agents is not None else agent_pins(store.load_spec(local_job_id))
-    hosted = _hosted_trials(studio, hosted_job_id)
+    hosted = _hosted_trials(client, hosted_job_id)
     added = 0
     trials_root = store.job_path(local_job_id) / "trials"
     for trial_root in sorted(path for path in trials_root.iterdir() if path.is_dir()):
@@ -723,13 +724,13 @@ def publish_rewards(
             target = _result_target(hosted, outcome, pins)
             if target is None:
                 continue
-            execution = studio.trials.create_execution(
+            execution = client.trials.create_execution(
                 target,
                 idempotency_key=execution_key(
                     receipt.job_id, receipt.trial_id, receipt.execution_id
                 ),
             )
-            response = studio.trials.add_rewards(
+            response = client.trials.add_rewards(
                 target,
                 [item.model_dump(mode="json") for item in ledger],
                 execution_id=str(execution["id"]),
@@ -739,7 +740,7 @@ def publish_rewards(
 
 
 def publish_metric_points(
-    studio: Studio,
+    client: Client,
     store: JobStore,
     local_job_id: str,
     hosted_job_id: str,
@@ -759,7 +760,7 @@ def publish_metric_points(
         How many points the hosted Trials stored.
     """
     pins = dict(agents) if agents is not None else agent_pins(store.load_spec(local_job_id))
-    hosted = _hosted_trials(studio, hosted_job_id)
+    hosted = _hosted_trials(client, hosted_job_id)
     stored = 0
     trials_root = store.job_path(local_job_id) / "trials"
     for trial_root in sorted(path for path in trials_root.iterdir() if path.is_dir()):
@@ -788,13 +789,13 @@ def publish_metric_points(
             target = _result_target(hosted, outcome, pins)
             if target is None:
                 continue
-            execution = studio.trials.create_execution(
+            execution = client.trials.create_execution(
                 target,
                 idempotency_key=execution_key(
                     receipt.job_id, receipt.trial_id, receipt.execution_id
                 ),
             )
-            response = studio.trials.add_metric_points(
+            response = client.trials.add_metric_points(
                 target,
                 points,
                 verifier=verifier,
@@ -814,7 +815,7 @@ class HostedTracker:
     not. A failure is recorded in ``errors`` and never stops the local run.
 
     Args:
-        studio: Hosted API addressed to the project that holds the Job.
+        client: Hosted API addressed to the project that holds the Job.
         store: The store the local Job writes to.
         spec: The local Job.
         plan: The local Job's plan, as the runner computed it.
@@ -825,7 +826,7 @@ class HostedTracker:
 
     def __init__(
         self,
-        studio: Studio,
+        client: Client,
         store: JobStore,
         spec: JobSpec,
         plan: JobPlan,
@@ -834,7 +835,7 @@ class HostedTracker:
         agents: Mapping[str, AgentPin],
         heartbeat_seconds: float = 15.0,
     ) -> None:
-        self.studio = studio
+        self.client = client
         self.store = store
         self.job_id = plan.job_id
         self.hosted_job_id = hosted_job_id
@@ -873,7 +874,7 @@ class HostedTracker:
         self._thread.join()
         if cancelled:
             try:
-                self.studio.jobs.cancel(self.hosted_job_id)
+                self.client.jobs.cancel(self.hosted_job_id)
             except Exception as exc:  # noqa: BLE001
                 self._fail(exc)
         return list(self.errors)
@@ -911,7 +912,7 @@ class HostedTracker:
         if hosted is None:
             return None
         try:
-            return GatewayUsage.from_json(self.studio.trials.gateway_usage(hosted))
+            return GatewayUsage.from_json(self.client.trials.gateway_usage(hosted))
         except Exception:  # noqa: BLE001 - unmetered usage is missing, not a failure
             return None
 
@@ -920,7 +921,7 @@ class HostedTracker:
         if hosted is None:
             return None
         try:
-            return self.studio.trials.gateway_key(hosted, ttl_seconds=request.ttl_seconds)
+            return self.client.trials.gateway_key(hosted, ttl_seconds=request.ttl_seconds)
         except Exception as exc:  # noqa: BLE001
             self._fail(exc)
             return None
@@ -952,7 +953,7 @@ class HostedTracker:
         if trial is None:
             return None
         if self._hosted is None:
-            self._hosted = _hosted_trials(self.studio, self.hosted_job_id)
+            self._hosted = _hosted_trials(self.client, self.hosted_job_id)
         pin = self._agents.get(trial.agent_id) or (trial.agent_name, "")
         return _find_hosted(self._hosted, trial.task_pin.name, pin, trial.attempt)
 
@@ -964,14 +965,14 @@ class HostedTracker:
             raise PublishError(f"No hosted Trial for local Trial {event.trial_id}")
         local = (event.trial_id, event.execution_id)
         if event.type == "provisioning":
-            record = self.studio.trials.create_execution(
+            record = self.client.trials.create_execution(
                 target,
                 idempotency_key=execution_key(self.job_id, *local),
                 worker_id=self.worker_id,
             )
             execution_id = str(record["id"])
             _advance(
-                self.studio,
+                self.client,
                 execution_id,
                 str(record.get("status") or "queued"),
                 self.worker_id,
@@ -981,7 +982,7 @@ class HostedTracker:
             self._active.add(execution_id)
         elif event.type == "environment_ready" and local in self._executions:
             _advance(
-                self.studio, self._executions[local], "provisioning", self.worker_id, "running"
+                self.client, self._executions[local], "provisioning", self.worker_id, "running"
             )
         elif event.type in _FINISHED:
             root = (
@@ -993,7 +994,7 @@ class HostedTracker:
                 return
             pin = self._agents.get(self._local[event.trial_id].agent_id)
             published = publish_execution(
-                self.studio,
+                self.client,
                 target,
                 root,
                 worker_id=self.worker_id,
@@ -1007,7 +1008,7 @@ class HostedTracker:
         if not self._active:
             return
         try:
-            self.studio.request(
+            self.client.request(
                 "POST",
                 "/workers/heartbeat",
                 json={

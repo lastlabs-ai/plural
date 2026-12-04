@@ -17,16 +17,8 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from plural import (
-    Agent,
-    DeterministicVerifier,
-    Environment,
-    Job,
-    Resource,
-    Runtime,
-    Task,
-    VerifierOutput,
-)
+from plural import Agent, DeterministicVerifier, Environment, Job, Runtime, Task, VerifierOutput
+from plural.environments import Resource
 from plural.environments.env import load_reference
 from plural.execution.engine import JobRunner
 from plural.execution.episode_server import (
@@ -45,9 +37,9 @@ from plural.external import (
     verify_request,
 )
 from plural.external.protocol import _Seen
+from plural.hosted.api import AgentsAPI
 from plural.jobs import JobMode
 from plural.sandbox import DownloadedFile
-from plural.studio import AgentsAPI
 
 KEY = new_signing_key()
 APP_SOURCE = '''

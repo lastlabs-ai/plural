@@ -3,7 +3,8 @@
 from collections.abc import Mapping
 from typing import Any
 
-from plural import Episode, Step, VerifierOutput
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 PRODUCTS = ("candy", "chips", "soda", "water")
 UNIT_VALUE = {"candy": 0.45, "chips": 0.55, "soda": 0.60, "water": 0.30}

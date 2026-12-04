@@ -22,7 +22,7 @@ from plural.cli.common import (
     emit,
     handled,
     note,
-    project_studio,
+    project_client,
     session,
     signed_in,
     workspace,
@@ -112,13 +112,13 @@ def _publish(
         }
         if not pushed:
             return 0, 0, None
-        studio, _ = project_studio(space, signed_in(session()))
+        client, _ = project_client(space, signed_in(session()))
         store = JobStore(space.project.jobs_dir)
         records = points = 0
         for job_id, hosted_id in pushed.items():
-            records += publish_rewards(studio, store, job_id, hosted_id, trial_ids=by_job[job_id])
+            records += publish_rewards(client, store, job_id, hosted_id, trial_ids=by_job[job_id])
             points += publish_metric_points(
-                studio,
+                client,
                 store,
                 job_id,
                 hosted_id,

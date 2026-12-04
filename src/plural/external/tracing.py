@@ -392,9 +392,9 @@ class _EpisodeSink:
 class _PluralSink:
     """Writes a run's Trace to the Plural API, off the agent's thread."""
 
-    def __init__(self, tracer: Tracer, studio: Any) -> None:
+    def __init__(self, tracer: Tracer, client: Any) -> None:
         self._tracer = tracer
-        self._studio = studio
+        self._client = client
         self._agent_id: str | None = None
         self._resolved = False
         self._lock = threading.Lock()
@@ -409,18 +409,18 @@ class _PluralSink:
         agent_id = self._agent()
         if agent_id:
             links["agent_id"] = agent_id
-        self._studio.traces.create(run.trace(), **links)
+        self._client.traces.create(run.trace(), **links)
 
     def _agent(self) -> str | None:
         with self._lock:
             if self._resolved:
                 return self._agent_id
             self._resolved = True
-        from plural.studio import slugify
+        from plural.hosted.api import slugify
 
         name = self._tracer.config.agent.name
         try:
-            found = self._studio.agents.find(slugify(name, fallback="agent"))
+            found = self._client.agents.find(slugify(name, fallback="agent"))
         except Exception as exc:  # noqa: BLE001 - traces still go up without the link
             log.warning("Plural could not look up Agent %r: %s", name, exc)
             found = None
@@ -514,7 +514,7 @@ class Tracer:
         config: The agent and tracing config.
         environ: Where the API key and overrides are read; defaults to
             ``os.environ``.
-        studio: The Plural API client, for tests. Built from the API key when
+        client: The Plural API client, for tests. Built from the API key when
             omitted.
 
     Raises:
@@ -527,7 +527,7 @@ class Tracer:
         config: AgentConfig,
         *,
         environ: Mapping[str, str] | None = None,
-        studio: Any = None,
+        client: Any = None,
     ) -> None:
         env = os.environ if environ is None else environ
         self.config = config.with_environment(env)
@@ -544,7 +544,7 @@ class Tracer:
         self._patterns = tuple(re.compile(pattern) for pattern in tracing.redact)
         self._production: _PluralSink | None = None
         if tracing.enabled and tracing.production:
-            self._production = _PluralSink(self, studio or self.config.studio(env))
+            self._production = _PluralSink(self, client or self.config.client(env))
         self._episodes = _EpisodeSink(self)
         _LIVE.add(self)
 

@@ -237,7 +237,7 @@ def test_a_null_turn_limit_does_not_stop_the_run(
 
 
 def test_turn_limit_defaults_and_can_be_removed() -> None:
-    from plural import ExecutionLimits
+    from plural.environments import ExecutionLimits
 
     assert ExecutionLimits().max_turns is None
     assert ExecutionLimits().max_seconds == 600

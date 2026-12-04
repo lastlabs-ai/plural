@@ -12,20 +12,6 @@ from plural.harness.models import Harness
 from plural.harness.vendor_adapter import run_vendor
 
 
-class HermesHarness(Harness):
-    """Run the pinned Hermes CLI."""
-
-    name = "hermes"
-
-    def run(
-        self,
-        task: HarnessTask,
-        agent: HarnessAgent,
-        environment: HarnessEnvironment,
-    ) -> HarnessResult:
-        return run_vendor(self.name, task, agent, environment)
-
-
 class ClaudeCodeHarness(Harness):
     """Run the pinned Claude Code CLI."""
 
@@ -54,4 +40,4 @@ class CodexHarness(Harness):
         return run_vendor(self.name, task, agent, environment)
 
 
-__all__ = ["ClaudeCodeHarness", "CodexHarness", "HermesHarness"]
+__all__ = ["ClaudeCodeHarness", "CodexHarness"]

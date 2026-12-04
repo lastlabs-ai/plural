@@ -34,7 +34,7 @@ from plural.cli.common import (
     deprecated,
     emit,
     handled,
-    project_studio,
+    project_client,
     relative,
     rows,
     session,
@@ -43,12 +43,13 @@ from plural.cli.common import (
 )
 from plural.cli.credential_commands import account_credential_source, stored_credentials
 from plural.cli.credits import CreditWatch
-from plural.cli.runtime_commands import _project_studio
+from plural.cli.runtime_commands import _project_client
 from plural.config import is_local_url
 from plural.errors import PluralError
 from plural.execution.bootstrap import RUNTIME_VERSION_VARIABLE
 from plural.execution.episode_server import EpisodeServerOptions
 from plural.heldout import peeks
+from plural.hosted import Client
 from plural.jobs import (
     AgentAggregate,
     BenchmarkJobSource,
@@ -103,7 +104,6 @@ from plural.project.versions import holds_version, version_workspace, versioned
 from plural.sandbox import DaytonaProvider, default_registry
 from plural.sandbox.catalog import runtime_provider
 from plural.sandbox.hosted_daytona import HostedDaytonaAdapter
-from plural.studio import Studio
 
 job_app = typer.Typer(help="List, inspect, and rerun Jobs.", no_args_is_help=True)
 trial_app = typer.Typer(help="Inspect, rerun, checkpoint, and fork Trials.", no_args_is_help=True)
@@ -310,9 +310,9 @@ def run(
         ref: version for ref, version in requested.items() if not holds_version(space, ref, version)
     }
     if retained:
-        studio, binding = project_studio(space, current)
+        client, binding = project_client(space, current)
         space = version_workspace(
-            space, studio, binding, retained, carry=_carried(space, request, retained)
+            space, client, binding, retained, carry=_carried(space, request, retained)
         )
         _print_retained(retained, space, err=as_json)
     root = space.project.root
@@ -356,7 +356,7 @@ def run(
         from plural.project import detach as detaching
         from plural.sandbox import detached as detached_sandbox
 
-        studio, _ = project_studio(space, current)
+        client, _ = project_client(space, current)
         hosted_job_id, hosted_agents = detaching.read_recording(root)
         if hosted_job_id != recorded_as:
             raise ProjectError(f"This project was packaged to record Job {hosted_job_id}.")
@@ -364,16 +364,16 @@ def run(
         if sandbox is not None:
             detached_sandbox.install(sandbox, environ)
         tracking = Tracking(
-            studio, client=ClientJob(record={"id": hosted_job_id}, agents=hosted_agents)
+            client, client_job=ClientJob(record={"id": hosted_job_id}, agents=hosted_agents)
         )
     elif record:
-        studio, binding = project_studio(space, current)
-        pushed = push_run_inputs(space, studio, binding, plan)
+        client, binding = project_client(space, current)
+        pushed = push_run_inputs(space, client, binding, plan)
         if pushed:
             _print_pushed(pushed, err=as_json)
             space = Workspace(Project.at(root))
             plan = plan_run(space, request, environ=environ)
-        tracking = Tracking(studio)
+        tracking = Tracking(client)
     total = len(plan.job.plan.trials)
     revision = plan.pins[str(plan.source)]["revision"]
     typer.echo(
@@ -436,17 +436,17 @@ def _detach(
     detach.refuse_unreachable(api)
     if detach.calls_models(plan):
         detach.refuse_unreachable(gateway)
-    studio, binding = project_studio(space, current)
-    sandboxes = _detach_runtime(studio, runtime)
-    pushed = push_run_inputs(space, studio, binding, plan)
+    client, binding = project_client(space, current)
+    sandboxes = _detach_runtime(client, runtime)
+    pushed = push_run_inputs(space, client, binding, plan)
     if pushed:
         _print_pushed(pushed, err=as_json)
         space = Workspace(Project.at(space.project.root))
         plan = plan_run(space, request, environ=environ)
     spec, record = planned_record(space, plan)
     job_id = spec.job_id
-    client = submit_client_job(space, studio, spec, record)
-    minted = studio.jobs.runner_key(job_id, ttl_seconds=int(detach.lifetime_seconds(plan)))
+    client_job = submit_client_job(space, client, spec, record)
+    minted = client.jobs.runner_key(job_id, ttl_seconds=int(detach.lifetime_seconds(plan)))
     env = {
         "PLURAL_API_KEY": str(minted["key"]),
         "PLURAL_API_URL": api,
@@ -454,7 +454,7 @@ def _detach(
     }
     expires_at = str(minted.get("expires_at") or "") or None
     extra = detach.recording_files(
-        space.project.binding_path.read_bytes(), client.job_id, client.agents
+        space.project.binding_path.read_bytes(), client_job.job_id, client_job.agents
     )
     assert request.run_id is not None
     args = [
@@ -474,7 +474,7 @@ def _detach(
         "--run-id",
         request.run_id,
         "--recorded-as",
-        client.job_id,
+        client_job.job_id,
         "--yes",
     ]
     typer.echo(
@@ -485,7 +485,9 @@ def _detach(
     )
     try:
         provider = DaytonaProvider(
-            adapter=HostedDaytonaAdapter(studio, runtime=sandboxes, detached_job_id=client.job_id)
+            adapter=HostedDaytonaAdapter(
+                client, runtime=sandboxes, detached_job_id=client_job.job_id
+            )
         )
         launched = asyncio.run(
             _closing(
@@ -503,21 +505,21 @@ def _detach(
             )
         )
     except BaseException:
-        studio.jobs.end_runner_key(job_id)
+        client.jobs.end_runner_key(job_id)
         raise
-    payload = {**launched.to_json(), "hosted_job_id": client.job_id}
+    payload = {**launched.to_json(), "hosted_job_id": client_job.job_id}
     emit(
         payload,
         as_json=as_json,
         text=lambda: typer.echo(
             f"Job {job_id} is running in Daytona sandbox {launched.sandbox_id}, recorded as "
-            f"hosted Job {client.job_id}; it no longer needs this machine.\n"
+            f"hosted Job {client_job.job_id}; it no longer needs this machine.\n"
             f"Follow it: plural job show {job_id}"
         ),
     )
 
 
-def _detach_runtime(studio: Studio, ref: str | None) -> str:
+def _detach_runtime(client: Client, ref: str | None) -> str:
     """The project Daytona Runtime a detached run's sandbox starts for.
 
     Returns:
@@ -527,7 +529,7 @@ def _detach_runtime(studio: Studio, ref: str | None) -> str:
         ProjectError: When the project has none, several and none was named,
             or the one named isn't a Daytona Runtime.
     """
-    runtimes = studio.runtimes.list()
+    runtimes = client.runtimes.list()
     if ref is not None:
         found = next((item for item in runtimes if ref in {item["slug"], item["id"]}), None)
         if found is None:
@@ -565,12 +567,12 @@ def _sync_detached(space: Workspace, job_id: str) -> None:
 
     def finished(item: detach.Detached) -> None:
         if item.key_expires_at:
-            studio, _ = project_studio(space, current)
-            studio.jobs.end_runner_key(job_id)
+            client, _ = project_client(space, current)
+            client.jobs.end_runner_key(job_id)
 
     if record.runtime is not None:
-        studio, _ = project_studio(space, current)
-        provider = DaytonaProvider(adapter=HostedDaytonaAdapter(studio, runtime=record.runtime))
+        client, _ = project_client(space, current)
+        provider = DaytonaProvider(adapter=HostedDaytonaAdapter(client, runtime=record.runtime))
     else:
         # Detached before the hosted project started its sandboxes.
         provider = DaytonaProvider(environ=_run_environ(current))
@@ -724,8 +726,8 @@ def job_list(
     recorded = {item["hosted_job_id"] for item in items if item.get("hosted_job_id")}
     note = None
     if not local:
-        studio = _hosted_studio(space, required=hosted)
-        if studio is None:
+        client = _hosted_client(space, required=hosted)
+        if client is None:
             note = "Hosted Jobs not shown: this directory is not registered or you are signed out."
         else:
             items.extend(
@@ -741,7 +743,7 @@ def job_list(
                     "executor": item.get("executor") or "hosted",
                     "client_job_id": item.get("client_job_id"),
                 }
-                for item in studio.jobs.list()
+                for item in client.jobs.list()
                 if item.get("id") not in recorded
             )
 
@@ -786,11 +788,11 @@ def job_show(
         payload = {"location": "local", **local_job(space, job_id)}
         emit(payload, as_json=as_json, text=lambda: _print_job(payload))
         return
-    studio = _hosted_or_missing(space, "Job", job_id)
+    client = _hosted_or_missing(space, "Job", job_id)
     if follow:
-        _follow_hosted(studio, job_id)
-    record = studio.jobs.get(job_id)
-    trials = studio.jobs.trials(job_id)
+        _follow_hosted(client, job_id)
+    record = client.jobs.get(job_id)
+    trials = client.jobs.trials(job_id)
     payload = {
         "location": "hosted",
         **record,
@@ -832,10 +834,10 @@ def job_record(
     """
     space = workspace()
     finished_local_job(space, job_id)
-    studio, binding = project_studio(space, session())
-    pinned = push_pinned(space, studio, binding, job_id) if push_pinned_inputs else []
-    pushed = push_local_job(space, studio, job_id)
-    hosted = studio.jobs.get(pushed.job.job_id)
+    client, binding = project_client(space, session())
+    pinned = push_pinned(space, client, binding, job_id) if push_pinned_inputs else []
+    pushed = push_local_job(space, client, job_id)
+    hosted = client.jobs.get(pushed.job.job_id)
     payload = {
         "job_id": job_id,
         "hosted_job_id": pushed.job.job_id,
@@ -914,11 +916,11 @@ def trial_show(
         payload = local_trial(space, trial_id)
         emit(payload, as_json=as_json, text=lambda: _print_trial(payload))
         return
-    studio = _hosted_or_missing(space, "Trial", trial_id)
+    client = _hosted_or_missing(space, "Trial", trial_id)
     if follow:
-        for event in studio.trials.watch(trial_id):
+        for event in client.trials.watch(trial_id):
             _print_event(event)
-    record = studio.trials.get(trial_id)
+    record = client.trials.get(trial_id)
     payload = {"location": "hosted", **record, "trial_id": record.get("id")}
     emit(payload, as_json=as_json, text=lambda: _print_trial(payload))
 
@@ -973,14 +975,14 @@ def _fork_source(
     from plural.project.forks import hosted_trial_source, local_trial_id, trial_source
 
     try:
-        trial_id = local_trial_id(space, given, lambda: project_studio(space, session())[0])
+        trial_id = local_trial_id(space, given, lambda: project_client(space, session())[0])
     except ProjectError:
         if given.startswith("trl_"):
             raise
-        studio = _hosted_studio(space, required=True)
+        client = _hosted_client(space, required=True)
         binding = space.project.read_binding()
-        assert studio is not None and binding is not None
-        shadow, source = hosted_trial_source(space, studio, binding, given, carry=carry)
+        assert client is not None and binding is not None
+        shadow, source = hosted_trial_source(space, client, binding, given, carry=carry)
         return shadow, given, source, given
     return space, trial_id, trial_source(space, trial_id), given if given != trial_id else None
 
@@ -1142,7 +1144,7 @@ def trial_fork(
     space, trial_id, source, hosted = _fork_source(here, trial_id, carry=carry)
     recording = _recording(record, track)
     if hosted is None and recording:
-        hosted = hosted_trial_id(space, project_studio(space, session())[0], trial_id)
+        hosted = hosted_trial_id(space, project_client(space, session())[0], trial_id)
     try:
         payload_value = json_module.loads(payload) if payload is not None else None
     except json_module.JSONDecodeError as exc:
@@ -1216,9 +1218,9 @@ def review_list(
     """List Trials waiting for a human score."""
     space = workspace()
     if hosted:
-        studio = _hosted_studio(space, required=True)
-        assert studio is not None
-        items = studio.reviews.list(status="awaiting_review")
+        client = _hosted_client(space, required=True)
+        assert client is not None
+        items = client.reviews.list(status="awaiting_review")
         emit(items, as_json=as_json, text=lambda: _print_hosted_reviews(items))
         return
     pending = []
@@ -1267,9 +1269,9 @@ def review_submit(
     """Record a human score. Submissions are append-only."""
     space = workspace()
     if hosted:
-        studio = _hosted_studio(space, required=True)
-        assert studio is not None
-        studio.reviews.submit(
+        client = _hosted_client(space, required=True)
+        assert client is not None
+        client.reviews.submit(
             target,
             scores=_scores(score, None),
             idempotency_key=uuid.uuid4().hex,
@@ -1344,11 +1346,11 @@ def _pull_run_sources(space: Workspace, request: RunRequest) -> list[PullStep]:
         refs.append(ResourceRef(AGENT.name, request.agent))
     if all(space.project.manifest_path(ref).is_file() for ref in refs):
         return []
-    studio = _hosted_studio(space, required=False)
+    client = _hosted_client(space, required=False)
     binding = space.project.read_binding()
-    if studio is None or binding is None:
+    if client is None or binding is None:
         return []
-    return pull_missing(space, studio, refs, project_id=binding.project_id)
+    return pull_missing(space, client, refs, project_id=binding.project_id)
 
 
 def _split(reference: str | None, what: str) -> tuple[str | None, str | None]:
@@ -1385,21 +1387,21 @@ def _print_pulled(steps: list[PullStep], *, err: bool) -> None:
         typer.echo(REBUILT_NOTE, err=err)
 
 
-def _hosted_studio(space: Workspace, *, required: bool) -> Studio | None:
+def _hosted_client(space: Workspace, *, required: bool) -> Client | None:
     current = session()
     if space.project.read_binding() is None or current.token is None:
         if required:
             signed_in(current)
-            project_studio(space, current)
+            project_client(space, current)
         return None
-    return project_studio(space, current)[0]
+    return project_client(space, current)[0]
 
 
-def _hosted_or_missing(space: Workspace, kind: str, item_id: str) -> Studio:
+def _hosted_or_missing(space: Workspace, kind: str, item_id: str) -> Client:
     """The hosted project to look in once a local lookup found nothing."""
-    studio = _hosted_studio(space, required=False)
-    if studio is not None:
-        return studio
+    client = _hosted_client(space, required=False)
+    if client is not None:
+        return client
     reason = (
         "you are not signed in"
         if session().token is None
@@ -1429,8 +1431,8 @@ def _runtime_credentials(space: Workspace, plan: RunPlan, *, err: bool) -> None:
     }
     if not refs:
         return
-    studio = _hosted_studio(space, required=False)
-    if studio is None:
+    client = _hosted_client(space, required=False)
+    if client is None:
         return
     hosted: dict[str, str] = {}
     own: dict[str, str] = {}
@@ -1441,7 +1443,7 @@ def _runtime_credentials(space: Workspace, plan: RunPlan, *, err: bool) -> None:
         ):
             continue
         try:
-            grant = studio.runtimes.credentials(ref)
+            grant = client.runtimes.credentials(ref)
         except PluralError as exc:
             typer.echo(f"! Runtime {ref}: {exc} Using credentials from your environment.", err=True)
             continue
@@ -1461,7 +1463,7 @@ def _runtime_credentials(space: Workspace, plan: RunPlan, *, err: bool) -> None:
         if provider != "daytona":
             continue
         default_registry.register(
-            DaytonaProvider(adapter=HostedDaytonaAdapter(studio, runtime=ref)), replace=True
+            DaytonaProvider(adapter=HostedDaytonaAdapter(client, runtime=ref)), replace=True
         )
         typer.echo(
             f"Starting Daytona sandboxes on Plural's account for Runtime {ref}. "
@@ -1505,11 +1507,11 @@ def _project_secrets(
     if not wanted:
         return environ
     try:
-        studio, _ = _project_studio()
+        client, _ = _project_client()
     except ProjectError:
         return environ
     try:
-        grant = studio.secrets.resolve(wanted)
+        grant = client.secrets.resolve(wanted)
     except PluralError as exc:
         typer.echo(f"! Project secrets: {exc} Using secrets from your environment.", err=True)
         return environ
@@ -1583,7 +1585,7 @@ def _credit_watch(
     """Warn about the balance while a run draws on the account's credits."""
     if current.token is None or not environ.get("PLURAL_GATEWAY_URL"):
         return nullcontext()
-    return CreditWatch(current.studio(project=False), err=err)
+    return CreditWatch(current.client(project=False), err=err)
 
 
 def _print_pushed(steps: list[PushStep], *, err: bool) -> None:
@@ -1596,7 +1598,7 @@ def _print_pushed(steps: list[PushStep], *, err: bool) -> None:
 
 
 def _tracking(space: Workspace, current: Session) -> Tracking:
-    return Tracking(project_studio(space, current)[0])
+    return Tracking(project_client(space, current)[0])
 
 
 def _one(values: list[str] | None, flag: str) -> str | None:
@@ -2022,8 +2024,8 @@ def _follow_local(space: Workspace, job_id: str, *, trial_id: str | None = None)
             _print_event(event.model_dump(mode="json"))
 
 
-def _follow_hosted(studio: Studio, job_id: str) -> None:
-    for event in studio.jobs.watch(job_id):
+def _follow_hosted(client: Client, job_id: str) -> None:
+    for event in client.jobs.watch(job_id):
         _print_event(event)
 
 

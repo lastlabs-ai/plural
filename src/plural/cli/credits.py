@@ -14,7 +14,7 @@ from typing import Any, Literal
 import typer
 
 from plural.harness.native_runner import DEFAULT_CREDIT_PAUSE_SECONDS
-from plural.studio import Studio
+from plural.hosted import Client
 
 State = Literal["ok", "low", "out"]
 
@@ -23,13 +23,13 @@ class CreditWatch:
     """Reads the account balance every ``interval`` seconds while a run goes.
 
     Args:
-        studio: Hosted API client for the signed-in account.
+        client: Hosted API client for the signed-in account.
         interval: Seconds between balance checks.
         err: Print to stderr, as when the run's output is JSON.
     """
 
-    def __init__(self, studio: Studio, *, interval: float = 60.0, err: bool = True) -> None:
-        self._studio = studio
+    def __init__(self, client: Client, *, interval: float = 60.0, err: bool = True) -> None:
+        self._client = client
         self._interval = interval
         self._err = err
         self._state: State = "ok"
@@ -61,7 +61,7 @@ class CreditWatch:
             The state now: ``ok``, ``low``, or ``out``.
         """
         try:
-            account = self._studio.request("GET", "/account")
+            account = self._client.request("GET", "/account")
         except Exception:  # noqa: BLE001
             return self._state
         wallet: dict[str, Any] = account.get("wallet") or {}

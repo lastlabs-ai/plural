@@ -1,6 +1,7 @@
 """Read the shop's books: cash after every action, and the season's result."""
 
-from plural import Episode, Step, VerifierOutput
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 
 def measure(step: Step) -> dict[str, float]:

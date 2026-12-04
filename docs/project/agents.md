@@ -138,7 +138,7 @@ The fields, for reference:
 - `name` must match the folder name, which is also the hosted slug. An optional
   `title` sets the display name.
 - `harness` is optional. It names a Harness in the project's `harnesses/` folder, or a
-  built-in (`hermes`, `claude-code`, or `codex`).
+  built-in (`claude-code` or `codex`).
 - `harness_config` sets the Harness's options. A built-in Harness checks them; a
   Harness of your own reads them in `self.config`, over the `config:` in its
   `harness.yaml`. Two Agents can share one Harness and differ only in options.

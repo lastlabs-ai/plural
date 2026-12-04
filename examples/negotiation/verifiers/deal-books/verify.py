@@ -1,6 +1,7 @@
 """Score a negotiation: each seat's surplus, and its share of what a deal could make."""
 
-from plural import Episode, Step, VerifierOutput
+from plural import Episode, VerifierOutput
+from plural.verifiers import Step
 
 SEATS = ("seat_1", "seat_2")
 

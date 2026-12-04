@@ -82,4 +82,4 @@ def test_codex_reports_each_turns_usage() -> None:
     )
     assert _reported_usage("codex", stdout) == {"input_tokens": 800, "output_tokens": 50}
     assert _reported_usage("codex", "not json") is None
-    assert _reported_usage("hermes", stdout) is None
+    assert _reported_usage("claude-code", "not json") is None

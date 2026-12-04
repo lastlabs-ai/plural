@@ -57,7 +57,8 @@ The Python `Job` does the same thing and can compare several Agents in one run.
 Given a `benchmark` and two Agents, `careful` and `concise`:
 
 ```python
-from plural import Client, Job, RetryPolicy
+from plural import Client, Job
+from plural.jobs import RetryPolicy
 
 job = Job(
     benchmark,

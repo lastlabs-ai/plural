@@ -24,8 +24,8 @@ from plural.harness.native_runner import CREDIT_PAUSE_VARIABLE, DEFAULT_CREDIT_P
 from plural.sandbox.models import SandboxLifetime, SandboxRequirements, SandboxSummary
 
 if TYPE_CHECKING:
+    from plural.hosted import Client
     from plural.sandbox.daytona import DaytonaSandboxAdapter
-    from plural.studio import Studio
 
 CREATE_TIMEOUT_SECONDS = 600.0
 EXEC_GRACE_SECONDS = 60.0
@@ -34,8 +34,8 @@ CREDIT_POLL_SECONDS = 30.0
 
 
 class _HostedSandbox:
-    def __init__(self, studio: Studio, record: Mapping[str, Any]) -> None:
-        self._studio = studio
+    def __init__(self, client: Client, record: Mapping[str, Any]) -> None:
+        self._client = client
         self._id = str(record["id"])
         self._image = record.get("image_identity")
         stop = record.get("stop_after_seconds")
@@ -66,7 +66,7 @@ class _HostedSandbox:
 
     async def upload_file(self, data: bytes, path: str) -> None:
         await asyncio.to_thread(
-            self._studio.request,
+            self._client.request,
             "PUT",
             f"{self.path}/files",
             params={"path": path},
@@ -76,7 +76,7 @@ class _HostedSandbox:
 
     async def download_file(self, path: str) -> bytes:
         return await asyncio.to_thread(
-            self._studio.request_bytes, "GET", f"{self.path}/files", params={"path": path}
+            self._client.request_bytes, "GET", f"{self.path}/files", params={"path": path}
         )
 
     async def exec(
@@ -89,7 +89,7 @@ class _HostedSandbox:
         user: str | None = None,
     ) -> tuple[int, str, str]:
         result = await asyncio.to_thread(
-            self._studio.request,
+            self._client.request,
             "POST",
             f"{self.path}/exec",
             json={
@@ -123,7 +123,7 @@ class HostedDaytonaAdapter:
     """Start Daytona sandboxes through Plural for one project Runtime.
 
     Args:
-        studio: Hosted API client for the Runtime's project.
+        client: Hosted API client for the Runtime's project.
         runtime: The project Runtime's slug or id. Its settings, not the
             client's, decide the region, and its account pays.
         detached_job_id: The recorded Job a detached run's sandbox runs. The
@@ -131,8 +131,8 @@ class HostedDaytonaAdapter:
             idle while that Job runs.
     """
 
-    def __init__(self, studio: Studio, *, runtime: str, detached_job_id: str | None = None) -> None:
-        self._studio = studio
+    def __init__(self, client: Client, *, runtime: str, detached_job_id: str | None = None) -> None:
+        self._client = client
         self._runtime = runtime
         self._detached_job_id = detached_job_id
 
@@ -143,7 +143,7 @@ class HostedDaytonaAdapter:
     async def list(self, labels: Mapping[str, str]) -> tuple[SandboxSummary, ...]:
         """Your running sandboxes in this project that carry every label given."""
         records = await asyncio.to_thread(
-            self._studio.request,
+            self._client.request,
             "GET",
             "/compute/sandboxes",
             params={"label": [f"{key}={value}" for key, value in labels.items()]},
@@ -166,7 +166,7 @@ class HostedDaytonaAdapter:
         while True:
             try:
                 record = await asyncio.to_thread(
-                    self._studio.request,
+                    self._client.request,
                     "POST",
                     "/compute/sandboxes",
                     json={
@@ -189,7 +189,7 @@ class HostedDaytonaAdapter:
                 wait = min(CREDIT_POLL_SECONDS, budget - waited)
                 await asyncio.sleep(wait)
                 waited += wait
-        return cast("DaytonaSandboxAdapter", _HostedSandbox(self._studio, record))
+        return cast("DaytonaSandboxAdapter", _HostedSandbox(self._client, record))
 
     async def get(self, sandbox_id: str) -> DaytonaSandboxAdapter:
         """Reach a sandbox this project started, such as a detached run's.
@@ -198,21 +198,21 @@ class HostedDaytonaAdapter:
             PluralError: When it has ended.
         """
         record = await asyncio.to_thread(
-            self._studio.request, "GET", f"/compute/sandboxes/{quote(sandbox_id)}"
+            self._client.request, "GET", f"/compute/sandboxes/{quote(sandbox_id)}"
         )
         if record.get("status") != "running":
             reason = record.get("end_reason") or record.get("status")
             raise PluralError(f"Sandbox {sandbox_id} has ended ({reason}).")
-        return cast("DaytonaSandboxAdapter", _HostedSandbox(self._studio, record))
+        return cast("DaytonaSandboxAdapter", _HostedSandbox(self._client, record))
 
     async def delete(self, sandbox: DaytonaSandboxAdapter) -> None:
         hosted = cast(_HostedSandbox, sandbox)
-        await asyncio.to_thread(self._studio.request, "DELETE", hosted.path)
+        await asyncio.to_thread(self._client.request, "DELETE", hosted.path)
 
     async def delete_by_id(self, sandbox_id: str) -> None:
         """End a sandbox this project started, by id."""
         await asyncio.to_thread(
-            self._studio.request, "DELETE", f"/compute/sandboxes/{quote(sandbox_id)}"
+            self._client.request, "DELETE", f"/compute/sandboxes/{quote(sandbox_id)}"
         )
 
     async def close(self) -> None:

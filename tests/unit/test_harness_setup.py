@@ -110,7 +110,7 @@ def _request() -> HarnessRunRequest:
 
 async def test_setup_runs_as_root_then_harness_as_default_user() -> None:
     provider = RecordingProvider()
-    package = resolve_builtin_package("hermes", {"version": "0.19.0"})
+    package = resolve_builtin_package("codex", {"version": "0.153.2"})
     await HarnessRunner(provider).run(
         SandboxHandle(sandbox_id="box", provider="docker"),
         package.definition,
@@ -121,7 +121,7 @@ async def test_setup_runs_as_root_then_harness_as_default_user() -> None:
     assert provider.requests[0].env["PLURAL_RUNTIME_PROVIDER"] == "docker"
     assert provider.requests[-1].user is None
     assert provider.requests[-1].command[2] == "plural.harness.class_runner"
-    assert provider.requests[-1].command[-1].endswith(":HermesHarness")
+    assert provider.requests[-1].command[-1].endswith(":CodexHarness")
     assert "/workspace/harness/.plural/tools/bin" in provider.requests[-1].env["PATH"]
 
 
@@ -148,9 +148,9 @@ async def test_setup_failure_is_clear() -> None:
 def test_local_installer_skips_when_binary_exists(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    hermes = tmp_path / "hermes"
-    hermes.write_text("#!/bin/sh\necho 'Hermes Agent v0.19.0'\n")
-    hermes.chmod(0o755)
+    codex = tmp_path / "codex"
+    codex.write_text("#!/bin/sh\necho 'codex-cli 0.153.2'\n")
+    codex.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("PLURAL_RUNTIME_PROVIDER", "local")
     monkeypatch.setenv("PLURAL_TOOLS_PREFIX", str(tmp_path / "tools"))
@@ -158,14 +158,14 @@ def test_local_installer_skips_when_binary_exists(
     def refuse(*args: object) -> None:
         raise AssertionError(f"installed {args[0]}")
 
-    monkeypatch.setattr("plural.harness.install._install_pip", refuse)
-    install_main(["hermes", "0.19.0"])
+    monkeypatch.setattr("plural.harness.install._install_npm", refuse)
+    install_main(["codex", "0.153.2"])
 
 
 async def test_builtin_setup_contract_for_each_vendor_and_provider() -> None:
     request = _request()
     for provider_name in ("local", "docker"):
-        for name in ("hermes", "claude-code", "codex"):
+        for name in ("claude-code", "codex"):
             provider = RecordingProvider()
             provider.name = provider_name
             package = resolve_builtin_package(name, {})
@@ -198,33 +198,11 @@ def test_a_remote_installer_installs_system_wide_and_leaves_the_workspace_alone(
     monkeypatch.setenv("PLURAL_RUNTIME_PROVIDER", "docker")
     monkeypatch.setenv("PLURAL_TOOLS_PREFIX", str(tmp_path / "tools"))
     monkeypatch.setattr("plural.harness.install._run", ran.append)
-    found = iter([None, "/usr/local/bin/hermes"])
-    monkeypatch.setattr("plural.harness.install.shutil.which", lambda _name: next(found))
-    install_main(["hermes", "0.19.0"])
+    found = iter([None, "/usr/local/bin/codex"])
+    monkeypatch.setattr(
+        "plural.harness.install.shutil.which",
+        lambda name: "/usr/bin/npm" if name == "npm" else next(found),
+    )
+    install_main(["codex", "0.153.2"])
     assert ran and "--prefix" not in ran[0]
     assert not (tmp_path / "tools").exists()
-
-
-def test_a_local_pip_cli_gets_its_own_environment_and_a_link_on_path(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    ran: list[tuple[str, ...]] = []
-    tools = tmp_path / "tools"
-    venv = tools / "venvs" / "hermes-agent"
-
-    def run(command: tuple[str, ...]) -> None:
-        ran.append(command)
-        if command[1:3] == ("-m", "venv"):
-            (venv / "bin").mkdir(parents=True)
-            (venv / "bin" / "python").touch()
-            (venv / "bin" / "hermes").touch()
-
-    monkeypatch.setenv("PLURAL_RUNTIME_PROVIDER", "local")
-    monkeypatch.setenv("PLURAL_TOOLS_PREFIX", str(tools))
-    monkeypatch.setattr("plural.harness.install._run", run)
-    found = iter([None, str(tools / "bin" / "hermes")])
-    monkeypatch.setattr("plural.harness.install.shutil.which", lambda _name: next(found))
-    install_main(["hermes", "0.19.0"])
-    assert ran[0][1:] == ("-m", "venv", str(venv))
-    assert ran[1][0] == str(venv / "bin" / "python") and ran[1][-1] == "hermes-agent==0.19.0"
-    assert (tools / "bin" / "hermes").resolve() == (venv / "bin" / "hermes").resolve()

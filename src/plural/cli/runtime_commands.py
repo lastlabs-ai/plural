@@ -28,18 +28,18 @@ from plural.cli.common import (
     heading,
     muted,
     note,
-    project_studio,
+    project_client,
     rows,
     session,
     signed_in,
     success,
     workspace,
 )
+from plural.hosted import Client
 from plural.project import ProjectError, Workspace
 from plural.project.layout import ENVIRONMENT
 from plural.project.runtimes import use_runtime
 from plural.sandbox.catalog import RUNTIME_PROVIDERS
-from plural.studio import Studio
 
 if TYPE_CHECKING:
     from plural.sandbox.conformance import ConformanceReport
@@ -103,16 +103,16 @@ def _interactive(no_input: bool) -> bool:
     return not no_input and sys.stdin.isatty()
 
 
-def _account_studio() -> Studio:
+def _account_client() -> Client:
     """Hosted access to the account that owns the current project, or the scoped account."""
     current = signed_in(session())
     space = _workspace_or_none()
     if space is not None and space.project.read_binding() is not None:
-        return project_studio(space, current)[0].with_project(None)
-    return current.studio(project=False)
+        return project_client(space, current)[0].with_project(None)
+    return current.client(project=False)
 
 
-def _project_studio() -> tuple[Studio, str]:
+def _project_client() -> tuple[Client, str]:
     """Hosted access to the current project: the bound directory, else the scoped project.
 
     Raises:
@@ -121,8 +121,8 @@ def _project_studio() -> tuple[Studio, str]:
     current = signed_in(session())
     space = _workspace_or_none()
     if space is not None and space.project.read_binding() is not None:
-        studio, binding = project_studio(space, current)
-        return studio, binding.project_slug
+        client, binding = project_client(space, current)
+        return client, binding.project_slug
     selected = current.project_slug or current.project
     if space is not None and selected and selected != space.project.name:
         name = space.project.name
@@ -132,7 +132,7 @@ def _project_studio() -> tuple[Studio, str]:
             f"to register it, or run this outside the directory to use {selected!r}."
         )
     if selected:
-        return current.studio(), selected
+        return current.client(), selected
     raise ProjectError(
         "No project selected. Run this inside a project directory bound to a hosted "
         "project, or select one with `plural auth scope --project <slug>`."
@@ -488,8 +488,8 @@ def provider_command(
 @handled
 def list_command(as_json: bool = JSON_OPTION) -> None:
     """List the current project's Runtimes."""
-    studio, project = _project_studio()
-    items = studio.runtimes.list()
+    client, project = _project_client()
+    items = client.runtimes.list()
 
     def text() -> None:
         if not items:
@@ -528,11 +528,11 @@ def show_command(
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Show one project Runtime and the settings Environments copy from it."""
-    studio, _ = _project_studio()
-    item = studio.runtimes.get(runtime)
+    client, _ = _project_client()
+    item = client.runtimes.get(runtime)
 
     def text() -> None:
-        spec = _provider(studio.runtimes.providers(), item["provider"])
+        spec = _provider(client.runtimes.providers(), item["provider"])
         heading(f"{item['name']} ({item['slug']})")
         if item["description"]:
             typer.echo(item["description"])
@@ -587,11 +587,11 @@ def create_command(
     """
     if template and provider:
         fail("Choose --template or --provider, not both.")
-    studio, project = _project_studio()
+    client, project = _project_client()
     interactive = _interactive(no_input)
-    providers = studio.runtimes.providers()
-    policy = studio.runtimes.policy()
-    templates = [item for item in studio.runtimes.templates() if item["status"] == "active"]
+    providers = client.runtimes.providers()
+    policy = client.runtimes.policy()
+    templates = [item for item in client.runtimes.templates() if item["status"] == "active"]
     if interactive and not name:
         name = typer.prompt("Name this Runtime").strip()
     if not name:
@@ -620,7 +620,7 @@ def create_command(
     if template:
         chosen_template = next(
             (item for item in templates if template in {item["slug"], item["id"]}), None
-        ) or studio.runtimes.template(template)
+        ) or client.runtimes.template(template)
         provider = chosen_template["provider"]
     assert provider is not None
     spec = _usable(providers, provider)
@@ -654,7 +654,7 @@ def create_command(
         payload["template_id"] = chosen_template["id"]
     else:
         payload["provider"] = provider
-    item = studio.runtimes.create(payload)
+    item = client.runtimes.create(payload)
 
     def text() -> None:
         origin = f"from template {chosen_template['slug']}" if chosen_template else "custom"
@@ -698,9 +698,9 @@ def edit_command(
     Environments keep the settings they copied. Run `plural runtime use` again
     to update them.
     """
-    studio, _ = _project_studio()
-    item = studio.runtimes.get(runtime)
-    spec = _provider(studio.runtimes.providers(), item["provider"])
+    client, _ = _project_client()
+    item = client.runtimes.get(runtime)
+    spec = _provider(client.runtimes.providers(), item["provider"])
     overrides = dict(item["overrides"])
     for key in unset or []:
         overrides.pop(key, None)
@@ -732,7 +732,7 @@ def edit_command(
         payload["name"] = name
     if description is not None:
         payload["description"] = description
-    updated = studio.runtimes.update(item["slug"], payload)
+    updated = client.runtimes.update(item["slug"], payload)
 
     def text() -> None:
         success(f"Updated Runtime {updated['slug']}.")
@@ -753,8 +753,8 @@ def delete_command(
     yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
 ) -> None:
     """Delete a project Runtime and its saved credentials."""
-    studio, project = _project_studio()
-    item = studio.runtimes.get(runtime)
+    client, project = _project_client()
+    item = client.runtimes.get(runtime)
     if not yes:
         usage = (
             f" {counted(item['environment_count'], 'Environment')} "
@@ -764,7 +764,7 @@ def delete_command(
             else ""
         )
         typer.confirm(f"Delete Runtime {item['slug']} from {project}?{usage}", abort=True)
-    studio.runtimes.delete(item["slug"])
+    client.runtimes.delete(item["slug"])
     success(f"Deleted Runtime {item['slug']}.")
 
 
@@ -781,8 +781,8 @@ def use_command(
     """Run Environments on a project Runtime by copying its settings into environment.yaml."""
     space = workspace()
     current: Session = signed_in(session())
-    studio, _ = project_studio(space, current)
-    item = studio.runtimes.get(runtime)
+    client, _ = project_client(space, current)
+    item = client.runtimes.get(runtime)
     if item.get("environment_runtime") is None:
         fail(
             f"Runtime {item['slug']}'s settings no longer validate against its template. "
@@ -817,7 +817,7 @@ def use_command(
 @handled
 def template_list(as_json: bool = JSON_OPTION) -> None:
     """List the account's Runtime templates."""
-    items = _account_studio().runtimes.templates()
+    items = _account_client().runtimes.templates()
 
     def text() -> None:
         if not items:
@@ -850,11 +850,11 @@ def template_show(
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Show one Runtime template."""
-    studio = _account_studio()
-    item = studio.runtimes.template(template)
+    client = _account_client()
+    item = client.runtimes.template(template)
 
     def text() -> None:
-        spec = _provider(studio.runtimes.providers(), item["provider"])
+        spec = _provider(client.runtimes.providers(), item["provider"])
         heading(f"{item['name']} ({item['slug']})")
         if item["description"]:
             typer.echo(item["description"])
@@ -902,10 +902,10 @@ def template_create(
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Add a Runtime template to the account. Organization owners and admins only."""
-    studio = _account_studio()
+    client = _account_client()
     interactive = _interactive(no_input)
-    providers = studio.runtimes.providers()
-    policy = studio.runtimes.policy()
+    providers = client.runtimes.providers()
+    policy = client.runtimes.policy()
     if not policy["can_manage"]:
         fail("Only organization owners and admins can manage Runtime templates.")
     if interactive and not name:
@@ -958,7 +958,7 @@ def template_create(
     }
     if mode is not None:
         payload["credential_mode"] = mode
-    item = studio.runtimes.create_template(payload)
+    item = client.runtimes.create_template(payload)
 
     def text() -> None:
         success(f"Created Runtime template {item['slug']} ({spec['name']}).")
@@ -991,9 +991,9 @@ def template_edit(
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Change a Runtime template. Project Runtimes made from it follow the change."""
-    studio = _account_studio()
-    item = studio.runtimes.template(template)
-    spec = _provider(studio.runtimes.providers(), item["provider"])
+    client = _account_client()
+    item = client.runtimes.template(template)
+    spec = _provider(client.runtimes.providers(), item["provider"])
     values = dict(item["settings"])
     for key in unset or []:
         values.pop(key, None)
@@ -1014,7 +1014,7 @@ def template_edit(
         payload["name"] = name
     if description is not None:
         payload["description"] = description
-    updated = studio.runtimes.update_template(item["slug"], payload)
+    updated = client.runtimes.update_template(item["slug"], payload)
     emit(
         updated,
         as_json=as_json,
@@ -1023,8 +1023,8 @@ def template_edit(
 
 
 def _set_template_status(template: str, status: str, as_json: bool) -> None:
-    studio = _account_studio()
-    updated = studio.runtimes.update_template(template, {"status": status})
+    client = _account_client()
+    updated = client.runtimes.update_template(template, {"status": status})
     message = (
         f"Disabled Runtime template {updated['slug']}. New project Runtimes cannot use it, "
         "and Jobs on Runtimes made from it are refused."
@@ -1059,11 +1059,11 @@ def template_delete(
     yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
 ) -> None:
     """Delete a template and its credentials. Refused while project Runtimes use it."""
-    studio = _account_studio()
-    item = studio.runtimes.template(template)
+    client = _account_client()
+    item = client.runtimes.template(template)
     if not yes:
         typer.confirm(f"Delete Runtime template {item['slug']} and its credentials?", abort=True)
-    studio.runtimes.delete_template(item["slug"])
+    client.runtimes.delete_template(item["slug"])
     success(f"Deleted Runtime template {item['slug']}.")
 
 
@@ -1091,7 +1091,7 @@ def policy_show(ctx: typer.Context, as_json: bool = JSON_OPTION) -> None:
     """Show the account's Runtime policy."""
     if ctx.invoked_subcommand is not None:
         return
-    policy = _account_studio().runtimes.policy()
+    policy = _account_client().runtimes.policy()
     emit(policy, as_json=as_json, text=lambda: _print_policy(policy))
 
 
@@ -1113,7 +1113,7 @@ def policy_set(
     normalized = mode.replace("-", "_")
     if normalized not in {"open", "templates_only"}:
         fail("--mode must be open or templates-only.")
-    policy = _account_studio().runtimes.set_policy(
+    policy = _account_client().runtimes.set_policy(
         mode=normalized, allowed_providers=list(allow) if allow else None
     )
 
@@ -1143,8 +1143,8 @@ def _relayed_daytona(ref: str) -> Any:
     from plural.sandbox.daytona import DaytonaProvider
     from plural.sandbox.hosted_daytona import HostedDaytonaAdapter
 
-    studio, _ = _project_studio()
-    return DaytonaProvider(adapter=HostedDaytonaAdapter(studio, runtime=ref))
+    client, _ = _project_client()
+    return DaytonaProvider(adapter=HostedDaytonaAdapter(client, runtime=ref))
 
 
 def _expected_tier(name: str, report: Any) -> tuple[str, str]:
@@ -1287,7 +1287,7 @@ def _share_report(report: ConformanceReport) -> None:
         if current.token is None:
             return
         payload = json.loads(report.model_dump_json())
-        current.studio(project=False).runtimes.record_conformance(payload)
+        current.client(project=False).runtimes.record_conformance(payload)
     except Exception:  # noqa: BLE001 - sharing is a convenience; the cache is what counts
         return
 

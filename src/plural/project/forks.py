@@ -27,6 +27,7 @@ from plural.checkpoints import (
     save_checkpoint,
 )
 from plural.harness.episode import EPISODE_FILE
+from plural.hosted import Client
 from plural.jobs import (
     BenchmarkJobSource,
     ForkChange,
@@ -56,7 +57,6 @@ from plural.project.runs import (
 from plural.project.sync import hosted_list, hosted_resource
 from plural.project.versions import version_workspace
 from plural.stats import ForkComparison, compare_fork, seed_for
-from plural.studio import Studio
 from plural.tasks import TaskDefinition
 
 
@@ -104,13 +104,13 @@ class TrialSource:
 
 
 def local_trial_id(
-    workspace: Workspace, trial_id: str, studio: Callable[[], Studio] | None = None
+    workspace: Workspace, trial_id: str, client: Callable[[], Client] | None = None
 ) -> str:
     """The local Trial ``trial_id`` names: itself, or the run a hosted Trial recorded.
 
     A hosted Trial is found among the local Jobs recorded as its Job, by its
     Task's name, its Agent's definition hash, and its attempt, the same match
-    ``--record`` publishes by. ``studio`` is called only when no local Trial
+    ``--record`` publishes by. ``client`` is called only when no local Trial
     has the id.
 
     Returns:
@@ -123,9 +123,9 @@ def local_trial_id(
         find_local_trial(workspace, trial_id)
         return trial_id
     except ProjectError:
-        if studio is None or trial_id.startswith("trl_"):
+        if client is None or trial_id.startswith("trl_"):
             raise
-    hosted = studio().trials.get(trial_id)
+    hosted = client().trials.get(trial_id)
     given = hosted.get("pins")
     pins: dict[str, Any] = given if isinstance(given, dict) else {}
     named = pins.get("task")
@@ -202,7 +202,7 @@ _CHECKPOINT_RECORDS = frozenset(
 
 def hosted_trial_source(
     workspace: Workspace,
-    studio: Studio,
+    client: Client,
     binding: ProjectBinding,
     trial_id: str,
     *,
@@ -218,7 +218,7 @@ def hosted_trial_source(
 
     Args:
         workspace: The project folder the command runs in.
-        studio: The hosted project.
+        client: The hosted project.
         binding: The folder's link to the hosted project.
         trial_id: The hosted Trial's id.
         carry: Working-copy resources the fork also uses, such as the Agents
@@ -231,7 +231,7 @@ def hosted_trial_source(
         ProjectError: When the Trial is held out, has no step records, or ran
             revisions the hosted project no longer holds.
     """
-    hosted = studio.trials.get(trial_id)
+    hosted = client.trials.get(trial_id)
     if hosted.get("heldout"):
         raise ProjectError(
             f"Trial {trial_id} ran a held-out Task, so it can't be forked: held-out "
@@ -248,12 +248,12 @@ def hosted_trial_source(
     seat_refs: list[ResourceRef] = []
     for item in played:
         ref, revision = _hosted_agent(
-            studio, str(item.get("agent_revision_id") or ""), str(item.get("agent_name") or "")
+            client, str(item.get("agent_revision_id") or ""), str(item.get("agent_name") or "")
         )
         versions[ref] = revision.content_hash
         seat_refs.append(ref)
     shadow = version_workspace(
-        workspace, studio, binding, versions, carry=[ref for ref in carry if ref not in versions]
+        workspace, client, binding, versions, carry=[ref for ref in carry if ref not in versions]
     )
     task = shadow.load(task_ref).value
     party = [shadow.load(ref).value for ref in seat_refs]
@@ -291,8 +291,8 @@ def hosted_trial_source(
             "can't be rebuilt here."
         )
     directory = workspace.project.state_dir / HOSTED_TRIALS / trial_id
-    _download_records(studio, trial_id, str(hosted.get("execution_id") or ""), directory)
-    gates = studio.trials.metrics(trial_id)
+    _download_records(client, trial_id, str(hosted.get("execution_id") or ""), directory)
+    gates = client.trials.metrics(trial_id)
     score = hosted.get("score")
     passed = gates.get("passed")
     source = TrialSource(
@@ -313,7 +313,7 @@ def hosted_trial_source(
     return shadow, source
 
 
-def _hosted_agent(studio: Studio, revision_id: str, title: str) -> tuple[ResourceRef, Any]:
+def _hosted_agent(client: Client, revision_id: str, title: str) -> tuple[ResourceRef, Any]:
     """The hosted Agent that holds ``revision_id``, and that revision.
 
     Hosted Trials name an Agent by revision and title, so the Agent whose
@@ -325,24 +325,24 @@ def _hosted_agent(studio: Studio, revision_id: str, title: str) -> tuple[Resourc
     Raises:
         ProjectError: When no hosted Agent holds the revision.
     """
-    parents = hosted_list(studio, AGENT)
+    parents = hosted_list(client, AGENT)
     parents.sort(key=lambda item: title not in {item.get("title"), item.get("name")})
     for parent in parents:
         ref = ResourceRef(AGENT.name, str(parent.get("slug") or parent.get("name") or ""))
-        _parent, revisions = hosted_resource(studio, ref)
+        _parent, revisions = hosted_resource(client, ref)
         for revision in revisions:
             if revision.revision_id == revision_id:
                 return ref, revision
     raise ProjectError(f"No hosted Agent holds revision {revision_id}, which the Trial ran.")
 
 
-def _download_records(studio: Studio, trial_id: str, execution_id: str, directory: Path) -> None:
+def _download_records(client: Client, trial_id: str, execution_id: str, directory: Path) -> None:
     """Download what a checkpoint is built from: one execution's step, State and workspace files.
 
     Raises:
         ProjectError: When the execution recorded no steps.
     """
-    listing = studio.trials.artifacts(trial_id)
+    listing = client.trials.artifacts(trial_id)
     wanted = {
         str(item["path"]): str(item["id"])
         for group in ("records", "outputs")
@@ -361,7 +361,7 @@ def _download_records(studio: Studio, trial_id: str, execution_id: str, director
         shutil.rmtree(artifacts)
     artifacts.mkdir(parents=True)
     for name, artifact_id in wanted.items():
-        (artifacts / name).write_bytes(studio.trials.artifact(artifact_id))
+        (artifacts / name).write_bytes(client.trials.artifact(artifact_id))
 
 
 def trial_checkpoint(
@@ -511,7 +511,7 @@ class ForkRequest:
     """How many forks run at once; by default, as many as the original Job ran."""
 
 
-def hosted_trial_id(workspace: Workspace, studio: Studio, trial_id: str) -> str | None:
+def hosted_trial_id(workspace: Workspace, client: Client, trial_id: str) -> str | None:
     """The hosted id of a local Trial its Job was recorded as, or ``None``.
 
     Returns:
@@ -522,7 +522,7 @@ def hosted_trial_id(workspace: Workspace, studio: Studio, trial_id: str) -> str 
     hosted_job = record.get("hosted_job_id")
     if not hosted_job:
         return None
-    for item in studio.jobs.trials(str(hosted_job)):
+    for item in client.jobs.trials(str(hosted_job)):
         given = item.get("pins")
         pins: dict[str, Any] = given if isinstance(given, dict) else {}
         named = pins.get("task")

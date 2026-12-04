@@ -28,10 +28,8 @@ from plural.harness.interface import (
 def main() -> None:
     """Compatibility entry point for direct vendor adapter execution."""
     if len(sys.argv) != 2:
-        raise SystemExit("usage: vendor_adapter.py {claude-code|codex|hermes}")
+        raise SystemExit("usage: vendor_adapter.py {claude-code|codex}")
     vendor = sys.argv[1]
-    if vendor == "hermes-agent":
-        vendor = "hermes"
     request = json.loads(sys.stdin.readline())
     task_payload = request.get("task") or {}
     agent_payload = request.get("agent") or {}
@@ -74,10 +72,6 @@ def main() -> None:
         ),
         flush=True,
     )
-
-
-HERMES_USAGE = Path(".plural/hermes-usage.json")
-"""Where Hermes reports its usage, beside the adapter and outside the Agent's workspace."""
 
 
 def run_vendor(
@@ -133,7 +127,6 @@ def run_vendor(
         detail = "\n".join(part.strip() for part in output if part.strip())
         raise SystemExit(f"{vendor} exited with code {completed.returncode}: {detail[-1500:]}")
     response = _response(vendor, completed.stdout)
-    usage = _hermes_usage() if vendor == "hermes" else None
     reported = _reported_usage(vendor, completed.stdout)
     return HarnessResult(
         response=response,
@@ -148,7 +141,6 @@ def run_vendor(
                 "model": model,
                 "stdout": completed.stdout,
                 "stderr": completed.stderr,
-                **({"usage": usage} if usage is not None else {}),
             },
         ),
         logs=tuple(item for item in (completed.stderr or "", completed.stdout or "") if item),
@@ -634,32 +626,7 @@ def _command(
                 extra.extend(["-c", f"model_providers.plural.{field}={json.dumps(value)}"])
         # The Runtime workspace is never a git repository Codex has been told to trust.
         return ("codex", "exec", "--json", "--skip-git-repo-check", *model_args, *extra, prompt)
-    if vendor == "hermes":
-        # A named custom provider: with "auto" and a vendor/model name, Hermes calls
-        # OpenRouter itself. Its own config, rules and memory never apply.
-        return (
-            "hermes",
-            "-z",
-            prompt,
-            *model_args,
-            "--provider",
-            "custom",
-            "--usage-file",
-            str(HERMES_USAGE.resolve()),
-            "--yolo",
-            "--ignore-user-config",
-            "--ignore-rules",
-        )
     raise SystemExit(f"unknown vendor adapter {vendor!r}")
-
-
-def _hermes_usage() -> dict[str, Any] | None:
-    """The usage report Hermes wrote: its model calls, tokens, and the provider it used."""
-    try:
-        value = json.loads(HERMES_USAGE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return value if isinstance(value, dict) else None
 
 
 ENVIRONMENT_SERVER = "environment"
@@ -667,12 +634,6 @@ ENVIRONMENT_SERVER = "environment"
 part of every tool name the model sees, so it says nothing about Plural."""
 _ENVIRONMENT_TOOLS = (f"mcp__{ENVIRONMENT_SERVER}__", "mcp__plural-environment__")
 _NO_SUCH_TOOL = "No such tool available"
-
-
-def _hermes_home() -> Path:
-    folder = Path(".plural/hermes").resolve()
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
 
 
 def _codex_mcp_args(mcp_config: Path) -> list[str]:
@@ -757,7 +718,6 @@ def _write_config(vendor: str, config: Any, *, root: Path | None = None) -> None
     names = {
         "claude-code": base / ".claude.json",
         "codex": base / ".codex/config.json",
-        "hermes": base / ".hermes/config.json",
     }
     path = names.get(vendor)
     if path is None:
@@ -796,12 +756,7 @@ def _map_credentials(vendor: str, deadline: float) -> None:
         os.environ["OPENAI_API_KEY"] = key or "plural"
         os.environ["PLURAL_CODEX_BASE_URL"] = _start_responses_bridge(deadline)
         return
-    # Hermes: its own home, and the bridge as its only endpoint. The bridge holds the
-    # key, so no provider variable Hermes might send elsewhere carries it.
-    os.environ["HERMES_HOME"] = str(_hermes_home())
-    os.environ["CUSTOM_BASE_URL"] = _start_responses_bridge(deadline)
-    for name in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"):
-        os.environ.pop(name, None)
+    raise SystemExit(f"unknown vendor adapter {vendor!r}")
 
 
 def _reported_usage(vendor: str, stdout: str) -> dict[str, Any] | None:

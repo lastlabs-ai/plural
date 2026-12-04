@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from plural import Agent, Environment, Job, Party, Runtime, Task
+from plural import Agent, Environment, Job, Runtime, Task
+from plural.environments import Party
 from plural.execution import JobStore
 from plural.verifiers import DeterministicVerifier, Episode, VerifierOutput
 

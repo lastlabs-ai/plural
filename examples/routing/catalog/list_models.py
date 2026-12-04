@@ -6,7 +6,7 @@ uv run python examples/routing/catalog/list_models.py --provider openai
 
 import argparse
 
-from plural import ModelCatalog
+from plural.catalog import ModelCatalog
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--provider", help="Filter by provider, e.g. openai")

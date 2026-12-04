@@ -29,7 +29,7 @@ Most of the time you don't need to choose. There are three options:
 
 - **Plural's native loop**, used when you pick nothing. Good for comparing models
   fairly, because every model plays the same way.
-- **A built-in Harness** by name: `hermes`, `claude-code`, or `codex`. These are
+- **A built-in Harness** by name: `claude-code` or `codex`. These are
   well-known agent tools that Plural installs for you.
 - **Your own Harness**, a small Python class, when you need a loop of your own.
 
@@ -62,7 +62,7 @@ otherwise. Use this to compare models under the same way of playing.
 
 ## Attach a built-in Harness
 
-Hermes, Claude Code, and Codex attach by name:
+Claude Code and Codex attach by name:
 
 ```python
 from plural import Agent
@@ -77,11 +77,6 @@ codex = Agent(
     model="openai/gpt-5.6-luna",
     harness="codex",
     harness_config={"sandbox": "workspace-write"},
-)
-
-hermes = Agent(
-    model="openai/gpt-5.6-luna",
-    harness="hermes",
 )
 ```
 
@@ -133,8 +128,6 @@ Codex (`codex`, pinned to 0.153.2, OpenAI models only) also accepts:
 | `reasoning_effort` | string | `low`, `medium`, `high` |
 | `sandbox` | string | `read-only`, `workspace-write`, `danger-full-access` |
 
-Hermes (`hermes`, pinned to 0.19.0, any model) accepts only the shared keys.
-
 A full example:
 
 ```yaml
@@ -173,7 +166,7 @@ Runtime. Setup happens in the fresh Runtime, not on your laptop.
    Harness. A custom Harness lists the names it reads in `secrets`, and the Agent
    requires that subset.
 4. Environment actions are offered to the tool as tools, through an MCP server Plural
-   starts, except to Hermes, which works only in the workspace for now. Claude Code is
+   starts. Claude Code is
    allowed to call them and Codex has them approved, since neither can ask anyone
    during a Trial.
 5. `PLURAL_STOP_SECONDS` is how many seconds the Harness has before it is killed. A
@@ -181,12 +174,9 @@ Runtime. Setup happens in the fresh Runtime, not on your laptop.
    killed fails with the stop reason `harness_timeout`.
 6. Claude Code and Codex each talk to a local compatibility service that forwards
    their requests, tool calls included, to the Job's OpenAI-compatible model gateway:
-   Claude Code's Messages requests, Codex's Responses requests, and Hermes's chat
-   completions, which Hermes sends as a custom provider. Codex runs with its own
-   `CODEX_HOME`, Claude Code with its own configuration folder, and Hermes with its
-   own `HERMES_HOME` and without its rules files, so none uses a login, provider key,
-   or settings from the machine it runs on. Hermes's own usage report, its model
-   calls and tokens, is kept in the Trial's `trajectory.jsonl`. Claude Code's prompt
+   Claude Code's Messages requests and Codex's Responses requests. Codex runs with its
+   own `CODEX_HOME` and Claude Code with its own configuration folder, so neither uses
+   a login, provider key, or settings from the machine it runs on. Claude Code's prompt
    cache breakpoints reach Anthropic, so its system prompt and tools are read from the
    cache after the first call and billed at the cache rate.
 7. Claude Code asks before it edits a file, and Codex runs read-only, unless the Agent

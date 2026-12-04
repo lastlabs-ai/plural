@@ -7,7 +7,7 @@ from plural.errors import PluralError
 from plural.sandbox.hosted_daytona import _HostedSandbox
 
 
-class _Studio:
+class _Client:
     def __init__(self, result: dict[str, Any]) -> None:
         self.result = result
 
@@ -16,7 +16,7 @@ class _Studio:
 
 
 def _exec(result: dict[str, Any]) -> tuple[int, str, str]:
-    sandbox = _HostedSandbox(_Studio(result), {"id": "sbx"})  # type: ignore[arg-type]
+    sandbox = _HostedSandbox(_Client(result), {"id": "sbx"})  # type: ignore[arg-type]
     return asyncio.run(sandbox.exec(("ls",), cwd="/workspace", env={}, timeout=10))
 
 

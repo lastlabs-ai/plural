@@ -10,7 +10,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from pydantic import (
-    AliasChoices,
     Field,
     SerializerFunctionWrapHandler,
     field_validator,
@@ -18,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from plural._deprecation import renamed_attribute, renamed_keys
+from plural._renamed import refuse_renamed_keys, renamed_attribute
 from plural.apps.definition import (
     AppDefinition,
     ExposedAction,
@@ -288,12 +287,10 @@ class EnvironmentRuntime(FrozenModel):
     )
     allowed_hosts: tuple[str, ...] = Field(
         default=(),
-        validation_alias=AliasChoices("allowed_hosts", "network_allowlist"),
         description="Hosts the Runtime may reach when network is 'allowlist'.",
     )
     compute: ResourceRequirements = Field(
         default_factory=ResourceRequirements,
-        validation_alias=AliasChoices("compute", "resources"),
         description="CPU, memory, storage, and process limits for the Runtime.",
     )
     packages: RuntimePackages = Field(
@@ -313,7 +310,6 @@ class EnvironmentRuntime(FrozenModel):
     build_timeout_seconds: float = Field(
         default=600,
         gt=0,
-        validation_alias=AliasChoices("build_timeout_seconds", "build_timeout_sec"),
     )
     allow_unsafe_local: bool = False
 
@@ -326,7 +322,7 @@ class EnvironmentRuntime(FrozenModel):
     def _convenience_resources(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
-        payload = dict(renamed_keys(value, RUNTIME_RENAMES, "Runtime"))
+        payload = dict(refuse_renamed_keys(value, RUNTIME_RENAMES, "Runtime"))
         compute = dict(payload.get("compute") or {})
         for source, target in (
             ("cpus", "cpu"),
