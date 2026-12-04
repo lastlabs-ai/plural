@@ -299,7 +299,7 @@ def verifier_apply(
             if item.verifier == verifier.name and item.version == verifier.version
         }
         records = [item for item in replay.rewards if item.source not in existing]
-        added = append_ledger(artifacts / LEDGER_FILE, records)
+        added = append_ledger(artifacts / LEDGER_FILE, records) if records else 0
         points = (
             store_metric_points(
                 artifacts / METRICS_FILE, verifier.name, verifier.version, replay.metrics

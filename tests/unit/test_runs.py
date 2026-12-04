@@ -368,6 +368,7 @@ def test_a_verifier_tries_and_applies_its_rewards_on_a_stored_trial(
     )
     assert code == 0, output
     assert (applied["trials"][0]["training"], applied["trials"][0]["new_records"]) == (False, 0)
+    assert not list((project.root / ".plural/jobs").rglob("rewards.jsonl"))
     code, output, _ = cli("trial", "reward", trial["trial_id"])
     assert code == 1 and "evaluation Job, which has no rewards" in output
     code, output, _ = cli("job", "export", job["job_id"], "--rewards")

@@ -94,9 +94,9 @@ been cut short.
 | `harness_timeout` | The Harness ran past its time and was killed. |
 
 The Trial also records whether the Environment `terminated` or `truncated` the
-run, and the total per-step reward, which a hosted Trial shows as
-`step_reward_total`. The reward total is recorded for training and never
-contributes to the score. See
+run. A training Trial also records its total per-step reward,
+`step_reward_total`, which never contributes to the score; an evaluation has no
+rewards, so it is empty. See
 [How an episode ends](../project/environments.md#how-an-episode-ends).
 
 Plural's native loop always reports these values. A custom Harness reports them
