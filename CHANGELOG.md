@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-04
+
+### Added
+
+- `examples/bring-your-own-agent`: a project that evaluates an External Agent, with a stand-in service that routes support tickets without calling a model.
+- The docs check fails on any page that can't be reached from the nav by following links.
+- **The Trial record** page documents every file a Trial and a Job write, with the canonical record first.
+
+### Changed
+
+- The docs have one reading path: Overview, Quickstart, Core concepts, Your first project, Bring your own agent, then reference, in six nav groups (Start, Build, Run, Platform, Tutorials, Reference). They are about half the previous length.
+- **Run an evaluation** (`running/jobs`) replaces the separate CLI, Python and update pages, with the CLI and Python side by side.
+- `guides/studio-sync` is now `guides/hosted-sync`.
+- The architecture, migration and routing pages are out of the nav, and the Hub publishing page too while the Hub is hidden.
+- The README is rewritten around evaluation.
+- CI runs every example's tests through `scripts/run_examples.py`, which fails when an example has none.
+
+### Removed
+
+- The `jobs`, `tracing`, `benchmarking`, `environment` and `routing` examples. Their coverage lives in the test suite.
+- The `wordle` and `shopkeeper` examples. They are now test fixtures under `tests/fixtures/`, and their tutorials are removed.
+- The sessions, artifacts, traces, feature map, definitions, motivation, actions, Harness policy, build-an-MCP-server and CLI walkthrough pages. Each is merged into the page that covers its subject.
+
 ## [0.33.0] - 2026-12-04
 
 ### Changed
@@ -1088,7 +1111,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/lastlabs-ai/plural/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/lastlabs-ai/plural/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/lastlabs-ai/plural/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/lastlabs-ai/plural/compare/v0.30.1...v0.31.0
