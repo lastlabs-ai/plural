@@ -198,7 +198,8 @@ user config folder, never in a project:
 plural auth login
 ```
 
-In CI, set `PLURAL_API_KEY` instead. A login acts for one organization. Model calls are billed to your credits
+In CI, set `PLURAL_API_KEY` instead, ideally to a project key: one that reaches only
+that project. A login acts for one organization. Model calls are billed to your credits
 at the provider's price. A **Job** runs the Benchmark; each attempt at one Task is a
 **Trial**:
 
