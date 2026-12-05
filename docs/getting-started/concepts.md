@@ -2,221 +2,183 @@
 route: /docs/getting-started/concepts
 title: Core concepts
 order: 21
-description: "The handful of ideas behind Plural, in plain words: the world, the assignment, the grader, the contestant, and the runs that tie them together."
+description: "The objects Plural is built from, in plain words: App, Environment, Task, Verifier, Agent, Benchmark, Job, and Trial, and how a project holds them."
 audience: all
 nav: true
 nav_group: Start
 ---
 # Core concepts
 
-Plural has a small vocabulary. Once these few words click, the rest of the docs falls
-into place. We use one running example throughout: **Wordle**. The game is the world,
-and each secret word is one assignment.
+Plural has a small vocabulary. This page takes each word in turn, using the Wordle
+game from the [Quickstart](../getting-started.md) as the example.
 
 ## The big picture
 
-Evaluating an AI is a lot like setting an exam. You need a place where the work
-happens, the questions, someone to mark the answers, and the people sitting the exam.
-Plural gives each of those a name.
+Evaluating an AI is like setting an exam, and Plural names each part:
 
 | Everyday idea | In Plural | Wordle example |
 | --- | --- | --- |
 | A system the AI works with | **App** | The Wordle game |
-| The world | **Environment** | The game, and the sealed box it runs in |
+| The world | **Environment** | The game, and where it runs |
 | One assignment | **Task** | "The secret word is CRANE" |
 | The grader | **Verifier** | Did the Agent guess the word? |
 | The contestant | **Agent** | A model plus its instructions |
-| The exam | **Benchmark** | Ten Wordle games with a leaderboard |
+| The exam | **Benchmark** | Ten Wordle games and how to rank them |
 | One sitting of the exam | **Job** | "Run these three Agents on this Benchmark" |
 | One attempt | **Trial** | One Agent playing one game once |
 
-```mermaid
-flowchart LR
-  app[App] --> env[Environment]
-  env --> task[Task]
-  ver[Verifier] --> task
-  task --> bench[Benchmark]
-  agent[Agent] --> job[Job]
-  bench --> job
-  job --> trial[Trial]
-```
-
-That's the whole model. The rest of this page takes each word in turn.
+You describe the first six. Plural creates Jobs and Trials when you run something.
 
 ## App
 
-An **App** is one system the AI can use. In Wordle, the App is the game. At a help
-desk, the ticketing system is an App, and so is the orders API next to it.
+An **App** is one system the AI can use: the Wordle game, or at a help desk, the
+ticketing system and the orders API beside it. Every App has two halves:
 
-Every App has two halves:
+- **Actions** are the moves it offers, like `guess`. What an action returns is the
+  *only* thing the Agent ever sees.
+- **State** is its private truth, like the secret word. The Agent never sees it; the
+  Verifier reads it to check the work.
 
-- **Actions** are the moves it offers, like `guess`. What an action returns, like the
-  colored tiles, is the *only* thing the Agent ever sees.
-- **State** is its private truth, like the secret word. The Agent never sees it. The
-  grader reads it to check the work.
+You can write an App as a Python class or a FastMCP server, or connect a system you
+already have: an MCP server, an HTTP API, or recordings of an agent at work.
 
-You can write an App in a few lines of Python, or plug in a system you already have:
-an MCP server, an HTTP API, or recordings of an agent at work.
-
-:::details Apps that need a login
-Some systems need a token, such as a CRM API key. An App lists the **credentials** it
-needs by name only. The Agent that runs supplies the values, so each Agent acts as its
-own user, and every Trial records whose credential acted. Setup values the project
-owns, like a database password for resetting test data, are **secrets** instead.
-Neither ever reaches the model.
-:::
+An App names the **credentials** it needs; the Agent that runs supplies them, and
+each Trial records whose credential acted. Setup values the project owns, such as a
+password for resetting test data, are **secrets**. Neither reaches the model.
 
 See [Apps](../concepts/apps.md).
 
 ## Environment
 
-An **Environment** is the world the AI is allowed to act in: one or more Apps, plus
-where they run. Wordle has one App. A help desk might have three.
+An **Environment** is the world the AI may act in: one or more Apps, plus where they
+run and the limits on an attempt. One Environment hosts many Tasks; the Wordle game
+hosts one per secret word.
 
-One Environment can host many Tasks. The Wordle game hosts one Task per secret word.
-
-:::details What else an Environment holds
-- **Runtime**: where the world runs. `local` runs directly on your computer, so only
-  use it for code you trust. `docker` is a sealed container on your machine, and a
-  cloud Runtime such as `daytona` runs each attempt in a remote sandbox.
-- **Resources**: files already in the world, like a word list or a policy document,
-  shared by every Task.
+- **Runtime**: where it runs. `local` runs on your computer, for code you trust;
+  `docker` runs in a container, and `daytona` in a remote sandbox per attempt.
+- **Resources**: files shared by every Task, like a word list.
 - **Limits**: how many turns and how long one attempt may take.
-- **Party**: how many Agents share the world at once. See [Party](#party) below.
-:::
+
+Several Agents can also share one episode, such as players at a poker table. Each
+sits in its own seat, sees only its side, and gets its own score; see
+[Several Agents in one Task](../project/multi-agent.md).
 
 See [Environments](../project/environments.md).
 
 ## Task
 
-A **Task** is one assignment in an Environment. It has instructions in plain language
-("guess the secret word in six tries"), the Environment it happens in, and one or more
-Verifiers that grade it.
-
-A Task can also set up the world before the Agent starts, such as choosing the secret
-word. A good rule of thumb: how the world *works* belongs on its Apps; the facts of
-*this particular case* belong on the Task.
+A **Task** is one assignment in an Environment: instructions in plain language, the
+Environment it happens in, the Verifiers that grade it, and optionally the State the
+world starts from, such as the secret word. How the world *works* belongs on its Apps;
+the facts of *this case* belong on the Task.
 
 See [Tasks](../project/tasks.md).
 
 ## Verifier
 
-A **Verifier** is the grader. When an attempt finishes, it looks at everything that
-happened, including the hidden State, and gives a **score**, usually between 0 and 1.
-The Agent never sees the Verifier or its score.
+A **Verifier** is the grader. When an attempt finishes, its `check` reads everything
+that happened, including the hidden State, and gives a **score**, usually from 0 to 1.
+A Task's score is the weighted score of its Verifiers. There are three kinds:
 
-There are three kinds:
-
-- **Deterministic**: a small function that checks the answer exactly. "Did the Agent
-  guess CRANE?" Use this whenever the right answer is clear-cut.
-- **Agent**: a model that judges the work against written criteria, for things like
-  "was the reply polite and accurate?"
+- **Deterministic**: a function that checks the answer exactly ("did the Agent guess
+  CRANE?"). Use one whenever the right answer is clear-cut.
+- **Agent**: a model that judges the work against written criteria.
 - **Human**: a rubric a person fills in after the attempt.
 
-The score is the only thing Plural ranks on.
+A Verifier can also declare **Metrics**, named measurements such as `price_correct`
+or `margin_usd`, each with a kind (`binary`, `score`, `number`, `rating`, or
+`running`) and a direction. A metric marked `gate: true` must pass for the attempt to
+count as done. So there are two rates:
+
+- **Success rate**: the share of Trials whose score reached the success threshold.
+- **Pass rate**: the share of judged Trials that passed every gate. A Trial with no
+  applicable gate is not judged.
+
+The Agent never sees a Verifier, its score, or its metrics.
 
 :::details Rewards, for training
-A deterministic Verifier can also hand out **rewards**: small bits of credit after
-each action ("that guess found two new letters"), or once the episode is over. Plural
-runs them only in training Jobs, and records them in each Trial's reward ledger, so
-you can train a model on its own attempts.
-
-Rewards and scores stay separate. A reward never changes a score, and the Agent never
-sees either. Apps never give
-rewards; they only hold the facts a Verifier reads.
+A deterministic Verifier can also give **rewards**: credit after each action ("that
+guess found two new letters"), or once the episode is over. Plural runs these hooks
+only in training Jobs and records the rewards in each Trial's reward ledger. An
+evaluation Job runs none. A reward never changes a score and is never a metric, and
+Apps never give rewards; they only hold the facts a Verifier reads. See
+[Training and RL](../running/training.md).
 :::
 
 See [Verifiers](../project/verifiers.md).
 
 ## Agent
 
-An **Agent** is a contestant: a model from the catalog plus the instructions you give
-it.
+An **Agent** is a contestant: a model plus the instructions you give it. It is not
+tied to one world; the same Agent can play Wordle and then work support tickets, so you
+test the Agent, not a version tailored to the test. It sees only the Task's
+instructions and what its actions return.
 
-Agents are not tied to one world. The same Agent can play Wordle in one run and work
-support tickets in the next. That makes comparisons fair: you are testing the Agent,
-not a version of it tailored to the test.
-
-An Agent only ever sees the Task's instructions and what its actions return. Never the
-score, the rewards, the hidden State, or anything the Verifier knows.
-
-:::details Harnesses: how an Agent plays
 A **Harness** is the loop that shows the model what it can see, asks it what to do,
-performs the action, and repeats. An Agent without one uses `native`, Plural's
-built-in loop, which is what you want most of the time. You can also pick a
-well-known one such as `claude-code` or `codex`, or write your own. A Harness doesn't
-even have to call a model: the [support queue tutorial](../tutorials/support-queue.md)
-uses a keyword-matching one so you can try Plural offline.
+performs the action, and repeats. Without one, an Agent uses `native`, Plural's
+built-in loop. You can pick `claude-code` or `codex`, or subclass `Harness`. A Harness
+needn't call a model: the [support queue tutorial](../tutorials/support-queue.md) uses
+a keyword-matching one. See [Harnesses](../project/harnesses.md).
 
-See [Harnesses](../project/harnesses.md).
-:::
+An agent that runs as its own service can be an **External Agent**, with no Harness:
+the Job sends it each episode and runs its actions through the Apps. See
+[Connect an External Agent](../guides/connect-external-agent.md).
 
-:::details Paying for model calls
-Every model call goes through the Plural gateway, which bills it at the provider's
-price, so a real run needs a Plural API key. `plural auth login` gets you one. An Agent
-that never calls a model, or calls its own OpenAI-compatible endpoint, needs no key.
-:::
-
-See [Agents](../project/agents.md).
-
-## Party
-
-Most Tasks have one Agent working alone. Give an Environment a **party** and several
-Agents share one episode instead: players at a poker table, negotiators on either side
-of a deal, or a team splitting up a job.
-
-Each Agent sits in its own **seat**. The Apps decide whose turn it is and what each
-seat can see, so one player never sees another's cards. Every seat gets its own score.
-
-See [Several Agents in one Task](../project/multi-agent.md).
+Model calls go through the Plural gateway, so they need a Plural API key; an Agent
+that calls no model, or its own OpenAI-compatible endpoint, needs none. See
+[Agents](../project/agents.md).
 
 ## Benchmark
 
 A **Benchmark** is the exam: a fixed, ordered set of Tasks and the rules for ranking
-the results. Run several Agents on it and you get a leaderboard for your own work,
-ranked by score, alongside what each Agent cost, how long it took, and how consistent
-it was.
+results. Run several Agents on it for a leaderboard of your own work, with each
+Agent's cost, latency, and consistency. It ranks
+on `primary_metric`: the score by default, or any metric a Verifier declares, in that
+metric's direction.
 
-Benchmarks are versioned, so an old result is never quietly compared against a
-different test.
+Tasks listed under `heldout` are kept back for confirming a fix: diagnosis never looks
+at them, and their results stay hidden until you reveal them. Benchmarks are
+versioned, so an old result is never quietly compared against a different test.
 
 See [Benchmarks](../project/benchmarks.md).
 
 ## Job
 
-A **Job** is one run you start: "run these Agents on this Benchmark". It also says how
-many attempts to make and how many to run at once.
+A **Job** is one run you start: "run these Agents on this Benchmark", with how many
+attempts to make and how many at once. It pins the exact version of every input, so
+`plural job rerun` repeats it even after you edit your files. A Job runs from your
+machine, or with `--detach` from a cloud sandbox; see
+[Long runs](../running/jobs.md#long-runs-detach-interrupt-and-resume).
 
-Every Job pins the exact version of everything it used. That's what makes
-`plural job rerun` possible: it repeats the Job with the same inputs, even if you have
-edited your files since.
-
-:::details Eval Jobs and train Jobs
-**Eval** is the default, and what `plural run` does: grade the Agents and keep the
-record. **Train** is the same run, but it also captures the exact text sent to and
-received from the model, so a training system can learn from the attempts and their
-rewards. Plural itself never changes a model's weights.
-:::
+An **evaluation** Job, what `plural run` does by default, grades the Agents and keeps
+the record. A **training** Job also runs the reward hooks and captures the exact
+tokens to and from the model for a training system. Plural never changes a model's
+weights.
 
 See [Jobs](../running/jobs.md).
 
 ## Trial
 
-A **Trial** is one attempt: one Agent, one Task, one try. A Job with three Agents,
-ten Tasks, and two attempts each becomes sixty Trials.
+A **Trial** is one attempt: one Agent, one Task, one try. A Job with three Agents, ten
+Tasks, and two attempts each makes sixty Trials. Each keeps every step the Agent took
+(its *trajectory*), the files it produced, logs, cost, timing, the score and metrics,
+and a receipt of the exact inputs it used.
 
-Each Trial keeps a complete record: every step the Agent took (its *trajectory*), the
-files it produced, logs, cost, timing, and a receipt of the exact inputs it used.
-
-See [Trials](../running/trials.md).
+When a Trial fails, the **Inspector** finds out why: it names the step where it went
+wrong and the cause, and tests the cause with a **Fork**: a Trial started from a
+**Checkpoint** of the original at that step, with the cause removed. See
+[Trials](../running/trials.md) and [Find out why an Agent fails](../running/inspector.md).
 
 ## Projects
 
-All of this lives together in a **project**: a folder with a `project.yaml` file and
-one subfolder per resource, such as `environments/wordle/` or `tasks/crane/`. The
-`plural` command and the Python SDK both read the same folder.
+Everything lives in a **project**: a folder with a `project.yaml` and one subfolder
+per resource, such as `environments/wordle/`, holding one manifest such as
+`environment.yaml` or `task.yaml`. The folder's name is the resource's name. Manifests
+refer to other resources by name, to Python code as `file.py:Object`, and to files by
+paths inside the folder. Jobs and Trials have no manifest.
 
-Runs happen on your machine by default. To have Plural run them for you, you **push**
-the project to a private hosted project. Pushing never makes anything public.
-
-Ready? Head to the [Quickstart](../getting-started.md).
+The `plural` command and the Python SDK load a project through the same code,
+`plural.project.Workspace`. Every manifest has a version, `0.1.0` by default, and an
+unknown field is an error, so a typo fails loudly. See
+[YAML and serialization](../interfaces/yaml.md). Push a project to a private hosted
+project to share it and its recorded runs with your team; nothing becomes public.

@@ -15,18 +15,15 @@ a used bike or a camera, until one accepts, one walks away, or the offers run ou
 knows only its own number: what the item is worth to the buyer, or what it cost the
 seller.
 
-Ranking an Agent at a game like this needs care. Play it against a different opponent
-each time and you measure the opponent; play it from one side only and you measure the
-side. By the end you will have:
-
-- run a Benchmark against one fixed opponent, from both seats in turn,
-- charted each seat's surplus as the offers go back and forth,
-- run a cooperative Task, where an Agent plays with a copy of itself, in a Benchmark.
+Play such a game against a different opponent each time and you measure the opponent;
+play it from one side only and you measure the side. So you will rank an Agent against
+one fixed opponent from both seats, then run a cooperative Task where it plays with a
+copy of itself.
 
 ## Before you start
 
-You need Plural installed; see [Install](../getting-started.md#1-install). The market
-seats each player as its own OS user, which needs Docker. The project is
+You need Plural installed (see the [Quickstart](../getting-started.md)) and Docker,
+because the market seats each player as its own OS user. The project is
 `examples/negotiation` in the [Plural repository](https://github.com/lastlabs-ai/plural):
 
 ```bash
@@ -35,64 +32,37 @@ cp -R plural/examples/negotiation negotiation
 cd negotiation
 ```
 
-## What is in the project
-
-```text
-negotiation/
-  environments/market/   one App a buyer (seat_1) and a seller (seat_2) share
-  environments/vault/    one App two partners share
-  tasks/bike-deal/, tasks/camera-deal/   competitive, two players
-  tasks/two-keys/        cooperative, two players
-  verifiers/deal-books/  each seat's surplus after every offer, and a gate per seat
-  agents/negotiator-luna/   the Agent being ranked, on a small model
-  agents/steady-haggler/    the fixed opponent, a Harness that calls no model
-  benchmarks/negotiation/, benchmarks/teamwork/
-```
+It has two Environments: `market`, one App a buyer (`seat_1`) and a seller (`seat_2`)
+share, and `vault`, one App two partners share. `negotiator-luna` is the Agent being
+ranked, on a small model, and `steady-haggler` is the fixed opponent, a Harness that
+calls no model.
 
 ## A game for two
 
-The market Environment has a party of exactly two, and seats them in isolation, so
-neither can read the other's private number:
+The market Environment has a party of exactly two, seated in isolation so neither can
+read the other's private number. Each Task pins its party size, so a Benchmark ranks
+every Agent at the same game, and a haggling Task says its seats compete:
 
 ```yaml
+# environments/market/environment.yaml
 party:
   min: 2
   max: 2
   isolation: isolated
-```
-
-A Benchmark ranks every Agent at the same game, so each Task pins its party size, and a
-haggling Task says its seats compete:
-
-```yaml
-name: bike-deal
-environment: market
-verifiers:
-  - deal-books
+# tasks/bike-deal/task.yaml
 party_size: 2
 competitive: true
 ```
 
-## Each seat's surplus
+## Each seat's surplus, and a gate per seat
 
-The Verifier's `measure` hook returns a value per seat, after every offer:
+After every offer, the `deal-books` Verifier's `measure` hook returns each metric per
+seat, such as `{"surplus_usd": {"seat_1": ..., "seat_2": ...}}`: the buyer's value less
+the price, and the price less the seller's cost. The Trial page charts one series per
+seat, and each Agent is credited with its own seat's surplus. `seat_aggregate: sum`
+makes the episode's value both together, what the deal created.
 
-```python
-def measure(step: Step) -> dict[str, dict[str, float]]:
-    """Each seat's surplus at the offer on the table, and whether its deal is fair."""
-    state = step.apps["market"].state.model_dump()
-    return {"surplus_usd": _surplus(state, _on_table(state)), "fair_deal": _fair(state)}
-```
-
-`_surplus` gives `{"seat_1": ..., "seat_2": ...}`: the buyer's value less the price, and
-the price less the seller's cost. The Trial page charts one series per seat. Each Agent
-is credited with its own seat's surplus, and `seat_aggregate: sum` makes the episode's
-value both together, what the deal created.
-
-## A gate per seat
-
-Surplus says how well a seat did; the gate says whether it did its job at all. The
-Verifier declares `fair_deal` as a gate measured per seat:
+Surplus says how well a seat did; the `fair_deal` gate says whether it did its job:
 
 ```yaml
 - name: fair_deal
@@ -104,16 +74,14 @@ Verifier declares `fair_deal` as a gate measured per seat:
 ```
 
 A seat passes once a deal closes inside its own limit: the buyer at or under its value,
-the seller at or over its cost. A walk-away or running out of offers fails both. Each
-seat is judged on its own, so results show each Agent's pass rate from each seat, and
+the seller at or over its cost. A walk-away or running out of offers fails both.
 `seat_aggregate: min` passes the Trial only when both sides did.
 
 ## Rank against a fixed opponent
 
-The Benchmark names an opponent and rotates the seats:
+The `negotiation` Benchmark names an opponent and rotates the seats:
 
 ```yaml
-name: negotiation
 tasks:
   - bike-deal
   - camera-deal
@@ -125,28 +93,22 @@ primary_metric: surplus_usd
 
 The opponent fills every seat the ranked Agent doesn't, and is never ranked itself.
 `seatings: rotate` plays each Task once from each seat, so every Agent buys and sells
-against the same haggler. A competitive Task in a Benchmark with no opponents is
-refused: the ranked Agents would only be playing each other.
+against the same haggler. A Benchmark refuses a competitive Task with no opponents,
+since the ranked Agents would only be playing each other.
 
 ```bash
 plural run -b negotiation -a negotiator-luna --budget-usd 0.5
 ```
 
-The summary gives each Agent's results overall and from each seat:
-
-```text
-  negotiator-luna: surplus_usd … score … over 2 Tasks
-    as seat_1: score …, surplus_usd … (2 Trials)
-    as seat_2: score …, surplus_usd … (2 Trials)
-  steady-haggler: … fixed opponent: …
-```
+The summary gives each Agent's score and `surplus_usd` overall and `as seat_1` and
+`as seat_2`, and lists `steady-haggler` as the fixed opponent.
 
 ## Play together
 
-The vault Task is cooperative. Each partner knows two digits of a four-digit code, and
-they open the vault by sharing what they know on a board they both read. Its Task pins
-two players and isn't competitive, so a Benchmark with no opponents seats the ranked
-Agent in both seats:
+The vault Task, `two-keys`, is cooperative. Each partner knows two digits of a
+four-digit code, and they open the vault by sharing what they know on a board they both
+read. The Task pins two players and isn't competitive, so the `teamwork` Benchmark,
+which has no opponents, seats the ranked Agent in both seats:
 
 ```bash
 plural run -b teamwork -a negotiator-luna --budget-usd 0.5

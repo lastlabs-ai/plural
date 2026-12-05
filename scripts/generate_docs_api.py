@@ -76,14 +76,14 @@ def _signature(value):
 lines = [
     "---",
     "route: /docs/reference/api",
-    'title: "API reference"',
-    "order: 240",
+    'title: "Python API"',
+    "order: 122",
     'description: "Supported public Python API signatures from the current source."',
     "audience: all",
-    "nav: false",
+    "nav: true",
     "nav_group: Reference",
     "---",
-    "# API reference",
+    "# Python API",
     "",
     "Start with [the support queue tutorial](../tutorials/support-queue.md) for "
     "complete working code. Use the [field catalog](fields.md) for definition "

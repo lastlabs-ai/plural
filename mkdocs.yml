@@ -59,7 +59,7 @@ plugins:
           - running/training.md
         Platform:
           - platform/runs.md
-          - guides/studio-sync.md
+          - guides/hosted-sync.md
           - platform/publish.md
         Interfaces:
           - sdk/evaluation.md
@@ -104,16 +104,14 @@ nav:
       - Overview: index.md
       - Quickstart: getting-started.md
       - Core concepts: getting-started/concepts.md
-      - Create an Environment:
-          - start/index.md
-          - From traces: start/from-traces.md
-          - From a system: start/from-a-system.md
+      - Your first project: tutorials/support-queue.md
+      - Bring your own agent: guides/connect-external-agent.md
   - Build:
       - Apps: concepts/apps.md
       - Environments: project/environments.md
-      - Build an MCP server: guides/build-mcp-server.md
-      - Connect an MCP server: guides/connect-mcp-server.md
-      - Connect an External Agent: guides/connect-external-agent.md
+      - MCP servers: guides/connect-mcp-server.md
+      - An Environment from traces: start/from-traces.md
+      - An Environment from a system: start/from-a-system.md
       - Runtimes: project/runtimes.md
       - Tasks: project/tasks.md
       - Verifiers: project/verifiers.md
@@ -124,26 +122,26 @@ nav:
       - Benchmarks: project/benchmarks.md
       - Several Agents in one Task: project/multi-agent.md
   - Run:
-      - Jobs: running/jobs.md
-      - Trials and trajectories: running/trials.md
+      - Run an evaluation: running/jobs.md
+      - The Trial record: running/trials.md
       - Checkpoints and forks: running/forks.md
-      - Artifacts and evidence: running/artifacts.md
       - Find out why an Agent fails: running/inspector.md
       - Reviews: running/reviews.md
       - Training and RL: running/training.md
   - Platform:
       - Record runs and run in the cloud: platform/runs.md
-      - Push and pull: guides/studio-sync.md
-      - Publish to the Hub: platform/publish.md
-  - Interfaces:
-      - Python SDK: sdk/evaluation.md
-      - CLI: cli/evaluation.md
-      - YAML and serialization: interfaces/yaml.md
+      - Push and pull: guides/hosted-sync.md
   - Tutorials:
-      - Support queue: tutorials/support-queue.md
-      - Wordle: tutorials/wordle.md
-      - Shopkeeper: tutorials/shopkeeper.md
       - Vending machine for a year: tutorials/vending-sim.md
       - Negotiation: tutorials/negotiation.md
-  - Operations:
+  - Reference:
+      - CLI reference: cli/evaluation.md
+      - Python API: reference/api.md
+      - YAML and serialization: interfaces/yaml.md
+      - Field catalog: reference/fields.md
+      - Glossary: reference/glossary.md
       - Providers and integrations: reference/integrations.md
+      - Limitations: reference/limitations.md
+      - Troubleshooting: operations/troubleshooting.md
+      - Security: operations/security.md
+      - Integrity: operations/integrity.md

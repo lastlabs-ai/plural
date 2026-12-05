@@ -43,7 +43,7 @@ body = [
     "order: 205",
     'description: "Post-resolution constructor schemas generated from the current Plural models."',
     "audience: all",
-    "nav: false",
+    "nav: true",
     "nav_group: Reference",
     "---",
     "# Field catalog",
@@ -55,7 +55,7 @@ body = [
     "These schemas describe resolved object values, not Python references, source "
     "materialization, runtime capability checks, or side effects. The imperative "
     "public `Job` constructor is omitted because it is not a Pydantic model; use "
-    "the [Jobs guide](../running/jobs.md) and [Python SDK guide](../sdk/evaluation.md) "
+    "the [Run an evaluation guide](../running/jobs.md) "
     "for its source, Agent, mode, attempt, concurrency, retry, planning, and run "
     "arguments. Methods and Client request types belong in the API reference.",
     "",

@@ -1,333 +1,38 @@
 ---
 route: /docs/cli/evaluation
-title: CLI guide
+title: CLI reference
 order: 120
-description: Create a project, validate and push its resources, run Tasks and Benchmarks, and inspect, rerun, and review the resulting Jobs.
+description: Every plural command and option, exactly as the CLI prints its help.
 audience: all
 nav: true
-nav_group: Interfaces
+nav_group: Reference
 ---
-# CLI guide
+# CLI reference
 
-The `plural` command-line tool (CLI) runs Plural from your terminal. With it you set
-up a project, check your work, run models against your Tasks, and read back the
-scores. This page is for anyone comfortable typing commands; it starts with the few
-you need and ends with a complete reference for power users.
+The `plural` command-line tool works on a project folder. Commands are grouped by the
+resource they act on: `plural env`, `task`, `verifier`, `harness`, `agent`, and
+`benchmark` each have `init`, `validate`, `show`, `push`, and `pull`. `plural run`
+starts a Job, and `plural job` and `plural trial` inspect, rerun, and export what it
+recorded. A resource command given no name acts on the resource folder you are in, and
+commands that print data accept `--json`.
 
-## What the CLI is
-
-Everything you build in Plural lives in a **project**. On your computer, that is a
-folder with a `project.yaml` file and one subfolder per resource, such as
-`environments/wordle/` or `tasks/crane/`. The CLI reads and writes that folder.
-
-Commands name a resource by its folder name. Most resource commands also work with no
-name at all, and then act on the resource folder you are in. If words like Task,
-Agent, or Benchmark are new, read [Core concepts](../getting-started/concepts.md)
-first.
-
-## The commands most people need
-
-Most days you only need these:
-
-```bash
-plural init support-eval
-plural task validate ticket-1
-plural run -t ticket-1 -m openai/gpt-5.6-luna
-plural job list
-plural job show JOB_ID
-```
-
-In order: create a project, check a Task is ready, run it with one model, list your
-runs, and open one to see its scores. Every run is recorded as a **Job**, and each
-attempt inside it is a **Trial**. A live run needs a Plural API key; see
-[Run](#run).
-
-Commands that print data, such as `validate`, `show`, `list`, and `run`, accept
-`--json` for machine-readable output.
-
-Projects written for Plural 0.14 or earlier use a different layout; see
-[Migrate to 0.15](../migration/projects.md).
-
-## Create a project
-
-```bash
-plural init support-eval
-cd support-eval
-plural env init support-queue --python
-plural verifier init correct-category
-plural task init ticket-1 -e support-queue --verifier correct-category
-plural benchmark init support-triage
-plural benchmark add ticket-1 -b support-triage
-plural agent init careful -m openai/gpt-5.6-luna
-```
-
-This builds the support queue example: a world (the Environment), a grader (the
-Verifier), one ticket to work (the Task), an exam that holds it (the Benchmark), and a
-contestant (the Agent).
-
-`plural init` works offline. Each resource `init` command writes a template
-with places marked `PLURAL-TODO` for you to fill in. A new Environment and Verifier
-need real behavior before a run means anything; the
-[support queue tutorial](../tutorials/support-queue.md) provides both. `agent init`
-needs a model: pass `-m`, or pick one when it asks. `plural model list` shows the
-models you may use.
-
-> **Good to know:** A new Environment uses the `docker` runtime, so Docker must be
-> running when you run it. The `local` runtime avoids Docker, but it is a trusted
-> subprocess on your machine, not a sandbox.
-
-To check your work, use `validate` and `show`. `validate` checks a resource and
-everything it depends on without uploading anything, and reports every `PLURAL-TODO`
-that is still unfinished. `show` prints the local copy of a resource, or the hosted
-one when there is no local copy. A local copy that is not valid yet is shown with its
-problems listed under it, so you can see what is left right after `init`:
-
-```bash
-plural benchmark validate support-triage
-plural task show ticket-1
-plural project show support-eval
-```
-
-## Run
-
-`plural run` answers two questions: *what* to run and *who* runs it. Pick exactly
-one of each:
-
-- **What:** one Task (`-t`) or a whole Benchmark (`-b`).
-- **Who:** a catalog model (`-m`) or a saved Agent (`-a`).
-
-```bash
-plural run -t ticket-1 -m openai/gpt-5.6-luna
-plural run -b support-triage -a careful
-plural run -b support-triage -m openai/gpt-5.6-luna --harness codex
-```
-
-Every run is a new Job. A local run executes on this machine and records the Job
-under `.plural/jobs/<job-id>/` in the project.
-
-A run that calls a live model sends every call through the Plural gateway, so it
-needs a Plural API key: the one `plural auth login` stores,
-`plural auth login --api-key-stdin`, or `PLURAL_API_KEY`. `--dry-run` needs no key,
-and neither does an Agent with `auth: none`.
-
-### Run options
-
-These options change what a run does. Most people only reach for `--dry-run` and
-`--attempts`.
-
-- **`-h HARNESS`** picks the Harness, the loop that decides what the model does next.
-  `-m` without `-h` uses `native`, Plural's built-in tool loop. `-h` names a Harness
-  in `harnesses/` or a built-in one such as `codex` or `claude-code`.
-- **`--dry-run`** validates the inputs and prints the plan, including the version and
-  content hash of every input, without running anything.
-- **`--attempts N`** plans N independent Trials per Task. It defaults to 1.
-- **`--concurrency N`** (or `-n N`) runs up to N Trials at once. It defaults to
-  `auto`, which sizes it from this machine, the Runtime, and where the model runs;
-  see [Attempts and concurrency](../guides/jobs.md#attempts-and-concurrency).
-- **`--plural-version`** selects the Plural installed in Docker and remote sandboxes:
-  a version, or `latest`. By default it is this CLI's own code; see
-  [Plural inside Docker and remote sandboxes](../guides/jobs.md#plural-inside-docker-and-remote-sandboxes).
-- **`--record`** also records the run in your hosted project. **`--evaluation-track ID`**
-  runs a Benchmark under one of its evaluation tracks so the results can be
-  published, and implies `--record`; see [Hosted projects](#hosted-projects).
-
-Add `@` and a revision to a Task, Benchmark, or Agent to run that exact pushed
-revision, such as `plural run -b support-triage@1.0.0 -a careful` or
-`plural run -b support-triage@3 -a careful`, even after your files have moved on.
-After `@`, give a revision number, a release version, or a content hash. The revision
-is restored under `.plural/versions` without touching your files; see
-[Calling a revision by name](../project/updating.md#calling-a-revision-by-name).
-
-### Check before you run
-
-Before you spend model calls on a Benchmark, check that its Tasks can be solved,
-that its graders don't reward doing nothing, and that the Agent can't read the
-answers:
-
-```bash
-plural benchmark validate support-triage   # every Task, its graders, leaks, and trust
-plural task validate ticket-1              # one Task
-```
-
-Each runs the Task's reference policy and a do-nothing player, scans what the Agent
-can read for the answers, and prints the problems it found and the next command to
-run. `plural benchmark validate` also reports the trust tier the default Runtime gives.
-Add `--no-probes` to check only the files. See
-[Integrity](../operations/integrity.md).
-
-## Jobs, Trials, and reviews
-
-After a run, these commands let you look back at what happened, run it again, or add
-a human's score.
-
-```bash
-plural job list
-plural job show JOB_ID
-plural job rerun JOB_ID
-plural trial show TRIAL_ID
-plural trial rerun TRIAL_ID
-plural trial checkpoint TRIAL_ID --step 4 --name before-rounding
-plural trial fork TRIAL_ID --step 4 --agent AGENT
-plural job inspect JOB_ID
-plural trial ask TRIAL_ID "Why did it hand off?"
-plural agent revise AGENT --from-finding F1
-plural agent revise AGENT --from-fork FORK_JOB_ID
-plural job report JOB_ID --compare OLD_JOB_ID
-plural trial review list
-plural trial review submit TRIAL_ID --verifier policy-review --score 2 \
-  --feedback "Meets policy."
-```
-
-- `job list` shows local and hosted Jobs, newest first, labeled by where they ran.
-- `job show` and `trial show` look for a local record first and then ask the hosted
-  project. `trial show` includes the Verifier's evidence and the Trial's artifacts.
-  Add `--follow` to either to stream progress until it finishes.
-- `job rerun` runs a Job again with the exact pinned inputs it used and creates a new
-  Job linked to the original. `trial rerun` runs one Trial again as a new one-Trial
-  Job. Add `--record` to either to record a local rerun in the hosted project as it
-  runs.
-- `trial checkpoint` saves the moment after one step of a Trial by name, and
-  `trial fork` continues a Trial from such a moment with other Agents, beside
-  controls that rerun the original. See [Checkpoints and forks](../running/forks.md).
-- `job inspect` runs the Inspector over a Job's failed dev Trials and prints a
-  Finding for each, with its cause and the forks that tested it. `trial ask` asks it
-  one question about one Trial. `agent revise` turns a confirmed Finding into a new
-  Agent version, and `job report` writes the numbers, each traced to its Trials. See
-  [Find out why an Agent fails](../running/inspector.md).
-- `review list` shows Trials waiting for a HumanVerifier score, and `review submit`
-  records one. Use one `--score criterion=value` per rubric criterion, or a bare value
-  for a one-criterion rubric. Add `--hosted` to either for hosted review assignments.
-  Submissions are append-only.
-
-See [Jobs](../running/jobs.md) and [Reviews](../running/reviews.md).
-
-## Models
-
-To see which models you can run, list them:
-
-```bash
-plural model list
-plural model list --provider openai
-plural model list --all
-```
-
-Outside an organization, and when you are signed out, it shows the whole catalog.
-`--provider` narrows the list to one provider.
-
-Signed in to an organization, `plural model list` shows the models your organization
-offers: its own endpoints and private models, and any an admin has explicitly
-allowed. `--all` shows the whole catalog and marks models your organization does not
-permit, which the hosted service refuses on runs and gateway calls. The same list,
-with prices, is in the model Catalog in the web app.
+`plural --help` lists the core groups; `plural --help-all` lists every group,
+including `project`, `secret`, and `runtime`. For a walkthrough of running and reading
+an evaluation, see [Run an evaluation](../running/jobs.md).
 
 ## Hosted projects
 
-Local runs need no hosted project. A hosted project is a private copy of your project
-on Plural, which lets your team share resources and see every run in the web app.
-Plural never runs a Job itself; every Job runs from the machine that starts it. To use
-one, sign in and push:
-
-```bash
-plural auth login
-plural init support-eval --push
-plural benchmark push support-triage --with-deps
-plural agent push careful
-plural run -b support-triage -a careful --record
-```
-
-> **Good to know:** Pushing never makes anything public. The hosted project is
-> private, and sharing is a separate action in the Plural web app.
-
-`plural init --push` creates the hosted project. If that name already exists,
-pass `--connect` to bind to it or `--name` to create a different one. The command
-records the binding in `.plural/project.json` and selects the project as your scope.
-`plural project push` then uploads every local resource.
-
-A push creates an immutable, private revision that is usable in that project
-immediately. A push validates first, uploads nothing unless the whole push can
-succeed, and refuses files that look like credentials, such as `.env` or private
-keys. Changed content becomes the resource's next numbered revision, and
-`plural <kind> release NAME VERSION` names one with a version people can cite. See
-[Push and pull](../guides/studio-sync.md).
-
-A run on this machine is recorded in the hosted project with `--record`, or after it
-finishes with `job record`:
-
-```bash
-plural run -b support-triage -a careful --record
-plural job record JOB_ID
-```
-
-`--record` records the Job while it runs. Before it starts, it pushes any input of the
-run that the hosted project does not hold yet, as a new numbered revision of any input
-whose files changed; an input someone else changed in the hosted project since you
-last synced stops the push before anything is uploaded. `job record` records a local Job
-that already finished; it pins the
-revisions that Job ran, so push those first. Both produce the same hosted Job.
-Recording a Job again uploads what the hosted Job does not hold yet and republishes
-each Trial it already holds, so the hosted outcome, score, seats, and gates match the
-local Job as it is now; each republish is an event on the Trial. Only a Job its client
-ran can be republished: a Job the hosted platform ran keeps its outcome. The
-Environment's Runtime still decides where Trials execute, so a recorded run against a
-Daytona Environment runs remotely. See
-[Record runs and run in the cloud](../platform/runs.md).
-
-### Sign-in and scope
-
-There are two ways to sign in. A browser login stores a 30-day API key for the
-account selected in the browser that approves it. Or store an API key you created
-under Keys:
-
-```bash
-plural auth login
-plural auth login --api-key-stdin
-plural auth login --from-env
-plural auth status
-```
-
-`--api-key-stdin` reads the key from standard input, `--from-env` stores
-`PLURAL_API_KEY` from your environment without printing it, and `--env-file PATH`
-reads `PLURAL_API_KEY` from a file. `plural auth logout` revokes and removes the
-stored credential. `plural auth status` shows which credential is in use, a browser
-login or an API key, and the current scope.
-
-`plural auth scope` shows or changes where hosted commands go:
-
-```bash
-plural auth scope
-plural auth scope -p support-eval
-plural auth scope --account
-plural auth scope --org acme
-```
-
-`-p` selects an existing hosted project, `--account` selects account scope, and
-`--org` switches between organization accounts (`personal` selects your own). A new
-scope is checked with the service before it is saved; if the check fails, the
-previous scope stays in place.
-
-Scope selects a destination and never changes what your credential may do. An API key
-limited to one project can only reach that project. Credentials are stored in your OS
-keyring or a private file in your user config directory, never in the project.
-
-## Portable sessions
-
-`plural session export` bundles an Agent's session, from a hosted Trial
-(`--trial TRIAL_ID`) or from local files (`--agent-file`, `--environment-file`,
-`--state`), into a
-directory you can move elsewhere. `plural session import BUNDLE` redeploys that bundle
-as a separate instance directory. The reference below lists every option.
+Local runs need no hosted project. `plural auth login` signs in, `plural init NAME
+--push` creates a private hosted project and binds this folder to it, and
+`plural run --record` or `plural job record` records a Job there. See
+[Record a Job in the hosted project](../running/jobs.md#record-a-job-in-the-hosted-project)
+and [Push and pull](../guides/hosted-sync.md).
 
 ## Command reference
 
-The rest of this page is for power users and scripts: the full help text of every
-command and option, exactly as the CLI prints it. Renamed commands and options keep
-their old names for one release, print a note naming the new form, and are left out
-of this reference: `plural env add` and `env eject-files` (now `plural env app add`),
-`job push` (`job record`), `credential unset` (`credential delete`), `plural models`
-and `plural rewards` (`model` and `reward`), `pull --revision` (`NAME@REF`),
-`auth scope .` (`--account`), `app add --env` (`--server-env`), and `session export
---agent`/`--environment` and `session import --dest` (`--agent-file`,
-`--environment-file`, and `--out`).
+The full help text of every command and option, exactly as the CLI prints it.
+Renamed commands and options keep their old names for one release, print a note
+naming the new form, and are left out of this reference.
 
 <!-- generated-cli-reference -->
 This section is generated from the Typer application. Run `uv run python scripts/generate_cli_reference.py` after changing the CLI.

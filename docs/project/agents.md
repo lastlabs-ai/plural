@@ -10,75 +10,36 @@ outcome: You can find a model, create an Agent, and evaluate it on your Tasks.
 ---
 # Agents
 
-An **Agent** is a contestant: a model from the catalog, plus the instructions you
-give it. It is the thing you are evaluating, and it is what ends up on a leaderboard.
+An **Agent** is a contestant: a model from the catalog plus the instructions you give
+it. It is what you evaluate and what ends up on a leaderboard. Every Agent also has a
+[Harness](harnesses.md), the loop it plays through; leave it unset and Plural uses its
+own.
 
-Every Agent also has a [Harness](harnesses.md), the way the contestant plays: the
-loop that shows the model what it can see, asks it what to do, and carries out the
-move. You rarely have to think about it. If you don't pick one, Plural uses its own
-built-in loop.
+The point of an Agent is comparison. Create one per setup, such as `careful`,
+`concise`, or `support-claude`, and run them all on the same Tasks with the same
+grading, so any difference in the results comes from the Agent.
 
-## Why make more than one
-
-The point of an Agent is comparison. Create one Agent for each setup you want to
-try, then run them all on the same Tasks with the same grading. For example:
-
-- `careful`: a model told to read the policy before acting.
-- `concise`: the same model, told to finish quickly.
-- `support-claude`: a different model, playing through Claude Code.
-
-Because the Tasks and scoring stay the same, any difference in the results comes
-from the Agent.
-
-Agents are not tied to one world. The same Agent can play Wordle in one run and work
-support tickets in the next.
-
-## What an Agent sees
-
-An Agent only ever sees two things: the Task's instructions and what its actions
-return. It never sees the score, the
-rewards, the hidden State, or anything the grader knows. That keeps the test fair.
+An Agent only ever sees the Task's instructions and what its actions return. It never
+sees the score, the App State, or anything the grader knows.
 
 ## Find a model
-
-Start by listing the model IDs you may run:
 
 ```bash
 plural model list
 ```
 
-What you see depends on who you are:
+Signed out, you see the catalog bundled with Plural; signed in, the whole catalog. In
+an organization, you see the models it offers: those it serves from its own endpoints,
+its private models, and any an admin allowed, or the whole catalog if it has set none
+of these. `plural model list --all` shows every catalog model, marking the ones your
+organization doesn't permit as `not permitted`; the service refuses those for runs and
+gateway calls. The web app's model Catalog shows model cards and prices.
 
-- **Signed out**, you see the catalog bundled with Plural.
-- **Signed in, outside an organization**, you see the whole catalog.
-- **Signed in, in an organization**, you see the models your organization offers:
-  models it serves from its own cloud endpoints, its private models, and any models
-  an admin has explicitly allowed. If the organization has configured none of these,
-  you see the whole catalog.
-
-Run `plural model list --all` to see every catalog model. Models your organization
-does not permit are marked `not permitted`; the service refuses them for runs,
-reruns, and model calls through the gateway.
-
-You can also browse the model Catalog in the web app, with model cards and prices.
-
-From Python, a `Client` exposes the same catalog. `Client()` needs a Plural API key,
-stored with `plural auth login --api-key-stdin` or set as `PLURAL_API_KEY`:
-
-```python
-from plural import Client
-
-client = Client()
-for model in client.catalog.models():
-    print(model.id)
-```
-
-Calling a model requires credentials and an endpoint that supports it. See
-[Quickstart](../getting-started.md) for authentication.
+From Python, `Client().catalog.models()` lists the same catalog, with a Plural API
+key from `plural auth login` or `PLURAL_API_KEY`; see the
+[Quickstart](../getting-started.md).
 
 ## Create your Agent
-
-Choose a model ID from the catalog and write the instructions:
 
 ```python
 from plural import Agent
@@ -94,23 +55,16 @@ agent = Agent(
 )
 ```
 
-This Agent has no Harness, so it uses `native`, Plural's built-in tool loop. You do
-not need a custom Harness to get started.
+Task instructions describe *this* assignment; Agent instructions describe how to
+approach work in general. Keep them clear, avoid conflicting rules, and say when to
+stop.
 
-> **Tip:** Task instructions describe *this particular assignment*. Agent
-> instructions describe *how to approach work in general*, across every Task. Keep
-> them clear, avoid rules that conflict, and say when to stop.
-
-### Save the Agent in a project
-
-In a project, an Agent is a folder under `agents/` named after it, holding one
-`agent.yaml` file. Create one with:
+In a project, an Agent is a folder under `agents/` holding one `agent.yaml`, with the
+same fields as `Agent`:
 
 ```bash
 plural agent init support-assistant --model openai/gpt-5.6-luna
 ```
-
-`agent.yaml` takes the same fields as `Agent`:
 
 ```yaml
 name: support-assistant
@@ -122,85 +76,35 @@ instructions: >-
   reports that the ticket is done.
 ```
 
-Check it, then save a private copy to your hosted project:
+Check it, then save a private revision to your hosted project, with any project
+Harness it uses that is not hosted yet. Pushing never makes anything public:
 
 ```bash
 plural agent validate support-assistant
 plural agent push support-assistant --with-deps
 ```
 
-`validate` checks the model ID, the Harness, and its options. `push` saves a private
-revision, together with any project Harness the Agent uses that is not hosted yet.
-Pushing never makes anything public.
+The other fields:
 
-The fields, for reference:
-
-- `name` must match the folder name, which is also the hosted slug. An optional
-  `title` sets the display name.
-- `harness` is optional. It names a Harness in the project's `harnesses/` folder, or a
-  built-in (`claude-code` or `codex`).
-- `harness_config` sets the Harness's options. A built-in Harness checks them; a
-  Harness of your own reads them in `self.config`, over the `config:` in its
-  `harness.yaml`. Two Agents can share one Harness and differ only in options.
-- `auth: none` marks an Agent whose Harness never calls a model, so it runs
-  without credentials.
-- `endpoint` and `endpoint_key` point the Agent at its own model server; see
+- `name` matches the folder name and the hosted slug; `title` sets a display name.
+- `harness` names a Harness in `harnesses/` or a built-in (`claude-code`, `codex`), and
+  `harness_config` sets its options. A custom Harness reads them in `self.config`,
+  over its own `config:`, so two Agents can share one Harness and differ only in
+  options. See [Harnesses](harnesses.md#build-a-custom-harness).
+- `secrets` grants a subset of the variable names a custom Harness declares. Model
+  authentication comes from the Job, never the Agent.
+- `auth: none` marks an Agent whose Harness never calls a model.
+- `endpoint` and `endpoint_key` point at your own model server; see
   [Use your own endpoint](#use-your-own-endpoint).
-- `external` points the Agent at an agent service you run yourself; see
-  [External Agents](external-agents.md).
-
+- `external` points at an agent service you run yourself, which Plural calls once per
+  episode instead of running a Harness; see [External Agents](external-agents.md).
 Model keys and other credentials are never written in `agent.yaml`.
-
-## Use a different Harness
-
-To have the same kind of contestant play a different way, attach a built-in Harness
-by name, or pass an instance of a custom `Harness` subclass from the
-[Harnesses guide](harnesses.md#build-a-custom-harness):
-
-```python
-claude = Agent(
-    name="support-claude",
-    model="anthropic/claude-sonnet-5",
-    instructions="Follow the support policy and finish the ticket using the available tools.",
-    harness="claude-code",
-    harness_config={"reasoning_effort": "high"},
-)
-
-custom = Agent(
-    name="support-custom-loop",
-    model="openai/gpt-5.6-luna",
-    instructions="Follow the support policy and finish the ticket using the available tools.",
-    harness=harness,
-)
-```
-
-The Harness runs inside the Runtime (the place the world runs, usually a Docker
-container) chosen by the Task's Environment. Built-ins install their command-line
-tool there. A custom Harness still needs its dependencies in that Runtime.
-
-Model authentication comes from the Job's Client, not from the Agent. A custom
-Harness declares the environment variable names it reads, and the Agent's
-`secrets` grants a subset of those names. If one of those names is missing when
-the run starts, the error lists it and does not include the value. See
-[Harnesses](harnesses.md).
 
 ## Use your own endpoint
 
-To evaluate a model that isn't in the catalog, such as a fine-tuned model you serve
-yourself, give the Agent the address of any OpenAI-compatible server. Its model calls
-then go straight there, not through the Plural gateway:
-
-```python
-from plural import Agent
-
-tuned = Agent(
-    name="support-tuned",
-    model="support-tuned-v3",
-    endpoint="https://models.example.com/v1",
-    endpoint_key="TUNED_API_KEY",
-    instructions="Follow the support policy and finish the ticket using the available tools.",
-)
-```
+To evaluate a model that isn't in the catalog, such as a fine-tuned model you serve,
+give the Agent the address of any OpenAI-compatible server. Its calls go straight
+there, not through the Plural gateway:
 
 ```yaml
 name: support-tuned
@@ -211,30 +115,21 @@ endpoint_key: TUNED_API_KEY
 instructions: Follow the support policy and finish the ticket using the available tools.
 ```
 
-- `model` is whatever name your server expects. It isn't checked against the catalog.
-- `endpoint` is the server's base URL; Plural calls `{endpoint}/chat/completions`.
-- `endpoint_key` is optional. It names the secret holding the server's API key, never
-  the key itself. Export it, or store it in the hosted project with
-  `plural secret set NAME`, before `plural run`. It is sent only as the request's
-  bearer token, and a missing value stops the run before it starts.
-- An endpoint Agent uses the native Harness unless you give it a custom one. A custom
-  Harness reaches the endpoint through `agent.complete`, with the same key. A built-in
-  Harness such as `codex` calls models through the gateway, so it can't use an
-  endpoint.
-- An endpoint Agent can't set `provider` or `fallback_models`, and takes `secrets` only
-  for a custom Harness that declares them.
-- A Job whose Agents all use their own endpoints, or `auth: none`, needs no
-  Plural API key. The endpoint must be reachable from the Runtime.
+- `model` is whatever name your server expects; it isn't checked against the catalog.
+- Plural calls `{endpoint}/chat/completions`, which must be reachable from the Runtime.
+- `endpoint_key` is optional and names the secret holding the server's key, never the
+  key itself. Export it, or store it with `plural secret set NAME`. It is sent only as
+  the bearer token, and a missing value stops the run before it starts.
+- The Agent uses the native Harness, or a custom one, which reaches the endpoint
+  through `agent.complete`. Built-ins call the gateway, so they can't use an endpoint.
+- It can't set `provider` or `fallback_models`. A Job whose Agents all use endpoints, or
+  `auth: none`, needs no Plural API key.
 
-This is the usual way to check a trained model against the same Benchmark you used
-for the baseline; see [Training and RL](../running/training.md).
+This is how you check a trained model against the Benchmark you used for the baseline;
+see [Training and RL](../running/training.md).
 
-### Check which model answers
-
-An endpoint's `model` is only a name, and many local servers answer to a name they
-don't have. llama.cpp serves its one loaded model whatever a request asks for, and
-`mlx_lm.server` loads whatever repository the request names. So before a run, Plural
-asks the server what it has loaded and shows you what it found:
+Local servers often answer to a name they don't have, so Plural first asks the server
+what it has loaded:
 
 ```console
 $ plural run -b support-triage -a local
@@ -248,59 +143,36 @@ Agent local runs a local model you have not accepted yet:
 Is this the model you mean to evaluate? [y/N]:
 ```
 
+Plural remembers a fingerprint you accept, as SSH remembers a host key, and asks again
+when it changes. `plural run --yes` skips the question; in Python, pass
+`Job(..., allow_local_models=True)`.
+
+:::details How the fingerprint works
 Plural reads Ollama's, vLLM's, llama.cpp's, and LM Studio's reports of the loaded
-model. `mlx_lm.server` and other servers report nothing about it, so Plural
-fingerprints the model by its answers to a few fixed prompts. When the server runs on
-this machine, Plural also reads the named model's weights from the Hugging Face cache
-and counts their parameters. Weights in the cache only show what could be loaded,
-while the answers show what actually responds, so the fingerprint uses both. A server
-on another machine is identified by its answers alone, and the prompt says so. A
-warning appears when the name and the weights disagree, such as `qwen:8b` answered by
-27 billion parameters.
+model. For `mlx_lm.server` and other servers, it fingerprints the model by its answers
+to a few fixed prompts. When the server runs on this machine, Plural also reads the
+named weights from the Hugging Face cache and counts their parameters, and warns when
+name and weights disagree. A remote server is identified by its answers alone.
 
-Plural remembers a fingerprint you accept, the way SSH remembers a host key, so the
-next run of the same model goes ahead without asking. When the fingerprint changes:
+A changed fingerprint says whether the weights or only the server version changed.
+A model that answers exactly like one you accepted under another name stops the run.
+Each Trial records
+`TrialResult.model_identity`, and Plural checks the fingerprint again before each
+Trial, failing one whose model changed mid-Job. This makes a mislabeled run visible;
+it can't prove what a server you don't control runs.
 
-- If the weights are different, the run warns that the model has changed and asks
-  again.
-- If the weights are the same but the server's version is new, the run says that
-  serving changed and asks again.
-- If the model answers exactly like one you accepted under another name, the run
-  stops, naming that model, because the server is likely running it under this
-  name.
-
-`plural run --yes` uses the model without asking or remembering, even in that last
-case, for scripts and CI.
-
-In Python, `Job` refuses an endpoint model whose fingerprint you haven't accepted, and
-its error lists what it found. Accept it once with `plural run`, or pass
-`allow_local_models=True`:
-
-```python
-Job(benchmark, agents=[tuned], allow_local_models=True).run()
-```
-
-Each Trial records what it found as `TrialResult.model_identity`, with how the run
-came to trust it. Before each Trial starts, Plural checks the fingerprint again, asking
-the fixed prompts again where the answers are part of it, and a Trial whose model
-changed mid-Job fails without running. This makes a mislabeled
-run visible. It can't prove what a server you don't control runs.
-
-An `endpoint` Agent's calls bypass Plural, so they never appear in the account's
-**Usage** page and never draw on credits. The Trial still records each call's tokens
-from the `usage` the server returns, which Ollama, vLLM, llama.cpp, LM Studio, and
-`mlx_lm.server` all do. A call to a server on this machine or a private network costs
-$0. Plural can't know what a remote server charges, so its cost is left unreported.
-To have the calls observed instead, an organization admin can add the server under
-**Organization → Providers → Endpoints** in the web app. Calls the gateway routes there
-are recorded on the Trial with `billing="organization"` and a reference cost, and never
-draw on credits.
+An endpoint's calls bypass Plural, so they never appear on the **Usage** page or draw
+on credits. The Trial still records tokens from the `usage` the server returns. A
+server on this machine or a private network costs $0; a remote server's cost is left
+unreported. To have calls observed, an organization admin can add the server under
+**Organization → Providers → Endpoints**; calls the gateway routes there are recorded
+with `billing="organization"` and a reference cost.
+:::
 
 ## Keep a long episode in context
 
-A long episode outgrows any context window. A **context policy** says how the Agent's
-Harness keeps it within bounds. It is a Harness setting, so the Agent chooses one in
-`harness_config.context`:
+A long episode outgrows any context window. A **context policy**, set in
+`harness_config.context`, says how the Harness keeps it within bounds:
 
 ```yaml
 harness_config:
@@ -312,31 +184,25 @@ harness_config:
       Keep the standing orders, the supplier accounts, and what is still pending.
 ```
 
-Each Harness lists the strategies it carries out, and validation refuses one it
-doesn't. Plural's native loop carries out `window`, `summarize`, and `none`. A
-built-in vendor Harness, such as `claude-code`, manages its own context, so it accepts
-only `none`. A custom Harness declares its own with `context_strategies()` or
-`context_strategies` in `harness.yaml`, and accepts none until it does. With no
+`window` drops the oldest turns; `summarize` replaces them with a summary the Agent's
+own model writes, billed to the Agent. The instructions and latest turns always stay.
+By default a summary keeps the task, the decisions made, and anything pending. With no
 policy, the Harness keeps everything.
 
-An Agent written before the policy moved to the Harness, with `context:` at the top
-level, still loads: Plural reads it as `harness_config.context`, and the Agent keeps
-its hash.
+Validation refuses a strategy the Harness doesn't carry out. The native loop carries
+out all three. Built-ins manage their own context, so they accept only `none`. A
+custom Harness accepts none until it declares them with `context_strategies`. An
+older Agent with `context:` at the top level still loads as `harness_config.context`,
+with the same hash.
 
-`window` drops the oldest turns; `summarize` replaces them with a summary the Agent's
-own model writes, billed to the Agent. Either way the instructions and the latest turns
-stay. `summary_instructions` says what a summary keeps; by default it keeps the task,
-the decisions made, and anything still pending. Each compaction is recorded in the
-episode, and a checkpoint holds the context as it stood, so a fork or a resumed Trial
-continues from the same context. When something the Agent needed was lost in a
-compaction, `plural job inspect` names the cause `context` and tests it with a fork,
-from before that compaction, whose context policy keeps what was lost.
+Each compaction is recorded, and a Checkpoint holds the context as it stood, so a
+Fork or resumed Trial continues from it. When a compaction lost something the Agent
+needed, `plural job inspect` names the cause `context` and tests it with a Fork.
 
 ## Change what a tool says
 
-An Environment's actions describe themselves, and every Agent reads the same
-descriptions. Agents differ in how they read them, so an Agent can rewrite a tool's
-description, or hide a tool, for itself alone, with `tool_overrides`:
+Every Agent reads the same action descriptions, but Agents differ in how they read
+them. `tool_overrides` rewrites a description, or hides a tool, for one Agent alone:
 
 ```yaml
 name: quote-bot
@@ -350,30 +216,18 @@ tool_overrides:
 ```
 
 A string replaces the description; `hidden: true` leaves the tool out of what the
-model is offered. Either is part of the Agent, and of its content hash, so two Agents
-that differ only here are two Agents. The Environment and its other Agents are
-untouched. If the model calls a hidden tool anyway, the call is recorded as a step
-with `unknown_action`, never run, and the model is told the action doesn't exist.
-
-Only a model and Harness Agent has these; an [External Agent](external-agents.md)
-describes its own tools. `plural agent revise` writes them when a confirmed Finding
-blames a tool; see [Find out why an Agent fails](../running/inspector.md).
-
-## Bring an agent that runs elsewhere
-
-An agent you already run as a web service can be evaluated as it is, without moving
-its code into a Harness. Plural calls it once per episode, observes every action it
-takes, and scores its answer. See [External Agents](external-agents.md).
+model is offered. Either is part of the Agent's content hash, and the Environment is
+untouched. A call to a hidden tool is recorded as a step with `unknown_action`, never
+run, and the model is told the action doesn't exist. External Agents describe their
+own tools. `plural agent revise` writes overrides when a confirmed Finding blames a
+tool; see [Find out why an Agent fails](../running/inspector.md).
 
 ## Give the Agent credentials
 
 When an App acts as a user of a real system, such as a CRM, it needs that user's
-token. The Agent says which tokens it needs; **each person saves their own**. You and
-a coworker can run the same Agent in the same project, each as yourselves, with your
-own permissions, and every Trial records whose token acted.
-
-List each credential in `agent.yaml`, by the name the App declares, with the scopes the
-token grants:
+token. The Agent says which tokens it needs, and **each person saves their own**, so
+you and a coworker can run the same Agent each as yourselves. Every Trial records
+whose token acted.
 
 ```yaml
 name: sales-bot
@@ -385,93 +239,58 @@ credentials:
     description: Your Salesforce token.
 ```
 
-Then save your own value once, from the CLI or under **Credentials** on your Profile:
+Use the name the App declares. Save your value once, from the CLI or under
+**Credentials** on your Profile:
 
 ```bash
 plural secret set CRM_TOKEN --for agent
 ```
 
-Every Agent you run that needs `CRM_TOKEN` now uses yours. Your coworker runs the same
-command with their token, and their runs use theirs. Values are encrypted, never shown
-again, and only you can use yours.
+Values are encrypted, and only you can use yours. A value reaches only the process
+that runs the Apps, never the model, its Harness, the project, or the Trial. A run
+stops early when an App needs an undeclared credential or scope, or you have no
+value.
 
-- The value goes only to the process that runs the Apps. The model and its Harness
-  never receive it, and it is never written to the project or the Trial.
-- A run stops before it starts when an App needs a credential the Agent doesn't
-  declare, or a scope it doesn't list, or when you have no value for it.
-
-:::details Where a value can come from
-`plural run` uses, in order, a value you saved to your account, then one exported in
-your environment. CI, which signs in with a project API key rather than as you, can't
-read anyone's saved credentials, so export the values there instead. In Python, pass
-them to the Job by Agent name:
-
-```python
-agent = Agent(model="openai/gpt-5.6", name="sales-bot",
-              credentials={"CRM_TOKEN": {"scopes": ["read:accounts"]}})
-Job(task, [agent], credentials={"sales-bot": {"CRM_TOKEN": token}}).run()
-```
-
-`plural secret list --for agent` shows the names you have saved, never the values, and
+:::details Where a value comes from, and what a Trial records
+`plural run` uses a value saved to your account, then one exported in your
+environment. CI signs in with a project API key and can't read saved credentials, so
+export them there. In Python, pass them by Agent name:
+`Job(task, [agent], credentials={"sales-bot": {"CRM_TOKEN": token}})`.
+`plural secret list --for agent` shows your saved names, and
 `plural secret delete NAME --for agent` deletes one.
-:::
 
-:::details What each Trial records
-Per credential: the App, the Agent and its revision, the scopes, where the value came
-from (`hosted`, `environment`, or `provided` from Python), a short fingerprint of the
-value, and, for a saved value, which user saved it. `plural trial show` prints it.
-`scopes` is what you declare the token may do; the system that issued the token
-enforces what it can really do.
+Per credential, a Trial records the App, the Agent and revision, the scopes, the
+source (`hosted`, `environment`, or `provided`), a short fingerprint of the value, and
+who saved it. `plural trial show` prints it. `scopes` is what you declare; the issuing
+system enforces what the token can really do.
 :::
 
 ## Evaluate the Agent
 
-From the command line, run a saved Agent on a Task, or try a model without saving an
-Agent first:
+Run a saved Agent on a Task, or try a model without saving one. Add `--dry-run` to see
+the plan without calling a model:
 
 ```bash
 plural run --task ticket-1 --agent support-assistant
 plural run --task ticket-1 --model openai/gpt-5.6-luna
 ```
 
-Every run is a new Job, one run you start. Add `--dry-run` to see the plan without
-calling a model.
-
-A few things to know:
-
-- A run is recorded under `.plural/jobs/`. A run with `--record` is also recorded in
-  the hosted project, where you can see it in the web app under Jobs.
-- A live local run sends every model call through the Plural gateway, so it needs a
-  Plural API key, such as the one `plural auth login` stores. An Agent with its own
-  `endpoint` is the exception.
-- To turn conversations an agent already had into Tasks, see
-  [Start from traces](../start/from-traces.md).
-
-In Python, given a Task named `task`, run the Agent with your Client:
+Every run is a new Job, recorded under `.plural/jobs/`, and with `--record` in the
+hosted project. Model calls go through the Plural gateway, so a live run needs a
+Plural API key. In Python:
 
 ```python
 from plural import Job
 
-job = Job(task, agents=[agent], client=client)
-print(job.plan.trial_count)
-result = job.run()
+result = Job(task, agents=[agent], client=client).run()
 ```
 
-To compare Agents across many Tasks at once, use a [Benchmark](benchmarks.md).
+To compare Agents across many Tasks, use a [Benchmark](benchmarks.md). To turn
+conversations an agent already had into Tasks, see
+[Start from traces](../start/from-traces.md).
 
-## Make a useful comparison
-
-Change one thing at a time, so you know what caused a difference:
-
-- **Model:** keep the Harness and instructions the same.
-- **Instructions:** keep the model and Harness the same.
-- **Harness:** keep the model and Task set the same.
-
-Run repeated attempts to see how consistent the results are. Look at the actions the
-Agent took and the grader's evidence, not just the final score.
-
-> **Good to know:** Leave `fallback_models` unset when comparing individual models.
-> Otherwise a different model can quietly finish the work and take the credit.
-
-Advanced endpoint setup and routing work to the model you choose are covered in
-[Providers and integrations](../reference/integrations.md).
+Change one thing at a time (the model, the instructions, or the Harness) so you know
+what caused a difference. Run repeated attempts, and read the actions and the
+grader's evidence, not just the score. Leave `fallback_models` unset when comparing
+models, or another model can quietly finish the work and take the credit. Provider
+setup is in [Providers and integrations](../reference/integrations.md).

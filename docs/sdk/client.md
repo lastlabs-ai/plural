@@ -242,7 +242,7 @@ entry's pricing and is an estimate, not a provider invoice.
 `Client(max_retries=...)` configures request retries. `max_cost_usd` is the router's
 estimated per-request cost guard, not a benchmark-wide spending account or an
 independent meter for external harnesses. Package limits are documented
-[separately](../reference/definitions.md).
+[separately](../getting-started/concepts.md).
 
 ## Handle errors
 
@@ -266,4 +266,4 @@ except PluralError as exc:
 
 Do not blindly retry authentication, schema, or permission errors. For custom
 providers, Azure, Bedrock, and OpenTelemetry, continue through the
-[feature guide](../reference/feature-map.md).
+[integrations guide](../reference/integrations.md).
