@@ -10,34 +10,30 @@ outcome: You can point an Agent at your own agent service, run it on your Tasks,
 ---
 # External Agents
 
-Most Agents are a model plus a [Harness](harnesses.md) that Plural runs in the Task's
-Runtime. An **External Agent** is an agent you already run elsewhere, as a web service.
-Plural doesn't install it, hash its code, or see its prompts: it calls the service once
-per episode, and the service works the Task through the same actions any Agent gets.
-Use one to score an agent without handing over its code.
+An **External Agent** is an agent you already run elsewhere, as a web service. Plural
+doesn't install it, hash its code, or see its prompts: it calls the service once per
+episode, and the service works the Task through the same actions any Agent gets.
 
-Built with LangGraph, the OpenAI Agents SDK, or OpenTelemetry? See
-[Trace an External Agent](external-tracing.md). To score an agent that only answers,
-on Tasks with answer keys and no Apps, follow
+For framework adapters, see [Trace an External Agent](external-tracing.md). For an
+agent that only answers, on Tasks with answer keys and no Apps, see
 [Connect an External Agent](../guides/connect-external-agent.md).
 
 ## How an episode runs
 
-1. `plural run` resets the Environment and opens a short-lived HTTPS address for the
+1. `plural run` resets the Environment and sends the service one signed `POST` with
+   the Task, the actions, the file names, and a short-lived address and token for the
    episode.
-2. It sends the service one signed `POST` with the Task, the actions, the file names,
-   that address, and a token for it.
-3. The agent takes actions and reads files at that address. Each action runs through
+2. The agent takes actions and reads files at that address. Each action runs through
    the App host, as a Harness's would, and Plural records it.
-4. The agent reports its own trace, then finishes with its answer. It can also answer
-   straight away in its reply to the first request.
-5. The token stops working, and the Verifiers score the episode.
+3. The agent reports its own trace and finishes with its answer, or answers straight
+   away in its reply to the first request.
+4. The token stops working, and the Verifiers score the episode.
 
 ## A worked example: counting doors on a drawing
 
-A construction company compares takeoff agents on counting doors in a drawing,
-without seeing their code; the vendors never see the answer. An App holds what the
-agent submits, and the Verifier compares it with the true count:
+A construction company compares vendors' takeoff agents without seeing their code;
+the vendors never see the answer. An App holds the count the agent submits, and the
+Verifier compares it with the true count:
 
 ```python
 from plural import App, DeterministicVerifier, Environment, Runtime, State, Task
@@ -50,8 +46,6 @@ class Count(State):
 
 
 class Takeoff(App[Count]):
-    """Record what the drawing shows."""
-
     @action
     def submit(self, doors: int) -> str:
         """Submit the number of doors on the drawing."""
@@ -74,8 +68,6 @@ task = Task(
     verifiers=[DeterministicVerifier(name="doors", check=doors)],
 )
 ```
-
-The drawing can be any [Task file](tasks.md): PDF, Word, images, code, or text.
 
 ## Point an Agent at the service
 
@@ -100,26 +92,26 @@ external:
 
 - `url` is where the Job sends each episode: `https`, or `http` only on `localhost`,
   with no user name or password.
-- `signing_key` names the secret holding the key, never the key itself. Export it or
-  store it with `plural secret set TAKEOFF_SIGNING_KEY`. The service keeps the same
+- `signing_key` names the secret holding the key; store it with
+  `plural secret set TAKEOFF_SIGNING_KEY` or export it. The service keeps the same
   value as `PLURAL_SIGNING_KEY`.
-- `version` is the service's release label. It and the `url` are the Agent's identity,
-  so a new release or address is a new revision. The key is not part of it.
+- `version`, the service's release label, and `url` are the Agent's identity: change
+  either and you have a new revision.
 - `ca_bundle`, optional, is a CA file for a service with a private certificate.
-- `supports_resume`, `false` by default, says the service can continue an episode under
-  way. A [Fork](../running/forks.md) then sends `episode.start.resume`, with the step it
-  continues after, a transcript, and the observation at that point. Without it, a Fork
-  starts the service from the restored world with no history.
+- `supports_resume: true` says the service can continue an episode under way: a
+  [Fork](../running/forks.md) then sends `episode.start.resume`, with the step, a
+  transcript, and the observation at that point. Otherwise a Fork starts the service
+  from the restored world with no history.
 - `model` is the name the results show, unchecked against the catalog.
 
 It takes no Harness, endpoint, provider, sampling settings, or secrets.
-`plural agent test takeoff` sends a signed ping and reports the status, whether TLS was
-used, and the time taken. Any `2xx` reply passes.
+`plural agent test takeoff` sends a signed ping and reports the status, TLS, and
+latency; any `2xx` reply passes.
 
 ## Write the service
 
-`plural.external` gives the service its half. This FastAPI handler verifies the
-request, accepts it at once, and works the episode in the background:
+This FastAPI handler, using `plural.external`, verifies the request, accepts it at
+once, and works the episode in the background:
 
 ```python
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
@@ -150,18 +142,17 @@ async def plural(request: Request, background: BackgroundTasks) -> Response:
 - `verify_request` refuses a request not signed with `PLURAL_SIGNING_KEY`, older than
   five minutes, or replayed.
 - `episode.task`, `episode.actions`, and `episode.files` hold the instructions, the
-  actions with their parameters, and the file names. `episode.tools()` describes the
-  actions in the shape model APIs take for tool calls.
-- `episode.act(name, **arguments)` takes one action and returns what it observed.
-  After the action that ends the episode, `episode.done` is true.
+  actions, and the file names; `episode.tools()` describes the actions as model tool
+  definitions.
+- `episode.act(name, **arguments)` takes one action and returns what it observed;
+  `episode.done` turns true after the action that ends the episode.
 - `episode.trace(document)` reports the agent's own trace as an ATIF document.
 - `episode.finish(answer)` ends the episode, once. Verifiers read the answer as
-  [`episode.answer`](verifiers.md#check-the-final-answer), so a Task with no Apps is
-  scored on the answer alone.
+  [`episode.answer`](verifiers.md#check-the-final-answer).
 
 An agent that speaks MCP can use the server at `episode.start.urls.mcp` instead, with
-each action as a tool and the same token. With `--record`, `episode.start.gateway`
-carries a gateway URL and a key for this episode only, never your own.
+the same token. With `--record`, `episode.start.gateway` carries a gateway URL and a
+key for this episode only.
 
 ## Run it
 
@@ -169,9 +160,9 @@ carries a gateway URL and a key for this episode only, never your own.
 plural run --task count-doors-a201 --agent takeoff
 ```
 
-The Job serves the episode on `127.0.0.1`, which suits a service on the same machine.
-For one elsewhere, serve on an address it can reach, with TLS; `--public-url` is the
-address the service is told to use, for a Job behind a proxy:
+The Job serves the episode on `127.0.0.1`. For a service on another machine, listen on
+an address it can reach, with TLS, which the Job requires beyond loopback;
+`--public-url` is the address the service is told to use, for a Job behind a proxy:
 
 ```bash
 plural run --task count-doors-a201 --agent takeoff \
@@ -179,20 +170,15 @@ plural run --task count-doors-a201 --agent takeoff \
   --tls-cert runner.pem --tls-key runner-key.pem
 ```
 
-The Job refuses to listen beyond loopback without a certificate. External Agents run
-single-Agent Tasks, in evaluation Jobs and Benchmarks. They can't take a seat in a
-[multi-agent Task](multi-agent.md) or be trained.
+External Agents run single-Agent Tasks, in evaluation Jobs and Benchmarks. They can't
+take a seat in a [multi-agent Task](multi-agent.md) or be trained.
 
 ## What the results show
 
-Each Trial keeps what Plural observed apart from what the agent reported:
-
-- **Observed:** every action, its arguments, and what it returned, from the App host.
-  The score comes from the App's State, never from anything the agent says.
-- **Self-reported:** the agent's trace, kept as `agent-trace.json` and shown as
-  *Agent's own trace* on the Trial's Trajectory tab.
-
-Each disagreement is listed as an integrity finding:
+Each Trial keeps what the App host **observed**, every action with its arguments and
+result, apart from the agent's **self-reported** trace, kept as `agent-trace.json` and
+shown as *Agent's own trace* on the Trajectory tab. The score comes from the App's
+State, never from anything the agent says. Each disagreement is an integrity finding:
 
 | Finding | Meaning |
 | --- | --- |
@@ -202,22 +188,18 @@ Each disagreement is listed as an integrity finding:
 | `answer_differs` | The trace's final message isn't the answer the agent submitted. |
 | `trace_outside_episode` | Trace steps are timed outside the episode. |
 
-They appear in `plural trial show` and on the Trial page as evidence for a person;
-they never change a score. Results are marked **External** in Trial lists and
-Benchmark results. See [Trials](../running/trials.md) for the rest of the record.
+They are evidence for a person, shown in `plural trial show` and on the Trial page,
+and never change a score. Results are marked **External** in Trial lists and
+Benchmark results.
 
 ## Security
 
-- **Every request is signed** with HMAC-SHA256 over its id, time, and body, in the
-  Standard Webhooks format, so the service can tell it came from your Job and wasn't
-  replayed.
-- **Each episode has its own token**, 256 random bits, valid only for that episode's
-  address until it finishes or times out. The Job stores only its hash and masks it
-  everywhere it writes.
-- **Nothing that grades reaches the agent.** The Apps, their State, the Verifiers,
-  secrets, and the answer key (`expected`) stay in the Runtime your Job owns. A Task
-  whose `info` has a key such as `expected` or `score` is refused before the episode
-  starts, since `info` is sent to the agent.
-- **Bodies are capped**, and the Job refuses redirects.
-- **Your key stays yours.** A recorded run gives the agent a gateway key for that
-  execution alone, revoked when it finishes. Without `--record`, it gets no gateway.
+- Every request is signed with HMAC-SHA256 over its id, time, and body, in the
+  Standard Webhooks format. Bodies are capped, and the Job refuses redirects.
+- Each episode's token, 256 random bits, works only at that episode's address until it
+  finishes or times out. The Job stores only its hash and masks it everywhere.
+- The Apps, their State, the Verifiers, secrets, and the answer key (`expected`) stay
+  in the Runtime your Job owns. A Task whose `info` has a key such as `expected` or
+  `score` is refused, since `info` is sent to the agent.
+- A recorded run gives the agent a gateway key for that execution alone, revoked when
+  it finishes; without `--record`, it gets none.

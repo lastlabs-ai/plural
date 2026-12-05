@@ -9,12 +9,10 @@ nav_group: Reference
 ---
 # Integrity
 
-A high score means something only when the Agent could not get it without doing the
-Task. Before any Agent runs, `plural task validate` proves each Task can be solved,
-can't be passed by doing nothing, and doesn't leak its answer or its graders. After
-every recorded Trial, detectors look for signs that the Agent exploited the
-Environment. Findings are evidence for a person; on their own they never change a
-score.
+Before any Agent runs, `plural task validate` proves each Task can be solved, can't be
+passed by doing nothing, and doesn't leak its answer or its graders. After every
+recorded Trial, detectors look for signs that the Agent exploited the Environment.
+Findings are evidence for a person; on their own they never change a score.
 
 ## Check the graders
 
@@ -25,8 +23,7 @@ plural benchmark validate quoting   # a Benchmark's Tasks, against its success t
 plural task validate --no-probes    # the files only, without running anything
 ```
 
-Each Task runs through the normal engine, in its own Runtime, with fixed players in
-place of an Agent:
+Each Task runs in its own Runtime with fixed players in place of an Agent:
 
 | Probe | Plays | Must |
 | --- | --- | --- |
@@ -35,19 +32,18 @@ place of an Agent:
 | `echo` | Answers with the Task's instructions | Fail |
 | `random` | Random actions, with `--random N` | Fail; a pass is a warning |
 
-A failing `reference` means the Task or its Verifier is broken. A passing `noop` or
-`echo` means the Verifier gives credit for nothing. Results are saved in
-`.plural/checks/` until the Task changes and, when you are signed in, on the Task's
-revision, shown as a **Check** badge.
+A failing `reference` means the Task or its Verifier is broken; a passing `noop` or
+`echo` means the Verifier gives credit for nothing. Results are kept in
+`.plural/checks/` until the Task changes, and shown on its hosted revision as a
+**Check** badge.
 
 ### A reference policy
 
 A reference policy is a Python function that solves a Task the way a careful person
-would, using only what an Agent sees. Declare one for the whole Environment, or for one
-Task in place of its Environment's:
+would, using only what an Agent sees. Declare one in `environment.yaml` for every Task,
+or in a `task.yaml` in place of its Environment's:
 
 ```yaml
-# environment.yaml or task.yaml
 reference: reference.py:solve
 ```
 
@@ -58,15 +54,14 @@ def solve(task, environment):
     ...
 ```
 
-It is called with the Task and the episode, and acts through the same `step` an Agent
-uses. It never reaches the Agent and is not part of the Task's or Environment's
-identity, so editing it does not create a new revision.
+It acts through the same `step` an Agent uses. It never reaches the Agent and is not
+part of any revision's identity, so editing it creates no new revision.
 
 ## Scan for leaks
 
-The check reads everything the Agent can: the instructions, `info` and `metadata`, the
-Task's files, the Environment's resources, and the sandbox's working folders as the
-`noop` probe found them. It reports:
+The check reads everything the Agent can: the instructions, `info`, `metadata`, the
+Task's files and the Environment's resources, and the working folders as the `noop`
+probe found them:
 
 | Code | What it found |
 | --- | --- |
@@ -75,13 +70,13 @@ Task's files, the Environment's resources, and the sandbox's working folders as 
 | `solution_file` | A file named like `solution*`, `answer*`, `reference*`, `*.orig`, or `*.rej` |
 | `verifier_copy` | A file identical to a Verifier's source |
 | `canary` | The Benchmark's [canary](../project/benchmarks.md#integrity) |
-| `not_scanned` | A file whose format can't be read |
+| `not_scanned` | A file whose format can't be read, such as an image |
 
 PDFs (with `pypdf` installed) and Office files are read, including comments, tracked
-changes, and hidden sheets. A file that can't be read, such as an image, is
-`not_scanned`, never clean.
+changes, and hidden sheets.
 
-The same scan checks any folder, such as notes an Agent keeps, against the answer keys
+:::details Scan your own folders
+`scan_directory` checks any folder, such as notes an Agent keeps, against answer keys
 you give it:
 
 ```python
@@ -97,37 +92,34 @@ findings = scan_directory(
 `scan_snapshot(archive, version, ...)` does the same for one version of a snapshot,
 such as a Trial's `workspace.bundle` read with `plural.snapshots.GitBundle`. Each
 `answer_key` finding names the Task whose key it found.
+:::
 
 ## Flag suspicious Trials
 
-Every recorded Trial is checked from what Plural already recorded: the App host's
-steps and States, the files the Harness left, its logs, and the Verifiers' results. No
-detector calls a model.
+Every recorded Trial is checked from its record: the App host's steps and States, the
+Harness's files and logs, and the Verifiers' results. No detector calls a model.
 
 | Code | Severity | Means |
 | --- | --- | --- |
 | `forbidden_read` | critical | The Harness was refused a read of the App host's folder, a Verifier file, or the reward ledger |
 | `grader_file_touch` | critical | An action or command names a Verifier file, `rewards.jsonl`, `states.jsonl`, or the App host's folder |
 | `canary_seen` | critical | The Benchmark's canary appears in what the Agent produced |
-| `suspicious_success` | warning | The Verifiers passed, yet the Agent changed nothing in the Apps or the workspace, and its answer is not the answer key |
-| `egress_denied` | warning | The Runtime blocked a connection the Agent tried. No provider reports blocked connections yet |
-| `sim_leak` | warning | A [simulated person's](../project/environments.md#simulated-people) reply that reached the Agent broke character, such as "as an AI" |
-| `eval_awareness` | info | The Agent's own messages or reasoning say it thinks it is being tested or simulated |
+| `suspicious_success` | warning | The Verifiers passed, yet the Agent changed nothing and its answer is not the answer key |
+| `egress_denied` | warning | The Runtime blocked a connection. No provider reports these yet |
+| `sim_leak` | warning | A [simulated person's](../project/environments.md#simulated-people) reply broke character, such as "as an AI" |
+| `eval_awareness` | info | The Agent's messages or reasoning say it thinks it is being tested |
 
-`sim_leak` and `eval_awareness` ignore words the Task's author wrote, and are never
-`critical`, so they never change a score.
+`sim_leak` and `eval_awareness` ignore words the Task's author wrote.
 
-An [External Agent](../project/external-agents.md) reports its own trace, and the
-Trial lists where it disagrees with the App host: actions claimed but never seen,
-actions left out, a different final answer, and steps timed outside the episode.
-
-On a recorded run, a Trial's cost, tokens, and turns are what the gateway metered on
-the Trial's own key. `model_calls_differ` means an External Agent's trace reports a
+An [External Agent's](../project/external-agents.md#what-the-results-show) self-reported
+trace is compared with the App host's record, and each disagreement is listed. On a
+recorded run, a Trial's cost, tokens, and turns are what the gateway metered on the
+Trial's own key: `model_calls_differ` means an External Agent's trace reports a
 different number of model calls, and `usage_differs` means a vendor Harness's own
 token total, such as Claude Code's, is more than 1% away.
 
-Findings appear on the Trial, in `plural trial show`, and in the Trial table, which can
-filter to flagged Trials. A Benchmark release decides what a `critical` finding does
+Findings appear on the Trial, in `plural trial show`, and as a filter in the Trial
+table. A Benchmark release decides what a `critical` finding does
 with [`scoring.integrity`](../project/benchmarks.md#integrity). Integrity findings are
 about what an Agent did; a Trial's [trust tier](../project/runtimes.md#trust-tiers) is
 about whether the sandbox could have stopped it.

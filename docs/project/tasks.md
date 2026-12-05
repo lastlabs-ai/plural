@@ -14,7 +14,6 @@ A **Task** is one assignment in an [Environment](environments.md). If the Enviro
 is a support desk, a Task is one support ticket. The Environment says how the world
 *works*; the Task says what is true about *this case*: what the Agent should do, how
 the world starts, which files it needs, and which [Verifiers](verifiers.md) grade it.
-You write the world once and add as many cases as you like.
 
 ## What goes in a Task
 
@@ -30,16 +29,15 @@ You write the world once and add as many cases as you like.
 
 The Agent sees the instructions, `info`, `metadata`, and whatever actions return. Keep
 answers out of all of them: put them in `expected`, or in `initial_state`, where they
-become hidden State a Verifier can check.
-
-A Task whose Environment has a party, such as a game of poker, is played by several
-Agents; `seat_instructions` gives one seat instructions of its own. See
+become hidden State a Verifier can check. A Task played by several Agents, such as a
+game of poker, can also give each seat `seat_instructions`; see
 [Several Agents in one Task](multi-agent.md).
 
 ## Create a Task
 
 In Python, using the `environment` and `verifier` from the
-[support queue tutorial](../tutorials/support-queue.md):
+[support queue tutorial](../tutorials/support-queue.md), a `Task` runs directly with
+`Job`:
 
 ```python
 from plural import Task
@@ -54,8 +52,6 @@ task = Task(
 )
 ```
 
-A `Task` built in Python runs directly with `Job`, which is handy for scripting.
-
 ## Save a Task in a project
 
 In a [project](../getting-started.md#2-create-a-project), each Task is a folder under
@@ -65,9 +61,7 @@ In a [project](../getting-started.md#2-create-a-project), each Task is a folder 
 plural task init ticket-1 --environment support-queue --verifier correct-category
 ```
 
-This creates `tasks/ticket-1/task.yaml` and `instruction.md`. Add a `resources/`
-folder when the Task needs its own files. This is `task.yaml` from the support queue
-tutorial:
+This creates `tasks/ticket-1/task.yaml` and `instruction.md`:
 
 ```yaml
 name: ticket-1
@@ -80,44 +74,33 @@ initial_state:
   ticket_id: ticket-1
 ```
 
-Check the Task and everything it depends on:
-
-```bash
-plural task validate ticket-1
-```
-
-Validation loads the Environment and each Verifier and reports every problem it finds,
-including placeholders a template left for you to fill in.
-
-The CLI and the Python SDK read the same folders: `Workspace(Project.find()).get("task",
-"ticket-1")`, from `plural.project`, loads the saved Task as an ordinary `Task`.
+`plural task validate ticket-1` loads the Environment and each Verifier and reports
+every problem, including placeholders a template left. In Python,
+`Workspace(Project.find()).get("task", "ticket-1")`, from `plural.project`, loads the
+saved Task.
 
 ### The manifest fields
 
-- `name` must match the folder name, which is also the Task's slug in the hosted
-  project. Benchmarks, Jobs, and results call the Task by this name. The optional
-  `title`, such as `title: Refund triage`, is its display name; changing it renames
-  the hosted Task without changing its revision or hash.
+`task.yaml` takes the fields in the table above, plus:
+
+- `name` must match the folder name, which is also the Task's hosted slug and what
+  Benchmarks, Jobs, and results call it. The optional `title` is its display name;
+  changing it doesn't create a revision.
 - `instructions` is the path of a UTF-8 file in the Task folder, `instruction.md` by
   default.
 - `environment` names one Environment in `environments/`, and `verifiers` lists at
   least one Verifier in `verifiers/`, each once.
-- `initial_state`, `info`, `goals`, and `metadata` mean the same as the `Task` fields
-  above.
-- `expected` is the answer key. Verifiers read it as `episode.expected`, and it is never
-  sent to the Agent. It is the place for the answer in an Environment with no Apps;
-  with Apps, hidden values can also go in `initial_state`.
-- `resources` lists files and folders to give the Task, relative to its folder. It
-  defaults to `resources`, and a missing `resources/` folder is not an error. Paths must
-  stay inside the Task folder. See [Resources](#resources).
+- `expected` is never sent to the Agent, and is where the answer goes in an Environment
+  with no Apps.
+- `resources` lists files and folders relative to the Task folder, and must stay inside
+  it. It defaults to `resources`, and a missing folder is not an error.
 - `reference` names a function that solves this Task, such as `reference.py:solve`, in
   place of its Environment's `reference`. `plural task validate` plays it to prove the
   Task can be solved; see [Integrity](../operations/integrity.md#a-reference-policy).
   It never reaches the Agent, and changing it does not create a new revision.
-- `from_checkpoint` starts the Task partway through another Trial, from a Checkpoint
-  saved as `TRIAL/NAME` with `plural trial checkpoint`. Each Trial restores every App's
-  State and the workspace files from that moment instead of resetting, and the Agent
-  gets the history before it as the
+- `from_checkpoint` starts the Task from a Checkpoint saved as `TRIAL/NAME` with
+  `plural trial checkpoint`. Each Trial restores every App's State and the workspace
+  instead of resetting, and the Agent gets the earlier history as the
   [fork rule](../running/forks.md#how-the-history-reaches-the-agent) decides. The
   Task's hash includes the Checkpoint, so a Benchmark of such Tasks measures one hard
   moment exactly. The Environment must be
@@ -139,46 +122,37 @@ sets any of `instructions`, `initial_state`, `expected`, `info`, `metadata`, and
 plural task cases ticket-1 cases.jsonl --benchmark support-triage
 ```
 
-Every case becomes its own Task folder, a copy of `ticket-1` with the case's fields, so
-it is validated, pushed, and versioned like any other Task. Every case is checked before
-any folder is written. Run the command again with `--replace` after you edit the cases.
+Each case becomes its own Task folder, a copy of `ticket-1` with the case's fields,
+validated, pushed, and versioned like any other. Every case is checked before any folder
+is written. After editing the cases, run the command again with `--replace`.
 
 ### Push and pull
 
-Pushing saves the Task as an unchangeable, private revision in the hosted project this
-checkout is bound to:
-
 ```bash
 plural task push ticket-1 --with-deps
-```
-
-`--with-deps` also pushes the Environment and Verifiers when they are not hosted yet.
-Without it, each dependency must already be pushed with identical content, or the push
-stops before uploading anything. Unchanged content reuses the existing revision; changed
-content becomes the next numbered revision and the Task's current one, so you never bump
-`version`. Pushing never makes a Task public.
-
-```bash
 plural task pull ticket-1
 ```
 
+Pushing saves the Task as an unchangeable, private revision in the hosted project this
+checkout is bound to. `--with-deps` also pushes the Environment and Verifiers when they
+are not hosted yet; without it, each must already be pushed with identical content, or
+nothing is uploaded. Unchanged content reuses the existing revision; changed content
+becomes the next numbered revision, so you never bump `version`. Pushing never makes a
+Task public.
+
 Pull restores a hosted revision into `tasks/ticket-1/`, plus its Environment and
-Verifiers if this project lacks them; a Task created in the web app is written from its
-stored content. It refuses to overwrite local files that differ unless you pass
-`--force`, which keeps the old copy under `.plural/backups`.
+Verifiers if this project lacks them. It refuses to overwrite local files that differ
+unless you pass `--force`, which keeps the old copy under `.plural/backups`.
 
 ## Set the initial State
 
-The **State** is an App's hidden truth, such as the correct category for a ticket. Use
-`initial_state` when each Task should start the world differently.
+The **State** is an App's hidden truth, such as the correct category for a ticket. Each
+App marks the fields a Task may set with `initial()`, and constraints passed there, such
+as `pattern=r"^[a-z]{5}$"`, apply to the Task's values. Plural checks the values against
+the App's State schema and loads them before each Trial calls `reset`. A Task cannot set
+unmarked fields, such as whether the episode is already solved.
 
-Each App marks the State fields a Task may set with `initial()`. Constraints passed
-there, such as `pattern=r"^[a-z]{5}$"`, are requirements on the value a Task saves.
-Plural checks the values against the App's State schema and loads them before each
-Trial calls `reset`. A Task cannot set unmarked fields, such as whether the episode is
-already solved.
-
-With several Apps, key `initial_state` by App name. With one, give its fields directly:
+With several Apps, key `initial_state` by App name; with one, give its fields directly:
 
 ```yaml
 initial_state:
@@ -188,17 +162,16 @@ initial_state:
     invoices: [{id: INV-101, status: paid}]
 ```
 
-For an MCP or OpenAPI App, the App's `reset` hook receives its part of `initial_state`
-and seeds the system; see
+An MCP or OpenAPI App's `reset` hook receives its part and seeds the system; see
 [Connect an MCP server](../guides/connect-mcp-server.md#5-make-a-remote-server-safe-to-benchmark).
 
 ## Resources
 
 **Resources** are files the world starts with. A file every case shares, such as the
-support policy, belongs to the Environment, listed under `resources` in
-`environment.yaml`. A file for one case, such as a customer's invoice, goes in the
-Task's `resources/` folder and reaches that Task's Trials only. Each Trial reads both,
-read-only, in separate folders, so the two never collide:
+support policy, belongs to the Environment, under `resources` in `environment.yaml`. A
+file for one case, such as a customer's invoice, goes in the Task's `resources/` folder
+and reaches that Task's Trials only. Each Trial reads both, read-only, in separate
+folders:
 
 ```text
 /workspace/resources/
@@ -207,35 +180,27 @@ read-only, in separate folders, so the two never collide:
 ```
 
 `plural.mcp.environment_resources()` and `plural.mcp.task_resources()` return the two
-folders, from a Python App or a [FastMCP server](../guides/connect-mcp-server.md).
-Files are not added to the model's prompt automatically: the Agent sees only what
-`reset` and the actions return. A custom Harness with filesystem access may read every
-staged file, so package together only inputs that should be reachable together, and
-keep case-specific files out of the Environment.
+folders, from a Python App or a [FastMCP server](../guides/connect-mcp-server.md); a
+custom Harness finds them under `PLURAL_RESOURCES_DIR`. Files are not added to the
+model's prompt: the Agent sees only what `reset` and the actions return. A custom
+Harness with filesystem access may read every staged file, so keep case-specific files
+out of the Environment.
 
-A Task file can be of any type: a PDF, a spreadsheet, a drawing, an image, code, or
-text. Each may be up to 16 MiB, and a Task's files up to 256 MiB together. Text up to
-1 MiB is saved inside the Task; any other file is saved once by the SHA-256 of its
-bytes, and the Task records that digest and the file's type, so changing a file changes
-the Task's hash. `plural task push` uploads each file the hosted project lacks, and
-`plural pull` downloads them again. The web app previews PNG, JPEG, GIF, and WebP
-images inline; every other file downloads.
+A Task file can be any type, up to 16 MiB each and 256 MiB together. Text up to 1 MiB is
+saved inside the Task; any other file is saved by the SHA-256 of its bytes, so changing
+a file changes the Task's hash. `plural task push` uploads each file the hosted project
+lacks. The files MCP server (`server: plural.mcp.files:server`) returns text by lines,
+an image as an image a multimodal model can see, and any other file as bytes.
 
-The files MCP server (`server: plural.mcp.files:server`) lists each file's type and
-size, and its `read_file` returns text by lines, an image as an image a multimodal
-model can see, and any other file as bytes. A custom Harness can open the file under
-`PLURAL_RESOURCES_DIR`.
-
-A `Task` built in Python takes files as `resources=[...]` of
-`plural.environments.Resource`: `Resource("invoice.csv", content=..., content_type="text/csv")`
-inline, or `Resource.from_file("drawings/A-201.pdf")` from disk. A URI alone does not
-fetch data; for data fetched when a run starts, use `resolver` delivery, as described in
-[Environment resources](environments.md#resources).
+In Python, pass `resources=[...]` of `plural.environments.Resource`:
+`Resource("invoice.csv", content=..., content_type="text/csv")` inline, or
+`Resource.from_file("drawings/A-201.pdf")`. For data fetched when a run starts, use
+`resolver` delivery; see [Environment resources](environments.md#resources).
 
 ## A worked example
 
-This App reads both kinds of data: the ticket's issue and answer from `initial_state`,
-the shared policy from the Environment's resources, and the invoice from the Task's:
+This App reads the ticket's issue and answer from `initial_state`, the shared policy
+from the Environment's resources, and the invoice from the Task's:
 
 ```python
 from plural import App, State, action, initial
@@ -264,8 +229,6 @@ class TicketTriage(App[TicketState]):
     @action
     def categorize(self, category: str) -> str:
         """Assign billing, technical, or account and finish the case."""
-        if category not in {"billing", "technical", "account"}:
-            raise ValueError("Choose billing, technical, or account")
         self.state.category = category
         return f"Assigned to {category}."
 
@@ -273,10 +236,8 @@ class TicketTriage(App[TicketState]):
         return bool(self.state.category)
 ```
 
-The default `reset` loads the Task's `issue` and `expected` into State; the override
-adds only what the Agent sees first. `expected` stays in State, where the Verifier reads
-it and the Agent never sees it. Both are prepared before `reset`, so a `reset` override
-should keep the State fields the Task set. The Task supplies them:
+The default `reset` loads the Task's `issue` and `expected` into State, so an override
+should keep them; this one only adds what the Agent sees first. The Task supplies them:
 
 ```yaml
 # tasks/duplicate-charge/task.yaml
@@ -292,9 +253,9 @@ initial_state:
 ```
 
 with the invoice at `tasks/duplicate-charge/resources/invoice.csv`, the policy listed
-under `resources` in `environments/ticket-triage/environment.yaml`, and the
+in `environments/ticket-triage/environment.yaml`, and the
 [DeterministicVerifier example](verifiers.md#deterministicverifier) as `correct-team`.
-Validate, preview, then run it:
+Validate, preview, then run it with a Plural API key (see [Jobs](../running/jobs.md)):
 
 ```bash
 plural task validate duplicate-charge
@@ -302,12 +263,8 @@ plural run --task duplicate-charge --model openai/gpt-5.6-luna --dry-run
 plural run --task duplicate-charge --model openai/gpt-5.6-luna
 ```
 
-A live run needs a Plural API key (see [Jobs](../running/jobs.md)). `plural trial show
-TRIAL_ID` prints the score, the Verifier's evidence, and the artifacts folder, where
-`trajectory.jsonl` shows what reached the Agent and `state.json` shows that the answer
-stayed in hidden State. The `local` runtime is a trusted subprocess, not a sandbox; see
-[Runtime](environments.md#runtime).
-
-Keep one clear outcome per Task. Include common cases and important failures, test your
-Verifiers on known outcomes, and collect Tasks into a [Benchmark](benchmarks.md) to
-compare Agents.
+`plural trial show TRIAL_ID` prints the score, the Verifier's evidence, and the
+artifacts folder, where `trajectory.jsonl` shows what reached the Agent and
+`state.json` shows that the answer stayed hidden. The `local` runtime is a trusted
+subprocess, not a sandbox; see [Runtime](environments.md#runtime). Collect Tasks into a
+[Benchmark](benchmarks.md) to compare Agents.

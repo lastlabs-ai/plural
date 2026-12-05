@@ -207,7 +207,7 @@ try:
         assert stored.status == "succeeded" and stored.trials[0].score == 1, stored
         print(
             f"PASS: 6 validators, dry-run, native loop, 6-Trial benchmark, "
-            f"zero-score case, total-reward score, local review completion "
+            f"zero-score case, no rewards in evaluation, local review completion "
             f"({ModelFixture.calls} controlled model responses)."
         )
 finally:

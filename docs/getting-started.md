@@ -10,9 +10,8 @@ nav_group: Start
 # Quickstart
 
 In about twenty minutes you'll build a small Wordle game, score a model on two puzzles,
-and open the results in the web app. Every block can be pasted as it is, and you need
-an account only at step 8. [Core concepts](getting-started/concepts.md) explains the
-words. Already have a system or traces? See
+and open the results in the web app. Every block pastes as it is; you need an account
+only at step 8. Already have a system or traces? See
 [Start from what you have](#start-from-what-you-have).
 
 ## 1. Install
@@ -30,9 +29,8 @@ uv tool install "plural[mcp]>=0.22.1"
 ```
 :::
 
-`[mcp]` lets Plural run MCP servers. Other extras: `daytona` for the Daytona Runtime
-and `keyring` to keep credentials in your OS keyring. In a uv project, use
-`uv add "plural[mcp]>=0.22.1"`.
+`[mcp]` lets Plural run MCP servers; `daytona` adds the Daytona Runtime and `keyring`
+the OS keyring. In a uv project, use `uv add "plural[mcp]>=0.22.1"`.
 
 ## 2. Create a project
 
@@ -90,10 +88,9 @@ class Wordle(App[Game]):
         return self.state.solved or self.state.remaining <= 0
 ```
 
-`Game` is the App's **State**, its private truth, which the Agent never sees;
-`initial()` marks `secret` as a field each Task sets. The model reads `guess`'s
-docstring and sees only what it returns, or the `ValueError` message. The App grades
-nothing; that is the Verifier's job.
+`Game` is the App's **State**, which the Agent never sees; `initial()` marks `secret`
+as a field each Task sets. The model reads `guess`'s docstring and sees only what it
+returns or raises. The App grades nothing.
 
 ## 4. Describe the Environment
 
@@ -113,19 +110,17 @@ limits:
   max_seconds: 120
 ```
 
-Then write its README and check it:
+The `local` **Runtime** runs the game on your machine as a trusted subprocess. Write
+its README and check it; validation prints the one tool the Agent sees, `guess`:
 
 ```bash
 echo "Guess a hidden five-letter word in six tries." > environments/wordle/README.md
 plural env validate wordle
 ```
 
-It prints the content hash and the one tool the Agent sees, `guess`. The `local`
-**Runtime** runs the game on your machine as a trusted subprocess.
-
 ## 5. Write two Tasks
 
-A **Task** is one problem to solve. Each Wordle Task is one puzzle, with its own secret:
+A **Task** is one problem to solve; here, one puzzle with its own secret:
 
 ```bash
 for word in crane slate; do
@@ -136,11 +131,11 @@ done
 ```
 
 Each `task.yaml` names the Environment and Verifier, and `initial_state` sets the
-App's `secret`, so the Agent sees only the instructions and what each guess returns.
+App's `secret`.
 
 ## 6. Write a Verifier
 
-A **Verifier** decides what counts as good work. Create one:
+A **Verifier** decides what counts as good work:
 
 ```bash
 plural verifier init solved
@@ -161,8 +156,8 @@ def check(episode: Episode) -> VerifierOutput:
     return VerifierOutput(score=float(solved), evidence=[f"solved={solved} after {used} guesses"])
 ```
 
-`check` grades what actually happened, not the model's claim that it won. Its
-**score** is what a Benchmark ranks on. A Verifier can also declare
+`check` grades what happened, not the model's claim that it won. Its **score** is what
+a Benchmark ranks on; a Verifier can also declare
 [Metrics and gates](project/verifiers.md#declare-metrics).
 
 ## 7. Group the Tasks into a Benchmark
@@ -190,38 +185,28 @@ echo "Two Wordle puzzles. A score is the share solved in six guesses." > benchma
 plural benchmark validate wordle
 ```
 
-Validation also checks that a do-nothing Agent fails, and that no answer key is in a
-file the Agent can see.
+Validation also checks that a do-nothing Agent fails and that no answer key is visible
+to the Agent.
 
 ## 8. Sign in and run it
 
-Calling a model needs an account. Sign up at [pluralintel.com](https://pluralintel.com)
-(during early access, an invitation from your organization skips the waitlist). The
-short tour ends by creating an **API key**, shown once. Sign in with it; it is stored
-in your user config folder, never in a project:
+Calling a model needs an account. Sign up at [pluralintel.com](https://pluralintel.com),
+then sign in through the browser. The API key it mints is kept in your OS keyring or
+user config folder, never in a project:
 
 ```bash
-plural auth login --api-key-stdin
+plural auth login
 ```
 
-Without a flag, `plural auth login` signs in through the browser; `plural auth status`
-checks it. In CI, set `PLURAL_API_KEY`. A login acts for one organization; to switch,
-select another in the web app and log in again.
-
-Model calls are billed to your credits at the provider's price. A **Job** runs the
-Benchmark; each attempt at one Task is a **Trial**:
+In CI, set `PLURAL_API_KEY` instead. A login acts for one organization. Model calls are billed to your credits
+at the provider's price. A **Job** runs the Benchmark; each attempt at one Task is a
+**Trial**:
 
 ```bash
 plural run --benchmark wordle --model openai/gpt-5.6-luna
 ```
 
-```text
-  [1/2] trl_a3c4c32fe982f553d6eaf682  crane  succeeded  score=1.000  | 1 succeeded, 0 failed, mean 1.000
-  [2/2] trl_7141ed163cc5f72c17a5c3a4  slate  succeeded  score=1.000  | 2 succeeded, 0 failed, mean 1.000
-Job job_a9ecd47fc78ca7293e5bc68a succeeded.
-```
-
-The model played both puzzles through `guess`, and the Verifier scored each one:
+It prints one line per Trial with its score, then the Job's id. Then:
 
 ```bash
 plural job show <job-id>        # each Trial, its status and score
@@ -229,9 +214,9 @@ plural trial show <trial-id>    # the score, the Verifier's evidence, and the lo
 plural job inspect <job-id>     # why each failed Trial failed
 ```
 
-`plural model list` shows other models, and `--dry-run` shows what a run would do
-without calling one. The Job is saved under `.plural/jobs/`, and
-`plural job rerun <job-id>` repeats it with exactly the same inputs.
+`--dry-run` previews a run without calling a model, and `plural model list` shows
+other models. The Job is saved under `.plural/jobs/`; `plural job rerun <job-id>`
+repeats it with exactly the same inputs.
 
 ## 9. See it in the web app
 
@@ -242,24 +227,19 @@ plural init wordle --push
 plural run --benchmark wordle --model openai/gpt-5.6-luna --record
 ```
 
-`--push` registers the folder as a hosted project; nothing local is overwritten.
-`--record` still runs here, and records the Job as it runs. Open **Jobs** at
-[pluralintel.com](https://pluralintel.com) to see each Trial's score, every guess, the
-evidence, and the cost. Nothing becomes public.
-
-To run each Trial in a cloud sandbox, set the Environment's `runtime` to
-`provider: daytona` and run the same command. Sandboxes start on Plural's Daytona
-account and are billed to your credits. Trials on `local` are unverified; see
+`--push` registers the folder as a hosted project without changing anything local. The
+Job still runs here and is recorded as it runs; open **Jobs** at
+[pluralintel.com](https://pluralintel.com) to see each Trial's guesses, evidence, and
+cost. Nothing becomes public. To run Trials in cloud sandboxes, see
 [Track runs and run in the cloud](platform/runs.md).
 
 ## Start from what you have
 
-You don't have to write an App from scratch. Inside a project, one command creates an
-Environment with a starter Task and Verifier that run at once:
+Inside a project, one command turns a system you have into an Environment with a
+starter Task and Verifier:
 
 | You start with | Run |
 | --- | --- |
-| Nothing yet | `plural env init NAME`, a FastMCP server to fill in (`--python` for an `App` class) |
 | An MCP server | `plural env app add NAME --mcp URL_OR_COMMAND` |
 | An HTTP API | `plural env app add NAME --openapi SPEC`, one action per operation |
 | An agent's traces | `plural env app add NAME --traces FILE`, a replay App, one Task per trace, and a Benchmark |
@@ -269,16 +249,13 @@ plural env app add office --mcp "npx -y @modelcontextprotocol/server-memory"
 plural run --task office-first --model openai/gpt-5.6-luna
 ```
 
-The starter Task asks the Agent to call one read-only tool, and a model judges the
-answer, so it is safe against a live system. Then replace it with the work you want to
-measure, and the judge with a Verifier that queries the system:
-[Connect an MCP server](guides/connect-mcp-server.md),
+The starter Task calls one read-only tool, so it is safe against a live system. Then
+replace it with the work you want to measure; see [Connect an MCP server](guides/connect-mcp-server.md),
 [Start from a system](start/from-a-system.md), and
-[Start from traces](start/from-traces.md) show how. Run `plural env app add` again to
-add another App to the same Environment.
+[Start from traces](start/from-traces.md).
 
 ## Next
 
-Read [Core concepts](getting-started/concepts.md), then build the
-[support queue](tutorials/support-queue.md), or
-[connect an External Agent](guides/connect-external-agent.md) you already run.
+[Core concepts](getting-started/concepts.md) explains each word you met here. Then
+[Your first project](tutorials/support-queue.md) walks through a complete project with
+several Agents.

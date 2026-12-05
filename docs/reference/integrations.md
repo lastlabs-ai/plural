@@ -9,8 +9,8 @@ nav_group: Reference
 ---
 # Providers and integrations
 
-Every evaluation needs **a model to answer** and **a place to run the code**. Plural
-keeps them separate, so you can change one without touching the other:
+Every evaluation needs **a model to answer** and **a place to run the code**, and you
+can change one without touching the other:
 
 - A **model provider** answers model requests. You reach every model through the Plural
   gateway with one Plural API key.
@@ -28,49 +28,42 @@ A Job makes every model call as an OpenAI-compatible `POST /chat/completions` to
 Plural gateway at `PLURAL_GATEWAY_URL`, naming the catalog ID. The gateway routes the
 call, bills it at the exact provider cost, and returns that cost and a
 `plural_request_id` that links the call to its Trial. Anthropic, Google, Bedrock, and
-Azure native APIs are not directly executed by Job; those models are reached through
-the gateway.
+Azure native APIs are not directly executed by Job; the gateway reaches those models.
 
-`plural model list` shows the bundled catalog, filtered by your organization's model
-policy when you are signed in (see [Find a model](../project/agents.md#find-a-model)).
-Signed in, the service enforces that policy for runs, reruns, and gateway calls,
-whatever the local catalog says.
-
-For a private endpoint, add a catalog entry in Python as shown in
+Signed in, the service enforces your organization's model policy for runs, reruns, and
+gateway calls, whatever the local catalog says; see
+[Find a model](../project/agents.md#find-a-model). For a private endpoint, add a
+catalog entry in Python as shown in
 [Load project resources](../running/jobs.md#load-project-resources), pass the catalog
 to `Job(..., catalog=...)` or `Workspace(project, catalog=...)`, and verify
 connectivity with a small Job.
 
 ## Route after evaluation
 
-Your Benchmark results tell you which model handles each kind of work best for the
-price. Set the quality bar for the workflow, keep only the candidates that clear it,
-and among those compare cost and latency. Evaluate difficult or high-risk requests
-separately before choosing their route.
+Set the quality bar for each workflow, keep only the candidates whose Benchmark results
+clear it, and among those compare cost and latency. Evaluate difficult or high-risk
+requests separately before choosing their route.
 
-Plural does not turn Job scores into a router. Your application selects the approved
-candidates and routing policy. [`Client`](../sdk/client.md), a separate inference API,
-supports model selection, ordered fallbacks, and cost or latency policies; a fallback
-handles a failed request, not an incorrect answer:
+Plural does not turn Job scores into a router. [`Client`](../sdk/client.md), a separate
+inference API, supports model selection, ordered fallbacks, and cost or latency
+policies; a fallback handles a failed request, not an incorrect answer:
 
 ```python
 from plural import Client
 
-client = Client()
-response = client.chat(model=selected_model_id, messages=messages)
+response = Client().chat(model=selected_model_id, messages=messages)
 ```
 
-`selected_model_id` and `messages` are your application's values. `Client.chat` routes
-model calls only: your application must keep the instructions, tools, and Harness
-behaviour you evaluated. Track the model actually used, with quality, cost, and
-latency, and re-evaluate when Tasks, models, or Harnesses change. If no candidate meets
-your target, inspect the failures with `plural job inspect` or consider
+`Client.chat` routes model calls only: your application must keep the instructions,
+tools, and Harness behaviour you evaluated. Track the model actually used, and
+re-evaluate when Tasks, models, or Harnesses change. If no candidate meets your
+target, run `plural job inspect` on the failures or consider
 [training](../running/training.md).
 
 ## Built-in Runtime providers
 
 - `local`: a trusted subprocess on your machine, not a sandbox.
-- `docker`: local containers with the limits documented in
+- `docker`: local containers with the limits in
   [Runtime](../project/environments.md#runtime).
 - `daytona`: an optional remote adapter, installed with `plural[daytona]`.
 
@@ -85,15 +78,8 @@ For platform teams connecting Plural to their own sandbox service. Subclass
 - argv-based `exec` with cwd, environment, timeout, and captured logs;
 - forceful `cancel` and idempotent `destroy`.
 
-Register it in-process, or declare an entry point:
-
-```python
-from plural.sandbox import ProviderRegistry
-from my_partner import PartnerProvider
-
-registry = ProviderRegistry()
-registry.register(PartnerProvider())
-```
+Register it in-process with `ProviderRegistry().register(PartnerProvider())` from
+`plural.sandbox`, or declare an entry point:
 
 ```toml
 [project.entry-points."plural.sandbox_providers"]
@@ -104,10 +90,8 @@ The base preflight compares `SandboxRequirements.required_capabilities()` with t
 provider's declaration. Provider-specific preflight must also reject image forms,
 network policy, compute controls, stdin, persistence, compose, or filesystem behaviour
 it cannot enforce. Never silently broaden network, filesystem, or credential access.
-
-The provider must also support the Environment's execution target and fit the
-organization's Runtime policy. Registering a provider locally does not add it to the
-Runtimes a hosted project offers.
+Registering a provider locally does not add it to the Runtimes a hosted project
+offers, and it must fit the organization's Runtime policy.
 
 ## Plural Intel, CI, and OpenTelemetry
 
@@ -117,8 +101,8 @@ instead. See [Record runs and run in the cloud](../platform/runs.md).
 
 In CI, use an API key limited to the one project, set as `PLURAL_API_KEY` or stored
 with `plural auth login --api-key-stdin`. Validate the resources, run
-`plural run ... --dry-run` on the same inputs, and run with `--record` only when
-credentials and costs are intentional, so every evaluation appears in the web app.
+`plural run ... --dry-run` on the same inputs, and add `--record` once credentials and
+costs are intentional.
 
 Install `plural[otel]` to export tracing-SDK spans to an existing collector.
 OpenTelemetry is an observability sink, not the Job's artifact store or a replacement

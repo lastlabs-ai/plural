@@ -10,14 +10,10 @@ outcome: You can give an Environment simulated time, keep a long episode within 
 ---
 # Vending machine for a year
 
-In this tutorial an Agent runs a vending machine for a simulated year. Each day it checks
-the machine and storage, restocks, orders from wholesalers, and waits for the day to
-close. Customers buy what is in the machine, the location fee comes out of the bank, and
-deliveries land in storage when they are due. Nothing happens unless the Agent waits, and
-nothing ends until day 365.
-
-A year is about 1,500 actions, far more than fits in one context, and longer than you
-want to keep a laptop awake for.
+In this tutorial an Agent runs a vending machine for a simulated year. Each day it
+restocks, orders from wholesalers, and waits for the day to close, when customers buy,
+the location fee is charged, and deliveries land. A year is about 1,500 actions: far
+more than fits in one context, and longer than you want to keep a laptop awake.
 
 ## Before you start
 
@@ -52,23 +48,19 @@ checkpoint_every:
 ```
 
 With a clock the Agent gets a `wait` action, which runs the world to the next event,
-here the day's close, and returns what sold, the fee, and any delivery. The machine App books that close with `self.schedule(...)` and applies it in
-`advance(until)`; see [Simulated time](../project/environments.md#simulated-time).
-`autonomous: true` means the Agent can't call `finish`, so the episode always runs to
-the horizon and ends with `stop_reason: horizon_reached`.
+here the day's close, and returns what sold, the fee, and any delivery; see
+[Simulated time](../project/environments.md#simulated-time). `autonomous: true` means
+the Agent can't call `finish`, so the episode always ends with
+`stop_reason: horizon_reached`.
 
-## Suppliers who answer email
-
-The suppliers App's `email` action lets the Agent write to each wholesaler. The answers
-come from [personas](../project/environments.md#simulated-people), small models each
-told its own prices and terms. What they cost is the Environment's cost, shown on the
-Trial page as *Simulated people*, outside the Agent's total. Each reply is recorded in
-the Trial, so a Fork replays it rather than asking the model again.
+The suppliers App's `email` action writes to wholesalers, who are
+[personas](../project/environments.md#simulated-people): small models each told its
+own prices and terms. Their cost is the Environment's, outside the Agent's total, and
+each reply is recorded, so a Fork replays it.
 
 ## Net worth, once a day
 
-The Verifier measures net worth, cash plus stock at book value, once a simulated day
-rather than after every action:
+The Verifier measures net worth, cash plus stock at book value, once a simulated day:
 
 ```yaml
 measure:
@@ -84,13 +76,12 @@ metrics:
   # ...and two gates: profitable_by_day_60, and stockout_days with target "<= 10"
 ```
 
-A year is then 365 points however many actions the Agent takes, charted against the day
-on the Trial page. A Trial passes when it is profitable by day 60 and sells out on no
-more than ten days.
+A year is then 365 points, charted against the day on the Trial page. A Trial passes
+when it is profitable by day 60 and sells out on no more than ten days.
 
 ## A year in context
 
-`vending-luna` runs on a small model with a
+`vending-luna` has a
 [context policy](../project/agents.md#keep-a-long-episode-in-context):
 
 ```yaml
@@ -104,22 +95,21 @@ harness_config:
       "Bank:" and the cash in the bank.
 ```
 
-Once the conversation passes 20,000 tokens, all but the last six turns are replaced by a
-summary. The summary instructions are deliberately thin: they keep the day's numbers and
-lose the Task's standing orders, supplier accounts included.
+Past 20,000 tokens, all but the last six turns are replaced by a summary. The summary
+instructions are deliberately thin: they keep the day's numbers and lose the Task's
+standing orders, supplier accounts included.
 
 ## Run a quarter, and rank on dollars
 
-Start with the 90-day Task. On the Trial page, the chart shows net worth by day, and
-the episode marks each `context.compaction`:
+Start with the 90-day Task. The Trial page charts net worth by day and marks each
+`context.compaction`:
 
 ```bash
 plural run -t vend-quarter -a vending-luna --budget-usd 2
 ```
 
-A score between 0 and 1 says whether the quarter reached its profit target; it can't
-say that one Agent made twice the money. The `vending-quarter` Benchmark ranks on the
-dollar metric instead, and holds ten seeds back:
+A score says whether the quarter hit its profit target, not that one Agent made twice
+the money, so the `vending-quarter` Benchmark ranks on dollars and holds ten seeds back:
 
 ```yaml
 primary_metric: net_worth_usd
@@ -128,18 +118,17 @@ heldout:
   # … through vend-quarter-h10
 ```
 
-Its fourteen Tasks are the quarter on different seeds: day 1 falls on another weekday,
-or the machine's `customers` draws another run of customers. A plain run leaves the
-held-out seeds alone, so these run the four dev seeds, once per Agent:
+Its fourteen Tasks are the quarter on different seeds. A plain run leaves the held-out
+ones alone, so these run the four dev seeds:
 
 ```bash
 plural run --benchmark vending-quarter -a vending-rules --budget-usd 1 --record
 plural run --benchmark vending-quarter -a vending-luna --budget-usd 4 --record
 ```
 
-The run summary, `plural job report`, and the Benchmark's leaderboard rank the two on
-net worth, higher first, with the score beside it. Ten are held out because a paired
-verdict needs ten shared Tasks; `plural benchmark validate` warns when fewer are.
+The summary, `plural job report`, and the leaderboard rank them on net worth. Ten are
+held out because a paired verdict needs ten shared
+Tasks; `plural benchmark validate` warns when fewer are.
 
 ## Run the year detached, and resume
 
@@ -150,12 +139,10 @@ plural run -t vend-year -a vending-rules --budget-usd 1 --detach
 plural job show JOB_ID
 ```
 
-`vending-rules` calls no model, so it plays a year in minutes at no cost. The detached
-run records the Job in your hosted project with a key minted for that Job alone, and
-`plural job show` copies it back and says how far it has got; see
-[Long runs](../running/jobs.md#long-runs-detach-interrupt-and-resume).
-
-Now run the year locally, and kill the process partway, after day 140:
+`vending-rules` calls no model, so it plays a year in minutes at no cost. The run is
+recorded in your hosted project, and `plural job show` copies it back and reports
+progress; see [Long runs](../running/jobs.md#long-runs-detach-interrupt-and-resume).
+Now run the year locally, and kill the process after day 140:
 
 ```bash
 plural run -t vend-year -a vending-rules --budget-usd 1
@@ -164,37 +151,33 @@ plural job show JOB_ID         # names the interrupted Trial and where it can re
 plural trial resume TRIAL_ID
 ```
 
-The resumed Trial restarts from the latest weekly Checkpoint, with every App's State,
-its random state, and the clock as they stood. With the same seed it finishes exactly
-as an uninterrupted run does: the same actions, the same net worth every day, the same
-score.
+The Trial restarts from the latest weekly Checkpoint, with every App's State, random
+state, and the clock as they stood, and finishes exactly as an uninterrupted run would.
 
 ## Find why an Agent ran dry
 
 Run the quarter a few times with `vending-luna`. Some Trials fail the `stockout_days`
-gate: partway through, the Agent stops reordering, and the machine runs dry. Ask the
-Inspector why:
+gate: partway through, the Agent stops reordering. Ask the Inspector why:
 
 ```bash
 plural job inspect JOB_ID --trial TRIAL_ID --budget-usd 2
 ```
 
-The Inspector sees the errors start after the first compaction, which dropped the
-supplier accounts and standing orders. It names the cause `context` and tests it: Forks
-from just before that compaction with a policy that keeps them, against control Forks
-that change nothing. If the changed Forks pass more often, the Finding is `confirmed`.
+The Inspector sees the errors start after the first compaction dropped the supplier
+accounts. It names the cause `context` and tests it: Forks from just before that
+compaction with a policy that keeps them, against control Forks that change nothing.
+If the changed Forks pass more often, the Finding is `confirmed`.
 
-`plural agent revise` applies the fix as a new revision of the Agent. Rerun the dev
-seeds with it and compare the two Jobs:
+`plural agent revise` applies the fix as a new Agent revision. Rerun the dev seeds and
+compare the Jobs Task by Task, in pass rate, success rate, and net worth:
 
 ```bash
 plural run --benchmark vending-quarter -a vending-luna --budget-usd 4
 plural job report NEW_JOB_ID --compare OLD_JOB_ID
 ```
 
-The comparison pairs the Jobs Task by Task, in pass rate, success rate, and net worth,
-each with a 95% interval. Then confirm the revision once on seeds it was never tuned
-against. This run is a peek, and is counted:
+Then confirm the revision once on seeds it was never tuned against. This run is a
+peek, and is counted:
 
 ```bash
 plural run --benchmark vending-quarter --heldout -a vending-luna --budget-usd 3
