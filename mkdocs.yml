@@ -35,11 +35,14 @@ plugins:
           - index.md
           - getting-started.md
           - getting-started/concepts.md
-          - start/index.md
+          - tutorials/support-queue.md
+          - guides/connect-external-agent.md
+        Build:
+          - concepts/apps.md
+          - project/environments.md
+          - guides/connect-mcp-server.md
           - start/from-traces.md
           - start/from-a-system.md
-        Build:
-          - project/environments.md
           - project/runtimes.md
           - project/tasks.md
           - project/verifiers.md
@@ -53,26 +56,26 @@ plugins:
           - running/jobs.md
           - running/trials.md
           - running/forks.md
-          - running/artifacts.md
           - running/inspector.md
           - running/reviews.md
           - running/training.md
         Platform:
           - platform/runs.md
           - guides/hosted-sync.md
-          - platform/publish.md
-        Interfaces:
-          - sdk/evaluation.md
-          - cli/evaluation.md
-          - interfaces/yaml.md
         Tutorials:
-          - tutorials/support-queue.md
-          - tutorials/wordle.md
-          - tutorials/shopkeeper.md
           - tutorials/vending-sim.md
           - tutorials/negotiation.md
-        Operations:
+        Reference:
+          - cli/evaluation.md
+          - reference/api.md
+          - interfaces/yaml.md
+          - reference/fields.md
+          - reference/glossary.md
           - reference/integrations.md
+          - reference/limitations.md
+          - operations/troubleshooting.md
+          - operations/security.md
+          - operations/integrity.md
   - mkdocstrings:
       handlers:
         python:
