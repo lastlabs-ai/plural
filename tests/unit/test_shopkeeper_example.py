@@ -23,7 +23,7 @@ import yaml
 from plural.metrics import MetricSpec, judge
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "shopkeeper"
+EXAMPLE = ROOT / "tests" / "fixtures" / "shopkeeper"
 CLI = Path(sys.executable).with_name("plural")
 OPENING = (("buy", {"item": "coffee", "units": 40}), ("buy", {"item": "bagel", "units": 20}))
 

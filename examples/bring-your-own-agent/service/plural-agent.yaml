@@ -1,0 +1,44 @@
+# How this agent registers with Plural and traces its runs.
+# Docs: https://pluralintel.com/docs/project/external-tracing
+
+agent:
+  # Required: the Agent's name in Plural, and your release label. Set
+  # PLURAL_AGENT_VERSION on each deploy to override the version.
+  name: support-bot
+  version: 0.1.0
+  # The label runs report as their model, such as acme/takeoff-v3.
+  model: support-bot/v1
+  # Where Plural Jobs send each signed episode, over https. Needed only to be
+  # evaluated in Jobs; tracing alone works without it.
+  url: http://localhost:8765/plural
+  # The secret the project that runs Jobs keeps the signing key in, never the key.
+  # This service reads the same key from PLURAL_SIGNING_KEY.
+  signing_key: SUPPORT_BOT_SIGNING_KEY
+  ca_bundle: null   # a PEM CA file Jobs trust, for a service with a private certificate
+
+plural:
+  api_key: PLURAL_API_KEY   # the env var holding your Plural API key, never the key
+  project: null             # project id or slug, when the key is not scoped to one
+  api_url: null             # for a self-hosted Plural; defaults to PLURAL_API_URL
+
+tracing:
+  enabled: true             # PLURAL_TRACE_ENABLED overrides it
+  production: false         # trace runs outside Plural Jobs too (PLURAL_TRACE_PRODUCTION)
+  sample_rate: 1.0          # share of production runs kept; Job runs are always kept
+  # When a trace is written: end (once, when the run finishes), interval:SECONDS,
+  # or steps:COUNT, which also write it while the run is going. PLURAL_TRACE_FLUSH
+  # overrides it, and so does Tracer.run(flush=...).
+  flush: end
+  # Always written: trace_id, agent.name, agent.version, started_at, ended_at, status, steps[].source, steps[].timestamp, steps[].model_name.
+  # Turn off what must never leave this service:
+  capture:
+    messages: true          # user and agent message text
+    system_prompt: true
+    reasoning: true         # a model's reasoning, when it reports any
+    tool_arguments: true
+    tool_results: true
+    usage: true             # tokens, cost, and latency of each model call
+    metadata: true          # values attached with run.metadata(...)
+  redact: []                # regular expressions replaced with [REDACTED] everywhere
+  max_trace_bytes: 4000000  # steps past this are dropped, and the trace says how many
+  tags: {}

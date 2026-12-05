@@ -252,7 +252,7 @@ def wordle(tmp_path: Path) -> Iterator[tuple[Path, dict[str, str]]]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/v1"
     project = tmp_path / "wordle"
-    shutil.copytree(ROOT / "examples" / "wordle", project)
+    shutil.copytree(ROOT / "tests" / "fixtures" / "wordle", project)
     for name, instructions in (("scripted", "Play Wordle."), ("careful", "Play it carefully.")):
         folder = project / "agents" / name
         folder.mkdir()
@@ -525,7 +525,7 @@ def test_forking_a_held_out_trial_is_refused() -> None:
     from plural.jobs import JobSpec
     from plural.project import Project, Workspace
 
-    space = Workspace(Project.at(ROOT / "examples" / "wordle"))
+    space = Workspace(Project.at(ROOT / "tests" / "fixtures" / "wordle"))
     job = Job(space.get("task", "storm"), agents=[Agent(model="openai/gpt-5.6-luna")])
     agent = job.spec.agents[0]
     fork = ForkSpec(
@@ -692,7 +692,7 @@ def test_a_diagnostic_fork_naming_other_agents_records_only_their_own_attempts()
     from plural.jobs import JobSpec
     from plural.project import Project, Workspace
 
-    space = Workspace(Project.at(ROOT / "examples" / "wordle"))
+    space = Workspace(Project.at(ROOT / "tests" / "fixtures" / "wordle"))
     original = Agent(name="original", model="openai/gpt-5.6-luna")
     other = Agent(name="other", model="openai/gpt-5.6-luna", instructions="Think first.")
     job = Job(space.get("task", "storm"), agents=[original, other], attempts=3)

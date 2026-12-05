@@ -166,6 +166,7 @@ convention = "google"
 "src/plural/harness/**" = ["D", "DOC"]
 "src/plural/execution/**" = ["D", "DOC"]
 "tests/**" = ["D", "DOC"]
+"tests/fixtures/**" = ["D", "DOC", "E501"]
 "examples/**" = ["D", "DOC", "E501"]
 "docs/**" = ["D", "DOC"]
 
@@ -193,6 +194,7 @@ addopts = [
   "--doctest-modules",
   "--ignore=docs",
   "--ignore=examples",
+  "--ignore=tests/fixtures",
   "--ignore=tests/typing",
   "--ignore=tests/live/harness_smoke",
 ]

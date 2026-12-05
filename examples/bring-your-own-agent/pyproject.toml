@@ -1,0 +1,5 @@
+[project]
+name = "bring-your-own-agent"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["plural[external]>=0.33"]

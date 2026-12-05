@@ -192,9 +192,8 @@ def test_current_harness_docs_and_examples_hide_internal_tokens() -> None:
         ROOT / "docs/concepts/harness-policy.md",
         ROOT / "examples/first-project/harnesses/scripted-triage/harness.yaml",
         ROOT / "examples/first-project/harnesses/scripted-triage/harness.py",
-        ROOT / "examples/jobs/minimal_harness/harness.yaml",
-        ROOT / "examples/jobs/minimal_harness/harness.py",
-        ROOT / "examples/jobs/README.md",
+        ROOT / "tests/fixtures/minimal_harness/harness.yaml",
+        ROOT / "tests/fixtures/minimal_harness/harness.py",
     )
     for path in paths:
         assert BANNED.search(path.read_text(encoding="utf-8")) is None, path

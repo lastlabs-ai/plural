@@ -29,7 +29,7 @@ def failed_job(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, A
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/v1"
     project = root / "wordle"
-    shutil.copytree(ROOT / "examples" / "wordle", project)
+    shutil.copytree(ROOT / "tests" / "fixtures" / "wordle", project)
     folder = project / "agents" / "scripted"
     folder.mkdir()
     (folder / "agent.yaml").write_text(

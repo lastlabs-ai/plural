@@ -1,0 +1,8 @@
+# Environment: the agent only answers, so there are no Apps, just a Runtime and limits.
+name: answers
+description: The agent replies with its answer. There are no Apps to act on.
+readme: README.md
+runtime:
+  provider: local
+limits:
+  max_seconds: 120

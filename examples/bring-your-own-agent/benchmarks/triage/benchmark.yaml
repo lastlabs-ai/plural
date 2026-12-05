@@ -1,0 +1,18 @@
+# Benchmark: the three tickets, ranked on the Verifier score.
+name: triage
+description: Route a support ticket to the team that handles it.
+purpose: Check that an agent running as its own service answers each Task, and is scored against answer keys it never sees.
+tasks:
+  - duplicate-charge
+  - lost-parcel
+  - password-reset
+scoring:
+  metric: Success rate
+  description: Share of tickets sent to the right team.
+  aggregation: weighted_mean
+  score_range: [0.0, 1.0]
+  success_threshold: 1.0
+  agent_failure: zero
+  infrastructure_error: exclude
+  harness_timeout: agent_failure
+canary: plural-canary-d651bee4-acfc-4ab2-bca9-20d6be538277

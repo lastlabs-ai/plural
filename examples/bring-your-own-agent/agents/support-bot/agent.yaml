@@ -1,0 +1,13 @@
+# External Agent: the service in service/, which a Job calls once per episode.
+name: support-bot
+# The label the service reports as its model; results group by it.
+model: support-bot/v1
+instructions: ""
+external:
+  url: http://localhost:8765/plural
+  # The secret holding the key both sides sign with. Make one with `plural agent key`,
+  # then store it here with `plural secret set SUPPORT_BOT_SIGNING_KEY` and give it to
+  # the service as PLURAL_SIGNING_KEY.
+  signing_key: SUPPORT_BOT_SIGNING_KEY
+  # Bump this label with each release of the service.
+  version: 0.1.0
