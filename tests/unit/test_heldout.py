@@ -116,7 +116,7 @@ def test_a_heldout_run_executes_every_task_and_counts_its_own_job(
 def test_a_benchmark_without_heldout_tasks_keeps_its_hash() -> None:
     from plural.project import Project, Workspace
 
-    space = Workspace(Project.at(ROOT / "examples" / "wordle"))
+    space = Workspace(Project.at(ROOT / "tests" / "fixtures" / "wordle"))
     benchmark = space.get("benchmark", space.project.names(BENCHMARK)[0])
     assert benchmark.heldout == ()
     # With no held-out Tasks, nothing about them enters the hash.

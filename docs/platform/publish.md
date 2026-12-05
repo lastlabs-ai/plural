@@ -4,7 +4,7 @@ title: Publish to the Hub
 order: 108
 description: "Share a Benchmark release and its leaderboard on the Hub: run it on an evaluation track, release a version, choose what becomes public, and review outside submissions."
 audience: all
-nav: true
+nav: false
 nav_group: Platform
 outcome: You can publish a Benchmark release with the results you choose, and review results others submit.
 ---

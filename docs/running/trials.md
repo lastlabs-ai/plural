@@ -1,26 +1,29 @@
 ---
 route: /docs/running/trials
-title: Trials and trajectories
+title: The Trial record
 order: 85
-description: One Trial is one Agent's attempt at one Task. See how it went, step by step, what it cost, why it stopped, and why it scored what it did.
+description: One Trial is one Agent's attempt at one Task. Every file its record keeps, how to read what happened step by step, why it stopped, and why it scored what it did.
 audience: all
 nav: true
 nav_group: Run
 ---
-# Trials and trajectories
+# The Trial record
 
-A **Trial** is one attempt: one Agent, one Task, one try. In Wordle, it is one
-contestant playing one game once. Every Trial keeps a full record of that attempt,
-so you can see what the Agent did, what it cost, why it stopped, and why it scored
-what it did.
+A **Trial** is one attempt: one Agent, one Task, one try. Every Trial keeps a complete
+record: what the Agent did, what the world looked like after each step, what it cost,
+why it stopped, and why it scored what it did. This page is the reference for every
+file in it.
 
-Trials add up fast. Two Agents evaluated on three Tasks create six Trials. A second
-planned attempt doubles that to twelve.
+```bash
+plural trial show TRIAL_ID --follow
+```
+
+`plural trial show` prints one Trial's result, each Verifier's score and feedback, and
+the paths of its files, reading a local record first, then the hosted project.
 
 ## Attempts and executions
 
-Sometimes an attempt fails for a reason that has nothing to do with the Agent, such
-as the model provider timing out. Plural can retry it. The retry is another
+A retry after a failure unrelated to the Agent, such as a provider timeout, is another
 **execution** of the same Trial, not a new Trial:
 
 ```text
@@ -30,59 +33,158 @@ Job
     └── execution 1  succeeded and selected
 ```
 
-This keeps your results honest: a passing provider failure is never counted as an
-extra sample. A Trial's ID stays the same across retries, and executions are
-numbered from zero with an `execution_id`.
+Executions are numbered from zero; planned attempts from one. A Trial moves through
+planned, queued, provisioning, running, scoring, and `awaiting_review` (only when a
+person must grade it; see [Reviews](reviews.md)) to a terminal state.
 
-## Status and inspection
+## The files
 
-To see how a run went, start with the Job, then open one Trial:
+A local run writes its record under `.plural/jobs/` at the project root:
 
-```bash
-plural job show JOB_ID
-plural trial show TRIAL_ID
-plural trial show TRIAL_ID --follow
+```text
+.plural/jobs/JOB_ID/
+  config.json  lock.json  run.json  events.jsonl  result.json
+  trials/TRIAL_ID/
+    result.json  selected.json
+    executions/0/
+      receipt.json  result.json
+      logs/  stdout.log  stderr.log  verifier.stdout.log  verifier.stderr.log
+      artifacts/
+        episode.jsonl  steps.jsonl  states.jsonl  manifest.json
+        apps.json  state.json  observation.json  result.json
+        workspace.json  workspace.bundle  trajectory.jsonl
+        trajectory.json  atif-trajectory.json
 ```
 
-`plural job show` lists each Trial's Task, status, and score. `plural trial show`
-prints one Trial's result, each Verifier's score and feedback, and the paths of
-its artifacts and logs. Both look for a local record first and then ask the
-hosted project. `--follow` streams progress until the Trial finishes. For a
-recorded or hosted Job, you can see the same Trials in the web app under Jobs.
+**The Job folder.** `config.json` (the resolved Job), `lock.json` (its revision lock),
+and `run.json` (the version and content hash of every input, which `plural job rerun`
+reuses) are written when the Job is planned and never change. `events.jsonl` is the
+append-only progress log, with no model inputs or outputs. `result.json` is the Job's
+aggregate result.
 
-A Trial moves through these states: planned, queued, provisioning, running,
-scoring, awaiting_review, and then a terminal state. It waits in
-`awaiting_review` only when a person needs to grade it; see [Reviews](reviews.md).
+**The Trial folder.** `result.json` is the current result: status, score, each
+Verifier's scores, metrics, gates, evidence, and feedback, and the stop reason.
+`selected.json` names the execution it comes from.
 
-Progress events are append-only status updates, written to the Job's
-`events.jsonl`. They carry status changes, not model inputs or outputs, and are
-for monitoring, not a replacement for the receipt and artifacts.
+**Each execution.** `receipt.json` binds the exact Task, Benchmark, model endpoint,
+Environment, Verifiers, Agent, Harness, mode, and Runtime to the SHA-256 of every
+artifact, with timing, phases (which can overlap), and cost. `result.json` is this
+execution's result; `logs/` holds the Harness's and Verifiers' output.
 
-## Interpret results
+### The canonical record
 
-A low score can mean the Agent did poor work, or that the run itself broke. Check
-them separately, in this order:
+These artifacts are the record. Everything else is derived from them.
 
-1. Confirm the execution succeeded and the expected artifacts exist.
-2. Confirm the receipt's pins and the model endpoint that actually ran.
-3. Read the actions, tool errors, observations, and stop reason.
-4. Read each Verifier's score, criterion scores, evidence, and feedback.
-5. Compare score, cost, and latency only across compatible Benchmark pins.
+- `episode.jsonl` is the episode: every reset, step, and model call in order. See
+  [The episode record](#the-episode-record).
+- `steps.jsonl` is the App host's own record of every action it ran, and
+  `states.jsonl` each App's State after each step. Scoring, Checkpoints, and
+  `plural verifier try|apply` read them.
+- `apps.json` has each App's State at the start and the end, with its control level;
+  a Verifier reads it as `episode.apps`. `state.json` is the final State (one App's,
+  or a mapping from App name to State), and `observation.json` the last thing an
+  action returned.
+- `result.json` here is the Harness's final response.
+- `workspace.bundle` holds the workspace snapshots the App host took, described by
+  `workspace.json`. Checkpoints and a Verifier's `episode.workspace` read them.
+- `trajectory.jsonl` is the Harness's own trajectory events, kept as it wrote them.
+- `manifest.json` lists every artifact's path, SHA-256, media type, size, and role.
 
-`plural trial rerun TRIAL_ID` runs one Trial again with its pinned inputs as a
-new one-Trial Job. Rerunning a stochastic model creates new behavior. Stored
-trajectories support inspection and import; they do not promise deterministic
-replay.
+Observations, outcomes, and rewards come from the App host, which runs apart from the
+Harness and signs what it reports. A `steps.jsonl`, `states.jsonl`, `rewards.jsonl`,
+or `apps.json` the Harness returns is dropped.
+
+### Exports
+
+A **trajectory** is the step-by-step story of an attempt. In a Trial record it is the
+episode record; these files are derived exports of it. A future version stops writing
+them; produce them on demand with `plural trial export`:
+
+```bash
+plural trial export TRIAL_ID --format atif --out atif.json
+plural trial export TRIAL_ID --format chat
+```
+
+- `trajectory.json`, the `chat` export, is the conversation as an OpenAI chat
+  transcript: the last request the model received, then its final reply. A Harness
+  that called no model gets its steps as tool calls.
+- `atif-trajectory.json`, the `atif` export, is the episode in the Agent Trajectory
+  Interchange Format (`ATIF-v1.7`). Each step's `metrics.cost_usd` is what the gateway
+  billed for that call, if it returned one. Rewards and scores never appear.
+- `trajectory.normalized.json` is written only when there is no episode record to
+  build ATIF from: the Harness's own trajectory as one event list.
+
+A Harness that writes its own `trajectory.json` or `atif-trajectory.json` keeps it.
+To read a trajectory a Harness wrote in another format, use `normalize_trajectory`,
+which is tolerant and invents no missing data; imported evidence stays unverified:
+
+```python
+from pathlib import Path
+from plural.trajectory import normalize_trajectory
+
+for event in normalize_trajectory(Path("trajectory.jsonl")).events:
+    print(event.sequence, event.kind)
+```
+
+A Job writes no `Trace` (`trace.v3`); that is the
+[tracing SDK](../reference/integrations.md#plural-intel-ci-and-opentelemetry)'s
+format for your own application.
+
+### Files that appear only sometimes
+
+- `rewards.jsonl`, in a training Job only: the reward ledger, one line per reward,
+  each tied to the step, turn, or span it credits. An evaluation writes none. See
+  [Training and RL](training.md).
+- The TITO file a Harness declares, in a training Job: exact tokens in and out of
+  every model call.
+- `metrics.jsonl`: running-metric values a Verifier's `measure` hook produced after
+  each step.
+- `personas.jsonl`: every persona call, seeded from its App's RNG; see
+  [Environments](../project/environments.md).
+- `view.json`: the final display view, when the Environment renders one.
+- `agent-trace.json`: an External Agent's self-reported trace. It never replaces the
+  host-observed record; disagreements are listed in the result's `integrity`.
+- `seats/SEAT/`: in a party Task, each seat's own Harness files and transcripts.
+- `reviews/VERIFIER/` in the Trial folder: one immutable `submission.json` and the
+  resolved `result.json` per human review.
+- `checkpoints/` in the Trial folder: Checkpoints named with
+  `plural trial checkpoint`. See [Checkpoints and forks](forks.md).
+- `run/` in the Trial folder: the journal of a long execution whose Environment sets
+  `checkpoint_every` (steps, States, metrics, `run-checkpoints.jsonl`,
+  `journal.json`), which `plural trial resume` continues from.
+- `sync.json` in the Job folder: what has been recorded in the hosted project.
+
+### Evidence never changes
+
+Receipts, logs, manifests, and artifact bytes are immutable. A retry adds a new
+`executions/N/` folder; a review updates `selected.json` and the `result.json`
+summaries, but never model actions, earlier Verifier outcomes, or receipt pins. Write
+analyses as new files; editing a captured artifact breaks its digest. Plural masks
+the credential values it injects in captured logs, but not encoded copies or anything
+your code writes. Hashes detect changes; they don't prove a custom Harness recorded
+truthfully (see [trust tiers](../project/runtimes.md#trust-tiers)).
+
+## Read a Trial
+
+A low score can mean poor work or a broken run. Check, in order:
+
+1. That the execution succeeded; if not, read its error before judging the Agent.
+2. The receipt's pins and the model endpoint that actually ran.
+3. The observations and actions, in `episode.jsonl` or
+   `plural trial export --format chat`: missing information, repeated tool errors, a
+   misunderstood response.
+4. [How the episode ended](#how-the-episode-ended).
+5. The final State against each Verifier's evidence and feedback. A plausible answer
+   may still leave the world wrong.
+
+To find the cause automatically, use the [Inspector](inspector.md).
+`plural trial rerun TRIAL_ID` makes a new attempt with the pinned inputs.
 
 ## How the episode ended
 
-Alongside the score, each Trial records why the attempt stopped. Did the game end,
-did the Agent decide it was done, or did it run out of turns, time, or money? That
-is the `stop_reason`. Read it before concluding an Agent failed the work: a
-truncated Trial still has a trajectory and Verifier results, but it may have
-been cut short.
-
-`stop_reason` takes one of the values in `plural.STOP_REASONS`:
+Each Trial records why the attempt stopped, its `stop_reason`, one of
+`plural.STOP_REASONS`. Read it before concluding an Agent failed: a truncated Trial
+still has a trajectory and Verifier results, but may have been cut short.
 
 | Value | Meaning |
 | --- | --- |
@@ -93,109 +195,30 @@ been cut short.
 | `error` | The run failed. |
 | `harness_timeout` | The Harness ran past its time and was killed. |
 
-The Trial also records whether the Environment `terminated` or `truncated` the
-run. A training Trial also records its total per-step reward,
-`step_reward_total`, which never contributes to the score; an evaluation has no
-rewards, so it is empty. See
-[How an episode ends](../project/environments.md#how-an-episode-ends).
-
-Plural's native loop always reports these values. A custom Harness reports them
-by returning `HarnessResult(metadata={"stop_reason": ..., "terminated": ...,
-"truncated": ..., "turns": ...})`; without them, its Trials
-have no stop reason, and a value not in `plural.STOP_REASONS` is treated as
-unreported.
-
-## Trajectories
-
-A **trajectory** is the step-by-step story of an attempt: the messages, reasoning
-when the model supplies it, the actions, tool results, observations, per-step
-rewards, cost, and timing. It is where you look to understand *why* a Trial scored
-what it did.
-
-Harnesses may emit different native formats. Plural preserves the original and
-derives `atif-trajectory.json`, an ATIF document of the Agent's turns, from the
-[episode record](#the-episode-record). `normalize_trajectory` reads any of these
-formats into one event list:
-
-```python
-from pathlib import Path
-from plural.trajectory import normalize_trajectory
-
-trajectory = normalize_trajectory(Path("trajectory.jsonl"))
-for event in trajectory.events:
-    print(event.sequence, event.kind)
-```
-
-Normalization is tolerant and does not invent missing data. A normalized
-trajectory is not a full [`Trace`](traces.md), and a `trace_id` alone does not
-upload local files.
+The Trial also records whether the Environment `terminated` or `truncated` the run,
+and, in a training Job only, `step_reward_total`, which never contributes to the
+score. See [How an episode ends](../project/environments.md#how-an-episode-ends).
+Plural's native loop always reports these. A custom Harness returns
+`HarnessResult(metadata={"stop_reason": ..., "terminated": ..., "truncated": ...,
+"turns": ...})`; a value not in `plural.STOP_REASONS` is treated as unreported.
 
 ## The episode record
 
-This section and the ones after it are for readers who want the exact record
-formats.
+Plural records `episode.jsonl` itself, whatever the Harness writes. Each line has
+`schema` (`"plural.episode/v1"`), a `sequence` that orders the episode, a `turn`,
+`started_at`, `ended_at`, and `duration_ms`. There are three kinds:
 
-When a Harness runs through `HarnessAgent` and `HarnessEnvironment`, Plural
-itself records the episode in `episode.jsonl`, whatever the Harness writes. Each
-line is one record with a `schema` field, a `sequence` that orders the episode, a
-`turn`, `started_at`, `ended_at`, and `duration_ms`. There are three kinds:
+- `environment.reset`: the first `observation`, `info`, and `view`.
+- `environment.step`: the `action` and its `arguments`, the `observation` returned to
+  the Harness, and the `terminated`, `truncated`, `info`, and `view` of the transition.
+  With Apps, these come from the App host, not the Harness; a step the host never ran
+  is marked `unverified`.
+- `model.call`: the `model`, the request `messages` (only those new since the previous
+  call; `messages_offset` gives their position), the offered `tools`, and the response
+  `text`, `tool_calls`, `finish_reason`, and `usage`.
 
-- `environment.reset` has the first `observation`, `info`, and `view`.
-- `environment.step` has the `action` and its `arguments`, the `observation`
-  returned to the Harness, and the `reward`, `terminated`, `truncated`, `info`,
-  and `view` of the transition.
-- `model.call` has the `model`, the request `messages`, the offered `tools`,
-  and the response `text`, `tool_calls`, `finish_reason`, and `usage`. Only
-  messages that are new since the previous call are stored; `messages_offset`
-  gives their position in the full request.
-
-The `schema` value is `"plural.episode/v1"`. A model call opens a turn, and the
-steps it causes belong to that turn. A Harness that never calls a model gets one
-turn per step. A failed call or step is recorded with its `error`.
-
-Of a step's fields, only the observation went to the Harness and therefore
-possibly to the model. The reward, the episode flags, `info`, and the view are
-for scoring, training, and display. The hosted run viewer labels each field
-this way.
-
-## Usage, cost, and timing
-
-`usage` on a model call follows one shape for every provider. `input_tokens`
-counts all prompt tokens, including cached ones, and `cached_input_tokens` is
-the part served from a cache. It is never added to the input count. Anthropic
-cache reads and writes are folded into `input_tokens` to match. A count or a
-cost the provider did not report is `null`, not zero, and totals record how
-many calls left each one out.
-
-The receipt's `phases` list the measured phases of an execution:
-`agent_setup`, `environment_setup`, `agent_execution`, `artifact_collection`,
-`scoring`, and `cleanup`, each with `started_at` and `completed_at`.
-Phases can repeat and overlap, so their sum is the work done, not the wall
-clock time. Each Verifier result also carries its own `started_at` and
-`completed_at`.
-
-## Publish a local run to a hosted Job
-
-`plural job record` and `plural run --record` do this for you. From Python,
-`plural.execution.report.publish_job` reports each execution of a local Job to
-a hosted Job planned from the same pushed resources. It matches Trials by Task,
-Agent name, and attempt, and replays each execution through the hosted worker
-API: the episode as progress events, logs, artifacts, usage, phases, and
-Verifier results. Failed executions are published too, so the hosted Trial keeps
-their retries and cost.
-
-```python
-from pathlib import Path
-
-from plural import Client
-from plural.execution.report import publish_job
-from plural.execution.store import JobStore
-
-client = Client(api_key=TOKEN, project=PROJECT_ID)
-publish_job(client, JobStore(Path(".plural/jobs")), LOCAL_JOB_ID, HOSTED_JOB_ID)
-```
-
-Publishing is idempotent: running it again records nothing new, including for
-executions a `HostedTracker` already reported while the Job ran. It refuses an
-execution whose Environment or Verifier content hash differs from the hosted
-pins.
+A model call opens a turn, and the steps it causes belong to it; a Harness that never
+calls a model gets one turn per step. A failed call or step carries its `error`. Only
+a step's observation went to the Harness, and so possibly to the model. In `usage`,
+the same for every provider, `input_tokens` includes the `cached_input_tokens`, and a
+count the provider did not report is `null`, not zero.

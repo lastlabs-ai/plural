@@ -1,0 +1,7 @@
+# Task: one ticket. Its answer key, expected, is never sent to the agent.
+name: lost-parcel
+instructions: instruction.md
+environment: answers
+verifiers:
+  - right-team
+expected: shipping

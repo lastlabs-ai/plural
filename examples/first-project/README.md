@@ -49,7 +49,7 @@ plural auth login
 plural init support-queue --push       # creates a private hosted project
 plural benchmark push support-triage --with-deps
 plural agent push scripted --with-deps
-plural run --benchmark support-triage --agent scripted --hosted
+plural run --benchmark support-triage --agent scripted --record
 ```
 
 Pushing never makes anything public. The `local` runtime is a trusted subprocess, not

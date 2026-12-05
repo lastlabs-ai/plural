@@ -4,14 +4,14 @@ title: "Field catalog"
 order: 205
 description: "Post-resolution constructor schemas generated from the current Plural models."
 audience: all
-nav: false
+nav: true
 nav_group: Reference
 ---
 # Field catalog
 
 Use this catalog after the conceptual guides. It is generated from the post-resolution Pydantic constructor models, including nested types. Required fields have no usable default. Custom cross-field validators also apply.
 
-These schemas describe resolved object values, not Python references, source materialization, runtime capability checks, or side effects. The imperative public `Job` constructor is omitted because it is not a Pydantic model; use the [Jobs guide](../running/jobs.md) and [Python SDK guide](../sdk/evaluation.md) for its source, Agent, mode, attempt, concurrency, retry, planning, and run arguments. Methods and Client request types belong in the API reference.
+These schemas describe resolved object values, not Python references, source materialization, runtime capability checks, or side effects. The imperative public `Job` constructor is omitted because it is not a Pydantic model; use the [Run an evaluation guide](../running/jobs.md) for its source, Agent, mode, attempt, concurrency, retry, planning, and run arguments. Methods and Client request types belong in the API reference.
 
 For Python-authored Environments, `runtime` is a required Environment parameter. The resolved schema below lists it as optional because it also describes stored definitions; use the [Environments guide](../project/environments.md) when creating an Environment.
 

@@ -71,31 +71,7 @@ jobs:
       - name: Install
         run: uv sync --group dev
       - name: Run examples
-        run: |
-          set -euo pipefail
-          # Offline-safe examples (no live API key required)
-          while IFS= read -r f; do
-            echo "==> $f"
-            uv run python "$f"
-          done < <(
-            find examples/tracing examples/environment examples/benchmarking \
-              -type f \( -name 'run.py' -o -name '[0-9]*.py' \) | sort
-            echo examples/routing/catalog/list_models.py
-          )
-          # Cookbook routing examples need PLURAL_API_KEY (skipped in CI)
-          if [[ -n "${PLURAL_API_KEY:-}" ]]; then
-            while IFS= read -r f; do
-              echo "==> $f"
-              uv run python "$f"
-            done < <(
-              find examples/routing -type f -name '*.py' \
-                ! -path 'examples/routing/catalog/*' | sort
-            )
-          else
-            echo "SKIP examples/routing/* (set PLURAL_API_KEY to run cookbook examples)"
-          fi
-      - name: Run offline package examples
-        run: uv run python scripts/run_offline_job_examples.py
+        run: uv run python scripts/run_examples.py
 
   docs:
     runs-on: ubuntu-latest

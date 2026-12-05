@@ -24,21 +24,18 @@ HEADING = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
 ANY_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
 REQUIRED_FIELDS = frozenset({"route", "title", "order", "description", "audience", "nav"})
 AUDIENCES = frozenset({"all", "developers", "operators", "maintainers", "internal"})
-NAV_GROUPS = frozenset(
-    {"Start", "Build", "Run", "Platform", "Interfaces", "Tutorials", "Operations"}
-)
+NAV_GROUPS = frozenset({"Start", "Build", "Run", "Platform", "Tutorials", "Reference"})
 PACKAGE_NAV = [
     ("Start", "/docs", "index.md"),
     ("Start", "/docs/getting-started", "getting-started.md"),
     ("Start", "/docs/getting-started/concepts", "getting-started/concepts.md"),
-    ("Start", "/docs/start", "start/index.md"),
-    ("Start", "/docs/start/from-traces", "start/from-traces.md"),
-    ("Start", "/docs/start/from-a-system", "start/from-a-system.md"),
+    ("Start", "/docs/tutorials/support-queue", "tutorials/support-queue.md"),
+    ("Start", "/docs/guides/connect-external-agent", "guides/connect-external-agent.md"),
     ("Build", "/docs/concepts/apps", "concepts/apps.md"),
     ("Build", "/docs/project/environments", "project/environments.md"),
-    ("Build", "/docs/guides/build-mcp-server", "guides/build-mcp-server.md"),
     ("Build", "/docs/guides/connect-mcp-server", "guides/connect-mcp-server.md"),
-    ("Build", "/docs/guides/connect-external-agent", "guides/connect-external-agent.md"),
+    ("Build", "/docs/start/from-traces", "start/from-traces.md"),
+    ("Build", "/docs/start/from-a-system", "start/from-a-system.md"),
     ("Build", "/docs/project/runtimes", "project/runtimes.md"),
     ("Build", "/docs/project/tasks", "project/tasks.md"),
     ("Build", "/docs/project/verifiers", "project/verifiers.md"),
@@ -51,23 +48,26 @@ PACKAGE_NAV = [
     ("Run", "/docs/running/jobs", "running/jobs.md"),
     ("Run", "/docs/running/trials", "running/trials.md"),
     ("Run", "/docs/running/forks", "running/forks.md"),
-    ("Run", "/docs/running/artifacts", "running/artifacts.md"),
     ("Run", "/docs/running/inspector", "running/inspector.md"),
     ("Run", "/docs/running/reviews", "running/reviews.md"),
     ("Run", "/docs/running/training", "running/training.md"),
     ("Platform", "/docs/platform/runs", "platform/runs.md"),
-    ("Platform", "/docs/guides/studio-sync", "guides/studio-sync.md"),
-    ("Platform", "/docs/platform/publish", "platform/publish.md"),
-    ("Interfaces", "/docs/sdk/evaluation", "sdk/evaluation.md"),
-    ("Interfaces", "/docs/cli/evaluation", "cli/evaluation.md"),
-    ("Interfaces", "/docs/interfaces/yaml", "interfaces/yaml.md"),
-    ("Tutorials", "/docs/tutorials/support-queue", "tutorials/support-queue.md"),
-    ("Tutorials", "/docs/tutorials/wordle", "tutorials/wordle.md"),
-    ("Tutorials", "/docs/tutorials/shopkeeper", "tutorials/shopkeeper.md"),
+    ("Platform", "/docs/guides/hosted-sync", "guides/hosted-sync.md"),
     ("Tutorials", "/docs/tutorials/vending-sim", "tutorials/vending-sim.md"),
     ("Tutorials", "/docs/tutorials/negotiation", "tutorials/negotiation.md"),
-    ("Operations", "/docs/reference/integrations", "reference/integrations.md"),
+    ("Reference", "/docs/cli/evaluation", "cli/evaluation.md"),
+    ("Reference", "/docs/reference/api", "reference/api.md"),
+    ("Reference", "/docs/interfaces/yaml", "interfaces/yaml.md"),
+    ("Reference", "/docs/reference/fields", "reference/fields.md"),
+    ("Reference", "/docs/reference/glossary", "reference/glossary.md"),
+    ("Reference", "/docs/reference/integrations", "reference/integrations.md"),
+    ("Reference", "/docs/reference/limitations", "reference/limitations.md"),
+    ("Reference", "/docs/operations/troubleshooting", "operations/troubleshooting.md"),
+    ("Reference", "/docs/operations/security", "operations/security.md"),
+    ("Reference", "/docs/operations/integrity", "operations/integrity.md"),
 ]
+# Generated from source; their fences are signatures and schemas, not runnable snippets.
+GENERATED_REFERENCE = frozenset({"reference/api.md", "reference/fields.md"})
 FENCE = re.compile(r"^```(?P<language>[^\n]*)\n(?P<body>.*?)^```\s*$", re.MULTILINE | re.DOTALL)
 INTERNAL_AUTHORING = re.compile(
     r"\b(?:[A-Za-z]+Definition|[A-Za-z]+Binding|schema_version|protocol|native_[a-z0-9_]*_v1)\b"
@@ -269,6 +269,23 @@ def _check_details(source: Path, text: str, failures: list[str]) -> None:
         failures.append(f"{shown}:{opened}: details block is never closed with :::")
 
 
+def _reachability(
+    documents: dict[Path, dict[str, object]],
+    links: dict[Path, set[Path]],
+    failures: list[str],
+) -> None:
+    """Require every page to be reachable from the navigation by following links."""
+    seen = {source for source, meta in documents.items() if meta.get("nav") is True}
+    frontier = list(seen)
+    while frontier:
+        for target in links.get(frontier.pop(), ()):
+            if target in documents and target not in seen:
+                seen.add(target)
+                frontier.append(target)
+    for source in sorted(set(documents) - seen):
+        failures.append(f"{source.relative_to(ROOT)}: not reachable from the navigation")
+
+
 def main() -> int:
     """Report invalid metadata and unresolved local Markdown links.
 
@@ -279,12 +296,14 @@ def main() -> int:
     routes: dict[str, Path] = {}
     orders: dict[int, Path] = {}
     documents: dict[Path, dict[str, object]] = {}
+    links: dict[Path, set[Path]] = {}
     for source in sorted(DOCS.rglob("*.md")):
         text = source.read_text(encoding="utf-8")
         metadata = _metadata(source, text, failures)
         documents[source] = metadata
         _check_details(source, text, failures)
-        if metadata.get("nav") is True:
+        generated = source.relative_to(DOCS).as_posix() in GENERATED_REFERENCE
+        if metadata.get("nav") is True and not generated:
             _check_snippets(source, text, failures)
         route = metadata.get("route")
         if isinstance(route, str):
@@ -315,6 +334,7 @@ def main() -> int:
                     destination /= "index.md"
                 if destination.is_dir():
                     destination /= "index.md"
+            links.setdefault(source, set()).add(destination)
             if not destination.exists():
                 shown = (
                     destination.relative_to(ROOT)
@@ -325,6 +345,7 @@ def main() -> int:
             elif anchor and destination.suffix == ".md" and anchor not in _anchors(destination):
                 failures.append(f"{source.relative_to(ROOT)} -> {raw} (missing anchor {anchor!r})")
     _nav_parity(documents, failures)
+    _reachability(documents, links, failures)
     if failures:
         print("Documentation validation failures:")
         for failure in failures:

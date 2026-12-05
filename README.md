@@ -25,13 +25,15 @@
 
 ---
 
-Plural is a framework for building evals that optimize agent performance on the tasks
-you care about. It discovers which models work best on your task and routes work to
-those agents.
+Plural evaluates AI agents on the work you care about. You describe the systems an
+agent works with, write Tasks and the Verifiers that score them, and run any agent on
+them: a model with Plural's built-in loop, Claude Code or Codex, or an agent you already
+run as your own service. Every Trial keeps its full record, and when an agent fails,
+Plural's Inspector finds the step where it went wrong and tests why.
 
 - **Local or hosted.** Keep your evals in a folder and run them on your machine, or
-  store them in a hosted project at [pluralintel.com](https://pluralintel.com) to track
-  and compare every run.
+  record them in a private project at [pluralintel.com](https://pluralintel.com) to
+  compare runs with your team.
 - **Runs where you need it.** On your machine, in Docker, or in remote sandboxes such as
   [Daytona](https://www.daytona.io) (`pip install "plural[daytona]"`).
 
@@ -114,7 +116,8 @@ result = Job(task, agents=[Agent(model="openai/gpt-5.6-luna")]).run()  # after p
 print(result.aggregates[0].mean_score)
 ```
 
-For a training loop, step the same Environment yourself, Gym-style:
+For a training loop, step the same Environment yourself, Gym-style. Rewards come
+from Verifiers only in training; an evaluation ranks on the score:
 
 ```python
 observation, info = environment.reset(initial_state={"secret": "crane"}, seed=0)
@@ -129,7 +132,7 @@ observation, reward, terminated, truncated, info = environment.step("guess", wor
 | **App** | One system the agent works with. Its actions are the agent's tools; its State stays hidden. |
 | **Environment** | Apps, plus where they run and the episode's limits. |
 | **Task** | One assignment in an Environment, with its starting State. |
-| **Verifier** | The grader: `check` scores the finished episode; `reward` credits each step. |
+| **Verifier** | The grader: `check` scores the finished episode and reports its Metrics. |
 | **Agent** | A model, its instructions, and the harness that drives it. |
 | **Benchmark** | A versioned set of Tasks and the rules for ranking results. |
 | **Job / Trial** | A run of Agents on a Task or Benchmark / one attempt, with its full record. |
@@ -138,8 +141,8 @@ observation, reward, terminated, truncated, info = environment.step("guess", wor
 
 Connect your project folder to a private hosted project once, then add `--record` to
 any run to see its Trials, trajectories, and costs at [pluralintel.com](https://pluralintel.com),
-and to rank models on a Benchmark's leaderboard. Jobs still run on your machine, and
-nothing is ever made public.
+and to rank Agents on a Benchmark. Jobs run on your machine, or in a cloud sandbox with
+`--detach`, and nothing is ever made public.
 
 ```bash
 plural init my-eval --push         # from inside my-eval
@@ -150,13 +153,12 @@ Runs are recorded once the starter's `PLURAL-TODO` examples are replaced.
 
 ## Learn more
 
-- [Quickstart](https://pluralintel.com/docs/getting-started): build and benchmark Wordle in ten minutes.
-- [Start from your own system](https://pluralintel.com/docs/start): an MCP server, an API, or traces.
-- [Verifiers](https://pluralintel.com/docs/project/verifiers) and [training](https://pluralintel.com/docs/running/training): scores, step rewards, and RL.
-- [Multi-agent Tasks](https://pluralintel.com/docs/project/multi-agent): seats, turns, and shared worlds.
-- [Python SDK](https://pluralintel.com/docs/sdk/evaluation) and [CLI reference](https://pluralintel.com/docs/cli/evaluation).
-- [Examples](https://github.com/lastlabs-ai/plural/tree/main/examples), including a support queue that runs offline with a scripted agent.
-- [Changelog](CHANGELOG.md).
+- [Quickstart](https://pluralintel.com/docs/getting-started), then [Core concepts](https://pluralintel.com/docs/getting-started/concepts).
+- [Your first project](https://pluralintel.com/docs/tutorials/support-queue): a support queue that runs offline with a scripted agent.
+- [Bring your own agent](https://pluralintel.com/docs/guides/connect-external-agent): benchmark an agent that runs as your own service.
+- [Run an evaluation](https://pluralintel.com/docs/running/jobs), [the Trial record](https://pluralintel.com/docs/running/trials), and [finding out why an Agent fails](https://pluralintel.com/docs/running/inspector).
+- [CLI reference](https://pluralintel.com/docs/cli/evaluation) and [Python API](https://pluralintel.com/docs/reference/api).
+- [Examples](https://github.com/lastlabs-ai/plural/tree/main/examples) and the [changelog](CHANGELOG.md).
 
 ## Development
 
@@ -164,6 +166,7 @@ Runs are recorded once the starter's `PLURAL-TODO` examples are replaced.
 uv sync --group dev --group docs
 uv run ruff check . && uv run mypy src
 uv run pytest tests/unit tests/contract
+uv run python scripts/run_examples.py
 uv run python scripts/check_docs.py
 ```
 

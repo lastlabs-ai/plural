@@ -1,0 +1,5 @@
+# Verifier: the agent's answer against the Task's answer key.
+name: right-team
+kind: deterministic
+check: verify.py:check
+weight: 1

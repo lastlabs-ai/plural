@@ -1,164 +1,89 @@
 ---
 route: /docs/tutorials/support-queue
-title: Support queue
-order: 114
-description: Walk through a complete support-triage project, run its Benchmark offline and with a model, read the results, and push it to a private hosted project.
+title: Your first project
+order: 22
+description: Walk through a complete support-triage project, run its Benchmark offline and with a model, read and rerun the results, extend it, and push it to a private hosted project.
 audience: all
 nav: true
-nav_group: Tutorials
-outcome: You can run, inspect, rerun, and adapt a three-ticket support Benchmark from the CLI, then push it and run it hosted.
+nav_group: Start
+outcome: You can run, inspect, rerun, and adapt a three-ticket support Benchmark from the CLI, then push it and record runs in the hosted project.
 ---
-# Support queue
+# Your first project
 
-In this tutorial you run a small, finished Plural project: a pretend customer support
-desk with three open tickets. An AI reads each ticket, sends it to the right team
-(billing, technical, or account), writes a reply, and closes it. A grader then checks
-whether it picked the right team.
-
-By the end you will have:
-
-- run a three-ticket exam, first offline and then with a real model,
-- read the scores and looked inside one attempt to see what the AI did,
-- repeated a run exactly,
-- added a fourth ticket of your own, and
-- optionally pushed the project to your private hosted project and run it there.
-
-The first half needs no account and no API key, and nothing contacts a real support
-system. Every action only changes the pretend desk inside the run.
+In this tutorial you run a small, finished Plural project: a pretend support desk with
+three open tickets. An AI reads each ticket, sends it to the right team (billing,
+technical, or account), writes a reply, and closes it, and a grader checks the team.
+You will run it offline and with a model, read and rerun the results, add a ticket,
+and push the project.
 
 ## Before you start
 
-You need Plural installed; see [Install](../getting-started.md#1-install). No account or
-key is needed until [Run it with a model](#run-it-with-a-model).
+You need Plural installed; see the [Quickstart](../getting-started.md). No account or
+key is needed until [Run it with a model](#run-it-with-a-model), and nothing contacts a
+real support system.
 
 [Download the project](../assets/first-project.zip) and unzip it, or copy
-`examples/first-project` from the [Plural repository](https://github.com/lastlabs-ai/plural).
-Then move into the folder:
+[`examples/first-project`](https://github.com/lastlabs-ai/plural/tree/main/examples/first-project)
+from the Plural repository:
 
 ```bash
 unzip first-project.zip
 cd first-project
 ```
 
-Commands find the project by looking upward from the folder you are in, so from now on
-you can run them from anywhere inside `first-project`.
+Commands find the project by looking upward from the folder you are in.
 
 ## What is in the project
 
-A Plural project is a folder with one subfolder per piece. Here is the whole support
-desk, using the words from [Core concepts](../getting-started/concepts.md):
+In the words of [Core concepts](../getting-started/concepts.md):
 
 - **The world** (Environment): `support-queue`, the help desk and its rules.
 - **Three assignments** (Tasks): `ticket-1`, `ticket-2`, and `ticket-3`, one ticket each.
 - **The grader** (Verifier): `correct-category`, which checks the team and the reply.
-- **The exam** (Benchmark): `support-triage`, the three tickets together, with a leaderboard.
+- **The exam** (Benchmark): `support-triage`, the three tickets together.
 - **Three contestants** (Agents): `careful` and `concise` use a real model with different
   instructions; `scripted` follows keyword rules and never calls a model.
-- **One way of playing** (Harness): `scripted-triage`, the keyword rules the `scripted`
-  Agent uses.
+- **One way of playing** (Harness): `scripted-triage`, the keyword rules `scripted` uses.
 
-On disk it looks like this:
-
-```text
-project.yaml                  project name and description
-plural.lock                   hosted revisions; commit it
-pyproject.toml                dependencies = ["plural>=0.21"]
-environments/support-queue/   environment.yaml, environment.py, README.md, resources/policy.md
-tasks/ticket-1/, ticket-2/, ticket-3/   task.yaml, instruction.md
-verifiers/correct-category/   verifier.yaml, verify.py
-harnesses/scripted-triage/    harness.yaml, harness.py
-agents/careful/               agent.yaml (a model on the native harness)
-agents/concise/               agent.yaml (a model on the native harness)
-agents/scripted/              agent.yaml (keyword rules, no model call)
-benchmarks/support-triage/    benchmark.yaml, README.md
-```
-
-Each folder is named after the thing inside it, and the pieces refer to one another by
-those names. The project itself is named `support-queue` in `project.yaml`. Ask Plural
-to list what it found:
+Each piece is a folder named after it, such as `tasks/ticket-1/`, and the pieces refer
+to one another by those names. `project.yaml` names the project, and `plural.lock`
+records hosted revisions; commit it. To list every piece Plural found:
 
 ```bash
 plural project show support-queue
 ```
 
-You should see every piece, grouped by kind:
-
-```text
-Project support-queue (local)
-  Path:   /path/to/first-project
-  Hosted: not registered (`--push` to register)
-resource     local names
-environment  support-queue
-verifier     correct-category
-harness      scripted-triage
-task         ticket-1, ticket-2, ticket-3
-agent        careful, concise, scripted
-benchmark    support-triage
-```
-
-`Hosted: not registered` is expected. It only means you have not pushed this project
-anywhere yet. The next few sections open each piece so you know what the run will do.
+It reports `Hosted: not registered` until you push the project.
 
 ### The Environment
 
-The Environment is the help desk. It has one [App](../concepts/apps.md),
-`SupportQueue`, which knows each ticket, including the right answer, and offers the AI
-four moves: `inspect_ticket`, `categorize`, `draft_response`, and `resolve`.
+The Environment has one [App](../concepts/apps.md), `SupportQueue`, which knows each
+ticket, including the right answer, and offers four actions: `inspect_ticket`,
+`categorize`, `draft_response`, and `resolve`. `environment.yaml` names the App class
+(`python: environment.py:SupportQueue`), the policy file placed in the world, and the
+limits: 6 turns and 120 seconds. Its `local` runtime is a trusted subprocess on your
+machine, not a sandbox; use `docker` for code you do not trust (see
+[Runtimes](../project/runtimes.md)).
 
-`environments/support-queue/environment.yaml` names the App class that holds that
-behavior, the files placed in the world, and the limits on each attempt:
-
-```yaml
-name: support-queue
-version: 1.0.0
-description: A customer support queue with one open ticket per Task.
-overview: Inspect a customer ticket, categorize it, draft a reply, and resolve it.
-python: environment.py:SupportQueue
-readme: README.md
-resources:
-  - resources/policy.md
-runtime:
-  provider: local
-harness_policy:
-  mode: allow_all
-limits:
-  max_turns: 6
-  max_seconds: 120
-```
-
-Each attempt gets at most 6 turns and 120 seconds. The `local` runtime runs the
-Environment directly on your machine, as a trusted subprocess. It is not a sandbox, so
-use `docker` instead for code you do not trust.
-
-`environment.py` holds the behavior. The important idea is the split between what the
-desk knows and what the AI is shown. **State** is the App's private truth, including
-the `expected` category. Each action returns what the AI may see, and that leaves
-`expected` out, so the AI can never read the answer:
+In `environment.py`, **State** holds the private truth, including the `expected`
+category, and each action returns only what the AI may see:
 
 ```python
 class QueueState(State):
     ticket_id: str = initial("", description="Which ticket this Task opens.")
-    customer_tier: str = ""
     issue: str = ""
     expected: str = ""
-    policy: str = ""
     category: str = ""
     draft_reply: str = ""
     status: str = "open"
     done: bool = False
+    # ...and customer_tier and policy
 
 
 class SupportQueue(App[QueueState]):
     def _visible(self) -> dict:
         """What the Agent may see. The expected category stays hidden."""
-        return {
-            "ticket_id": self.state.ticket_id,
-            "issue": self.state.issue,
-            "policy": self.state.policy,
-            "category": self.state.category,
-            "status": self.state.status,
-            # ...and the rest of the ticket, never "expected".
-        }
+        return {"ticket_id": self.state.ticket_id, "issue": self.state.issue}  # ...never "expected"
 
     @action
     def inspect_ticket(self) -> dict:
@@ -166,18 +91,14 @@ class SupportQueue(App[QueueState]):
         return self._visible()
 ```
 
-`reset` looks up the Task's ticket and fills in the rest of State. Each of the four
-moves is a method marked `@action`, and its docstring is the description the AI reads.
-The episode ends when `terminated()` sees the ticket resolved.
-
-The App only reports what happens. Judging it, at the end and after each move, is
-the Verifier's job.
+`reset` looks up the Task's ticket in `TICKETS` and fills in the rest of State. Each
+`@action` method's docstring is the description the AI reads, and the episode ends when
+`terminated()` sees the ticket resolved.
 
 ### The Tasks
 
-A Task is one assignment. Here, each Task opens one ticket by setting the `ticket_id`
-State field, the one `environment.py` marks with `initial()`.
-`tasks/ticket-1/task.yaml`:
+Each Task opens one ticket by setting `ticket_id`, the State field marked with
+`initial()`. `tasks/ticket-1/task.yaml`:
 
 ```yaml
 name: ticket-1
@@ -190,26 +111,13 @@ initial_state:
   ticket_id: ticket-1
 ```
 
-The model sees `instruction.md` and what its actions return, and nothing else: not the
-State, the score, or the rewards.
+The model sees `instruction.md` and what its actions return, and nothing else.
 
 ### The Verifier
 
-The Verifier decides what counts as good work. Its `check` marks the finished
-attempt, not the AI's own claim that it did well, and its `reward` function credits each
-move. `verifiers/correct-category/verifier.yaml` points at both, in `verify.py`:
-
-```yaml
-name: correct-category
-version: 0.1.0
-kind: deterministic
-check: verify.py:check
-reward: verify.py:reward
-weight: 1
-```
-
-`verify.py` reads the final State, including the private `expected` category, and
-returns a score of 1 or 0 with evidence explaining why:
+`check` judges the finished attempt from the final State, not from the AI's own claim.
+`verify.py` reads the private `expected` category and returns a score of 1 or 0 with
+evidence:
 
 ```python
 from plural import Episode, VerifierOutput
@@ -232,20 +140,18 @@ def check(episode: Episode) -> VerifierOutput:
     )
 ```
 
-The file in the project also returns human-readable `feedback`; it is omitted here.
+The file also returns human-readable `feedback`. `verifier.yaml` names a second
+function, `reward`, which only a [training Job](../running/training.md) runs; the
+evaluation runs here never call it.
 
 ### The Benchmark and Agents
 
-The Benchmark is the exam. `benchmarks/support-triage/benchmark.yaml` lists the three
-Tasks and says how results are ranked:
+`benchmarks/support-triage/benchmark.yaml` lists the Tasks and says how results are
+ranked:
 
 ```yaml
 name: support-triage
 version: 1.0.0
-description: Categorize and resolve support tickets according to policy.
-purpose: >-
-  Measures whether an Agent reads a ticket and its policy, routes it to the
-  right team, and closes it with a reply, which is the core of support triage.
 tasks:
   - ticket-1
   - ticket-2
@@ -260,26 +166,14 @@ scoring:
   infrastructure_error: exclude
 ```
 
-In plain words: each Agent's result is the share of tickets it got right. An attempt
-that fails because of the Agent counts as 0, and an attempt lost to an infrastructure
-problem is left out and reported separately.
+Each Agent's result is the share of tickets it got right. An attempt that fails because
+of the Agent counts as 0; one lost to infrastructure is left out and reported
+separately.
 
-The Agents are the contestants. `agents/careful/agent.yaml` is a model plus
-instructions. It names no Harness, so it uses `native`, Plural's built-in tool loop:
-
-```yaml
-name: careful
-version: 0.1.0
-model: openai/gpt-5.6-luna
-instructions: Inspect the ticket before categorizing it. Use the Environment actions.
-```
-
-`agents/concise/agent.yaml` is the same model with shorter instructions, so you can
-compare the two.
-
-`agents/scripted/agent.yaml` runs the `scripted-triage` Harness, which sorts tickets by
-keyword instead of calling a model. The `model` is recorded but never called, and
-`auth: none` tells Plural the Agent needs no credential:
+`careful` and `concise` are the same model (`openai/gpt-5.6-luna`) with different
+`instructions`, on `native`, Plural's built-in loop. `scripted` runs the
+`scripted-triage` Harness; its `model` is recorded but never called, and `auth: none`
+says it needs no credential:
 
 ```yaml
 name: scripted
@@ -289,98 +183,56 @@ harness: scripted-triage
 auth: none
 ```
 
-That is the whole project. Time to run it.
-
 ## Run it offline
 
-Start with the `scripted` Agent. It needs no account or API key, so it is a quick way
-to check that everything is wired together.
-
-First, validate the Benchmark. This also checks every Task, Verifier, and Environment
-it depends on:
+Start with `scripted`, which needs no account, to check the wiring. Validate the
+Benchmark and everything it depends on, then preview the run:
 
 ```bash
 plural benchmark validate support-triage
-```
-
-Next, ask for a dry run. It shows what would run, and the exact version of every
-input, without running anything:
-
-```bash
 plural run --benchmark support-triage --agent scripted --dry-run
 ```
 
-```text
-Would run benchmark/support-triage with agent/scripted (openai/gpt-5.6-luna, harness scripted-triage) locally: 3 Trials, 3 at a time (auto: every Trial at once).
-input                      version  content hash
-environment/support-queue  1.0.0    sha256:e8f5b9574267
-verifier/correct-category  0.1.0    sha256:0a3f50cac523
-task/ticket-1              0.1.0    sha256:52486ca1f4f5
-task/ticket-2              0.1.0    sha256:dccd443cb4e6
-task/ticket-3              0.1.0    sha256:0184b5293170
-benchmark/support-triage   1.0.0    sha256:cce07fc58690
-harness/scripted-triage    0.1.0    sha256:45d48f6690d2
-agent/scripted             0.1.0    sha256:b6a12537ca6a
-```
-
-The content hash is a fingerprint of each file's exact contents. Plural records it so
-a later run can prove it used the same inputs.
-
-Now run it for real:
+`validate` also confirms that a do-nothing agent fails; its warnings about a missing
+reference solution and the `local` runtime are expected here. The dry run shows the
+plan and each input's content hash. Now run it:
 
 ```bash
 plural run --benchmark support-triage --agent scripted
 ```
 
-You should see one line per attempt as it finishes, then the result. Your ids will
-differ, and because attempts run at the same time, the tickets may finish in a
-different order:
-
 ```text
 Running benchmark/support-triage with scripted (openai/gpt-5.6-luna) locally: 3 Trials, 3 at a time (auto: every Trial at once).
-  [1/3] trl_d16f384431533c57de0022ee  ticket-3  succeeded  score=1.000  | 1 succeeded, 0 failed, mean 1.000
-  [2/3] trl_ea0e25de78e3905c0f791c67  ticket-2  succeeded  score=1.000  | 2 succeeded, 0 failed, mean 1.000
-  [3/3] trl_c23042ff033379be000ab471  ticket-1  succeeded  score=1.000  | 3 succeeded, 0 failed, mean 1.000
-Job job_9550337c63403bb187d212d1 succeeded.
-  scripted: mean score 1.000 over 3 Trials, 3 succeeded, coverage 100%
-Details: plural job show job_9550337c63403bb187d212d1
+  [1/3] trl_82a03f030d4baa8b0919c5dc  ticket-2  succeeded  score=1.000  | 1 succeeded, 0 failed, mean 1.000
+  ...
+Job job_2b7228c86c568fa5284de827 succeeded.
+  scripted: score 1.00 (95% 1.00 to 1.00), success rate 100%, over 3 Tasks; trust: 3 unverified
 ```
 
-That is your first scored run. The whole thing is one **Job**, and each attempt at one
-ticket is a **Trial**: three Tasks, one Agent, and one attempt each make three Trials.
-Add `--attempts 3` to run each Task three times and see how steady the scores are.
+Your ids will differ. The run is one **Job**, and each attempt at one ticket is a
+**Trial**. The summary gives the score with its 95% interval, the success rate, and
+the Trials' [trust tier](../project/runtimes.md#trust-tiers). Add `--attempts 3` to
+run each Task three times and see how steady the scores are.
 
 ## Run it with a model
 
-Now swap the keyword rules for a real model. These runs call a model through the
-Plural gateway and can incur charges.
-
-Every model call needs a Plural API key. `plural auth login` stores one for you. Or
-create one in the web app under Keys, and store it with
-`plural auth login --api-key-stdin` or export it for this terminal:
+These runs call a model through the Plural gateway and can incur charges. Sign in with
+`plural auth login`, or export a key from the web app's Keys page:
 
 ```bash
 export PLURAL_API_KEY=...
-```
-
-Try one ticket with a model first, then the whole Benchmark with each saved Agent:
-
-```bash
 plural run --task ticket-1 --model openai/gpt-5.6-luna
 plural run --benchmark support-triage --agent careful
 plural run --benchmark support-triage --agent concise
 ```
 
-`--model` without `--harness` uses `native`, the same loop the `careful` and `concise`
-Agents use. To see which models you can run, use `plural model list`. Signed in to an
-organization, it lists the models that organization offers; `--all` shows the whole
-catalog.
+`--model` without `--harness` uses `native`. `plural model list` shows the models you
+can run; `--all` shows the whole catalog.
 
 ## Read the results
 
-Every run is saved as a new Job under `.plural/jobs/<job-id>/`, with every input pinned
-by version and content hash. Three commands take you from the overview down to one
-attempt:
+Every run is a new Job under `.plural/jobs/<job-id>/`, with its inputs pinned by
+content hash. Go from the overview down to one attempt:
 
 ```bash
 plural job list
@@ -388,134 +240,105 @@ plural job show <job-id>
 plural trial show <trial-id>
 ```
 
-`job list` shows each Job, where it ran, and its status. `job show` gives the Job's
-summary and each Trial with its Task, status, and score:
+`job show` lists each Trial with its Task, status, and score. `trial show` prints the
+score, how the episode stopped, the grader's evidence, and where the files are:
 
 ```text
-Job job_9550337c63403bb187d212d1 (local) succeeded
-  Source: benchmark/support-triage
-  Model:  openai/gpt-5.6-luna via scripted-triage
-  scripted: mean score 1.000 over 3 Trials, coverage 100%
-trial                         task      status     score
-trl_c23042ff033379be000ab471  ticket-1  succeeded  1.000
-trl_ea0e25de78e3905c0f791c67  ticket-2  succeeded  1.000
-trl_d16f384431533c57de0022ee  ticket-3  succeeded  1.000
-```
-
-`trial show` zooms in on one attempt. It prints the score, the grader's evidence, and
-where the attempt's files are kept:
-
-```text
-Trial trl_ea0e25de78e3905c0f791c67 (local) succeeded
-  Job:            job_9550337c63403bb187d212d1
+Trial trl_82a03f030d4baa8b0919c5dc (local) succeeded
   Task:           ticket-2
   Score:          1.0
-  Artifacts:      /path/to/first-project/.plural/jobs/job_9550337c63403bb187d212d1/trials/trl_ea0e25de78e3905c0f791c67/executions/0/artifacts
-  Logs:           /path/to/first-project/.plural/jobs/job_9550337c63403bb187d212d1/trials/trl_ea0e25de78e3905c0f791c67/executions/0/logs
+  Stopped:        environment_terminated
+  Artifacts:      .../.plural/jobs/job_2b72.../trials/trl_82a0.../executions/0/artifacts
   Verifier correct-category: succeeded score=1.0
     - status=resolved
     - category=technical
     - correct=True
 ```
 
-Ticket 2 was the app crash, and the grader confirms it went to `technical`.
-
-> **Good to know:** A Trial that succeeded can still score 0. That means the Agent
-> chose the wrong team or closed the ticket without a reply, not that the run crashed.
-
-When a score surprises you, look at what the Agent actually did before you change the
-model or its instructions. If one model gets billing tickets right and account tickets
-wrong, compare their trajectories side by side.
-
-### What is in the Artifacts folder
-
-The `Artifacts` directory holds the full record of the attempt:
-
-- `trajectory.json`: the Agent's turns as chat messages, with what each action
-  returned.
-- `atif-trajectory.json`: the same turns in ATIF, with each call's tokens and cost.
-- `episode.jsonl`: the underlying record of every step and model call, one per line.
-- `observation.json`: the last thing an action returned, which is what the Agent saw.
-- `state.json`: the final State, including the `expected` category the Agent never saw.
-- `apps.json`: each App's State at the start and the end, with its control level.
-- `result.json`: the Agent's final response.
-
-Each Verifier's score, sub-scores, evidence, and feedback are in the Trial's
-`result.json`, which `plural trial show` prints.
-
-The `Logs` directory holds the standard output and standard error of the run
-(`stdout.log`, `stderr.log`) and of the Verifiers (`verifier.stdout.log`,
-`verifier.stderr.log`).
+A Trial that succeeded can still score 0: the Agent chose the wrong team or closed the
+ticket without a reply. When a score surprises you, read what the Agent did before you
+change the model or its instructions. The Artifacts folder holds the Agent's turns
+(`trajectory.json`), each step and State as the App host observed them (`steps.jsonl`,
+`states.jsonl`), and the final State (`state.json`), including the `expected` category
+the Agent never saw; see [Trials and trajectories](../running/trials.md).
 
 ## Rerun exactly
 
-Because every Job pins its inputs, you can repeat one exactly, even after you have
-edited your files:
+Because every Job pins its inputs, you can repeat one exactly, even after editing your
+files:
 
 ```bash
 plural job rerun <job-id>
 plural trial rerun <trial-id>
 ```
 
-A rerun uses the inputs the original Job pinned, not your current files. It creates a
-new Job linked to the original, and `job show` on the new Job prints `Rerun of job
-<job-id>`. `trial rerun` runs one Trial again as a new one-Trial Job. When you *do*
-want your latest edits, run `plural run` again instead.
+A rerun creates a new Job linked to the original (`job show` prints
+`Rerun of job <job-id>`); `trial rerun` makes a one-Trial Job. To use your latest
+edits, run `plural run` again.
 
 ## Adapt it
 
-Now make the project your own by adding a fourth ticket. This takes four steps.
+Add a fourth ticket:
 
-**1. Add the ticket to the desk.** The tickets live in the Environment, so first add a
-`ticket-4` entry to `TICKETS` in `environments/support-queue/environment.py`, with the
-same fields as the other three.
+1. Add a `ticket-4` entry to `TICKETS` in `environments/support-queue/environment.py`,
+   with the same fields as the other three.
+2. Create the Task, then in its `task.yaml` replace `initial_state: {}` with
+   `initial_state: {ticket_id: ticket-4}`, and replace the `PLURAL-TODO` comment in
+   `instruction.md` (the text from `ticket-1` works for any ticket):
 
-**2. Create the Task.** This makes `tasks/ticket-4/` with a starter `task.yaml` and
-`instruction.md`:
+   ```bash
+   plural task init ticket-4 --environment support-queue --verifier correct-category
+   ```
 
-```bash
-plural task init ticket-4 --environment support-queue --verifier correct-category
-```
+3. Add it to the Benchmark and run:
 
-In the new `tasks/ticket-4/task.yaml`, replace `initial_state: {}` with the ticket the
-Task opens:
+   ```bash
+   plural benchmark add ticket-4 --benchmark support-triage
+   plural benchmark validate support-triage
+   plural run --benchmark support-triage --agent scripted
+   ```
 
-```yaml
-initial_state:
-  ticket_id: ticket-4
-```
+You should see four Trials. `validate` does not run the Environment, so a missing
+`ticket_id` or `TICKETS` entry shows up only as a failed Trial. For many tickets, write
+them from a list with
+[`plural task cases`](../project/tasks.md#write-many-tasks-from-a-list-of-cases).
 
-**3. Write the instructions.** Replace the `PLURAL-TODO` comment in
-`tasks/ticket-4/instruction.md` with what the Agent should do. The text in
-`tasks/ticket-1/instruction.md` works for any ticket.
-
-**4. Add it to the exam and run.**
-
-```bash
-plural benchmark add ticket-4 --benchmark support-triage
-plural benchmark validate support-triage
-plural run --benchmark support-triage --agent scripted
-```
-
-You should now see four Trials instead of three.
-
-`validate` does not run the Environment, so a missing `initial_state.ticket_id` or
-`TICKETS` entry only shows up as a failed Trial. If you have already pushed the
-project, push again after the fix: each changed resource becomes its next numbered
-revision, and earlier results keep pointing at the revisions they ran.
-
-To judge how *good* the reply is, not only whether there is one, add an
+To judge how *good* the reply is, add an
 [AgentVerifier](../project/verifiers.md#agentverifier) with a rubric, or a
-[HumanVerifier](../project/verifiers.md#humanverifier). A HumanVerifier pauses the
-Trial until a person scores it: `plural trial review list` shows waiting Trials, and
-`plural trial review submit <trial-id> --verifier <name> --score <value>` records the score.
+[HumanVerifier](../project/verifiers.md#humanverifier). A Trial with a HumanVerifier
+waits as `awaiting_review` until a person scores it:
+
+```bash
+plural trial review list
+plural trial review submit <trial-id> --verifier <name> --score <value>
+```
+
+See [Reviews](../running/reviews.md) for how the human score is combined.
+
+### Build it from empty templates
+
+You can also build the same project yourself, offline, one template per piece:
+
+```bash
+plural init support-queue
+cd support-queue
+plural env init support-queue --python --bare
+plural verifier init correct-category
+plural task init ticket-1 --environment support-queue --verifier correct-category
+plural benchmark init support-triage
+plural benchmark add ticket-1 --benchmark support-triage
+plural agent init careful --model openai/gpt-5.6-luna
+```
+
+Each `init` after the first writes one folder and marks every place to fill in with
+`PLURAL-TODO`, which `plural benchmark validate` lists. They don't stop a local run,
+but `push` and `--record` refuse them.
 
 ## Push it and record runs
 
-So far everything ran on your machine and was recorded only there. Pushing copies the
-project to a private hosted project, so your team can see the resources and every
-recorded run in the web app under Jobs. This needs a Plural account. From inside the
-project:
+So far every run was recorded only on your machine. Pushing copies the project to a
+private hosted project, so your team can see it and every recorded run under **Jobs**
+in the web app. This needs a Plural account:
 
 ```bash
 plural auth login
@@ -525,48 +348,30 @@ plural agent push scripted --with-deps
 plural run --benchmark support-triage --agent scripted --record
 ```
 
-Here is what each line does:
+`plural auth login` signs you in with your browser and stores a 30-day API key outside
+the project. `init --push` registers the existing project without changing any local
+file and stores the connection in `.plural/project.json`; if the name is taken by your
+own hosted project, add `--connect`. `--with-deps` pushes the Benchmark's Tasks,
+Verifier, and Environment, and the Agent's Harness. `run --record` still runs on your
+machine and records the Job as each Trial runs; with `--detach` it runs from a cloud
+sandbox instead (see [Long runs](../running/jobs.md#long-runs-detach-interrupt-and-resume)).
+Nothing becomes public until you list it on the Hub.
 
-1. `plural auth login` opens your browser to sign in, and stores a 30-day API key for
-   the account selected there in your user config directory or OS keyring, never in
-   the project.
-2. `project init --push` takes the name in `project.yaml` (`support-queue`) and
-   registers the existing project as it is, without changing any local file. It
-   creates a private hosted project, stores the connection in `.plural/project.json`,
-   and selects the project as your scope. If that name already exists, add
-   `--connect` to use it.
-3. `benchmark push --with-deps` pushes the Benchmark and everything it depends on: the
-   Tasks, Verifier, and Environment.
-4. `agent push --with-deps` pushes the `scripted` Agent and its Harness.
-5. `run --record` runs the Benchmark here, as before, and records the Job in the hosted
-   project as each Trial runs.
-
-Afterwards the Job appears in the web app under **Jobs**, and `plural job list` labels
-it as recorded in the hosted project.
-
-> **Good to know:** Pushing never makes anything public. Listing a project on the Hub
-> or publishing a Benchmark is a separate, explicit step in the Plural web app.
-
-### How pushing behaves
-
-For readers who want the precise rules:
-
+:::details How pushing behaves
 - A push validates first and uploads nothing unless the whole push can succeed.
-- Pushing unchanged content reuses the existing revision, and a pushed revision is
-  available in the private project immediately.
+- Unchanged content reuses the existing revision. Each changed resource becomes its next
+  numbered revision, and earlier results keep pointing at the revisions they ran.
+  Plural updates `plural.lock` when you push.
 - Push refuses files that look like credentials, such as `.env` or `id_rsa`, and
   manifest paths that point outside the resource directory.
-- `plural run --record` records the run against pushed revisions. Before it starts, it
-  pushes any input the hosted project does not hold yet, as each changed resource's
-  next numbered revision. If someone else changed that
-  resource in the hosted project since your checkout last synced, it stops rather than
+- `plural run --record` first pushes any input the hosted project lacks. If someone
+  else changed that resource since your checkout last synced, it stops rather than
   write over their work.
+:::
 
-## Where to go next
+## Next
 
-You have run, read, repeated, extended, and pushed a complete Plural project. From
-here:
-
-- [Wordle](wordle.md) is a second project that also runs from Python.
-- [Core concepts](../getting-started/concepts.md) explains every word used above.
-- The [CLI guide](../cli/evaluation.md) covers the details behind each command.
+Your Agents so far run inside Plural. If you already have an agent running as its own
+service, [Bring your own agent](../guides/connect-external-agent.md) scores it on the
+same kind of Benchmark. [Jobs](../running/jobs.md) covers attempts, concurrency, and
+running from Python, and the [CLI guide](../cli/evaluation.md) every command.

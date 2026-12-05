@@ -202,5 +202,8 @@ Follow these steps in order. Validation in step 5 reports anything you missed.
    `plural init <name> --push` (with the name from `project.yaml`) and
    `plural benchmark push <name> --with-deps`. Commit `plural.lock`.
 
-The [support queue](../tutorials/support-queue.md) and [Wordle](../tutorials/wordle.md)
-tutorials are complete projects in this layout.
+The [first-project tutorial](../tutorials/support-queue.md) is a complete project in this
+layout.
+
+Code written against Plural's older, lower-level Python classes has its own guide:
+[Migrate to the public evaluation API](v1.md).

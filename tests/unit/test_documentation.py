@@ -20,10 +20,13 @@ from plural.project.runs import RunRequest, plan_run
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = Path(sys.executable).with_name("plural")
-TUTORIALS = {
+EXAMPLES = {
     "first-project": ("support-triage", "scripted"),
     "quoting": ("quoting", "quote-bot"),
-    "wordle": ("wordle", "luna"),
+    "bare-files": ("bare-files", "files-native"),
+    "vending-sim": ("vending-quarter", "vending-rules"),
+    "negotiation": ("negotiation", "negotiator-luna"),
+    "bring-your-own-agent": ("triage", "support-bot"),
 }
 
 
@@ -58,10 +61,10 @@ def test_canonical_docs_metadata_links_nav_terms_and_snippets() -> None:
     assert "internal links are valid" in output
 
 
-@pytest.mark.parametrize("directory", sorted(TUTORIALS))
-def test_tutorial_projects_validate_and_dry_run(directory: str, isolated: dict[str, str]) -> None:
+@pytest.mark.parametrize("directory", sorted(EXAMPLES))
+def test_example_projects_validate_and_dry_run(directory: str, isolated: dict[str, str]) -> None:
     root = ROOT / "examples" / directory
-    benchmark, agent = TUTORIALS[directory]
+    benchmark, agent = EXAMPLES[directory]
     for path in sorted(root.rglob("*.py")):
         compile(path.read_text(encoding="utf-8"), str(path), "exec")
 
@@ -139,7 +142,7 @@ def test_wordle_runs_a_model_and_records_its_messages(
     tmp_path: Path, isolated: dict[str, str], wordle_model: str
 ) -> None:
     project = tmp_path / "wordle"
-    shutil.copytree(ROOT / "examples" / "wordle", project)
+    shutil.copytree(ROOT / "tests" / "fixtures" / "wordle", project)
     agent = project / "agents" / "scripted"
     agent.mkdir()
     (agent / "agent.yaml").write_text(
@@ -180,12 +183,14 @@ def test_wordle_runs_a_model_and_records_its_messages(
     assert "storm" not in json.dumps(transcript["messages"][:2])
 
 
-@pytest.mark.parametrize("directory", sorted(TUTORIALS))
+@pytest.mark.parametrize("directory", sorted(EXAMPLES))
 def test_python_sdk_and_cli_plan_the_same_job(directory: str) -> None:
-    benchmark, agent = TUTORIALS[directory]
+    benchmark, agent = EXAMPLES[directory]
     workspace = Workspace(Project.find(ROOT / "examples" / directory))
 
-    from_python = Job(workspace.get("benchmark", benchmark), agents=[workspace.get("agent", agent)])
+    source = workspace.get("benchmark", benchmark)
+    opponents = [workspace.get("agent", str(name).partition("@")[0]) for name in source.opponents]
+    from_python = Job(source, agents=[workspace.get("agent", agent)], opponents=opponents or None)
     from_cli = plan_run(workspace, RunRequest(benchmark=benchmark, agent=agent))
 
     unnumbered = from_cli.spec.model_copy(update={"run_id": None})

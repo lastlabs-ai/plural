@@ -25,13 +25,15 @@ supported Python, from 3.10 up, so code under `examples/` must run on 3.10 too.
 ## Docs and examples are published elsewhere
 
 `docs/` is the canonical product documentation. pluralintel.com mirrors it, along with
-the `first-project`, `quoting`, and `wordle` examples, so a page or example changed here
-changes the website at the next sync. `scripts/check_docs.py` validates every page's
-frontmatter, internal links and anchors, and the CLI commands in `bash` fences.
+the six projects in `examples/`, so a page or example changed here changes the website
+at the next sync. `scripts/check_docs.py` validates every page's frontmatter, internal
+links and anchors, the CLI commands in `bash` fences, and that every page is reachable
+from the navigation.
 
-`tests/unit/test_documentation.py` validates and dry-runs each tutorial project, and
-`tests/unit/test_quoting_example.py` runs the quoting example end to end against a
-scripted model. Keep both passing when you change an example.
+Every example runs in CI through `scripts/run_examples.py`, which maps each one to the
+tests that exercise it and fails on an example without any. A new example needs an
+entry there. `wordle` and `shopkeeper` are test fixtures under `tests/fixtures/`, not
+examples.
 
 ## Vocabulary
 

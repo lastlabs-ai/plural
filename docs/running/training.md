@@ -10,46 +10,29 @@ outcome: You understand what train mode requires and what a downstream trainer m
 ---
 # Training and RL
 
-Sometimes evaluation shows that even the best model keeps making the same kind of
-mistake. Training is how you fix that. Plural lets you reuse the Tasks,
-Environments, and Verifiers you already built to collect graded training runs,
-then test the improved model on the same kind of work.
+When even the best model keeps making the same kind of mistake, train one. Plural
+reuses the Tasks, Environments, and Verifiers you already built to collect graded
+training runs, then tests the improved model on the same kind of work. Plural prepares
+the learning data; updating weights, storing model checkpoints, and deploying the
+trained model need a separate training system.
 
-Plural prepares the learning data; it does not train the model. Updating model
-weights, storing checkpoints, and deploying a trained model require a separate
-training system.
-
-## Scores and rewards
-
-Two numbers matter here, and they do different jobs:
-
-- A **score** comes from the Verifiers, the graders, at the end of an attempt. It
-  says how well the Task went, and it is the only thing a Benchmark ranks on.
-- A **reward** is small credit for one move, or one stretch of a trajectory, such as
-  getting closer to the answer. A training algorithm uses rewards to work out
-  which moves helped. Rewards exist only in train mode, never count toward the
-  score, and the Agent never sees them.
-
-The steps below use both.
+A **score** comes from the Verifiers' `check` at the end of an attempt, and is the
+only thing a Benchmark ranks on. A **reward** is credit for one move, or one stretch
+of a trajectory, that a training algorithm uses to work out which moves helped.
+Rewards exist only in training Jobs, never count toward the score, and the Agent never
+sees them.
 
 ## 1. Establish a baseline
 
-Run the Agent in eval mode and inspect its failures. Confirm that the Environment
-gives it the information and actions needed to succeed, and that the Verifiers
-score correctly. Fix setup problems before treating low scores as model
-weaknesses.
-
-Reserve a held-out Benchmark for evaluation. Task metadata can label training and
-evaluation splits, but your data pipeline must keep them separate.
+Run the Agent in an evaluation Job and [inspect its failures](inspector.md). Fix
+Environment and Verifier problems before treating low scores as model weaknesses, and
+keep held-out Tasks out of your training data for the final comparison.
 
 ## 2. Choose a Harness with exact token capture
 
-Train mode requires **TITO**, short for exact tokens in and tokens out: the precise
-token IDs the model received and produced on every call. These records connect
-the model's actual inputs and outputs to the resulting actions and scores.
-
-A compatible class-based Harness enables token capture and returns the exact
-records:
+Train mode requires **TITO**, exact tokens in and tokens out: the precise token IDs the
+model received and produced on every call. A class-based Harness declares it and
+returns the records:
 
 ```python
 from plural import Harness, HarnessResult
@@ -62,30 +45,20 @@ class ExactTokenHarness(Harness):
     def run(self, task, agent, environment):
         # Capture these values from the actual model call.
         records = (...)
-        return HarnessResult(
-            response="complete",
-            tito=records,
-        )
+        return HarnessResult(response="complete", tito=records)
 ```
 
-The Harness must implement capture and return the records. Setting
-`supports_tito = True` alone does not provide that behavior; Plural writes the
-returned records to `tito.jsonl`. In train mode, a Trial whose Harness does not
-declare `supports_tito` fails with a `tito_unsupported` error, and a Trial whose
-records are missing, empty, or invalid fails with `evidence_missing` or
-`artifact_failed`. The support queue and Wordle examples use ordinary evaluation
-Harnesses and cannot run in train mode as supplied.
-
-Each `TITORecord` includes the step, tokenizer, model, exact input, output, and
-observation token IDs, matching lengths, output text, assistant message, and
-aligned output log probabilities. Values must come from the actual model call.
-Retokenizing a saved transcript is not equivalent.
+Plural writes the records to `tito.jsonl`. In train mode, a Trial whose Harness
+doesn't declare `supports_tito` fails with `tito_unsupported`, and one whose records
+are missing, empty, or invalid fails with `evidence_missing` or `artifact_failed`. The
+built-in Harnesses don't capture TITO. Each `TITORecord` holds the step, tokenizer,
+model, input, output, and observation token IDs, output text, and aligned log
+probabilities, all from the actual call; retokenizing a saved transcript is not
+equivalent.
 
 ## 3. Collect one training Trial
 
-Train mode is set on the Python `Job`; `plural run` always runs in eval mode.
-Given a Task and an Agent whose Harness captures TITO, check the plan and then run
-it:
+Train mode is set on the Python `Job`; `plural run` always runs an evaluation Job.
 
 ```python
 from plural import Client, Job
@@ -95,50 +68,33 @@ from plural.project import Project, Workspace
 workspace = Workspace(Project.find())
 task = workspace.get("task", "ticket-1")
 agent = workspace.get("agent", "exact-token")
-job = Job(task, agents=[agent], mode=JobMode.TRAIN, client=Client())
-print(job.plan.trial_count)
-result = job.run()
+result = Job(task, agents=[agent], mode=JobMode.TRAIN, client=Client()).run()
 ```
 
-This assumes your project defines that Task and Agent and that a Plural API key is
-available, stored with `plural auth login --api-key-stdin` or set as
-`PLURAL_API_KEY`.
-
-> **Tip:** Start with one Task and one attempt. Before increasing concurrency,
-> inspect the token artifact, trajectory, final State, and Verifier results.
-> Complete any pending human reviews before using the run as fully scored data.
+This needs a Plural API key. Start with one Task and one attempt, and inspect the
+token records, trajectory, final State, and Verifier results before scaling up.
+Complete any pending human reviews before using a run as scored data.
 
 ## 4. Add rewards where needed
 
-Final Verifiers measure Task success in both eval and train mode. Rewards, only in
-train mode, provide the finer signal an algorithm needs to assign credit, such as
-progress toward a solution. An eval Job runs no `reward` or `hindsight` function and
-keeps no rewards. Every reward a training Trial earns goes in its **reward ledger**, `rewards.jsonl`
-in the Trial's artifacts, whatever produced it. Each line names its source, its
-verifier and version, its value, and its target: a step, a model call, or a span of
-text or tokens within one. Rewards never reach the Agent.
+Every reward a training Trial earns goes in its **reward ledger**, `rewards.jsonl` in
+the Trial's artifacts. Each line names its source, its Verifier and version, its
+value, and its target: a step, a model call, or a span of text or tokens within one.
+There are two ways to produce them:
 
-There are two ways to produce them.
-
-**While the episode runs.** A Task's Verifier can have a `reward` function, which runs right
-after each action, beside the Apps, and can read every App. Because it belongs to the
-Task, the same Environment can be rewarded differently for different Tasks. See
-[Reward each step](../project/verifiers.md#reward-each-step). Train mode also
-writes each step's reward as a `reward` event in the Job's progress events.
-
-**After the episode, in hindsight.** A Verifier's `hindsight` function reads a whole
-finished Trial, including its score, every step, and each App's final State, and
-credits whichever moves deserve it. It suits signals you can only judge at the end,
-such as "the guess that solved it, weighted by how few it took". It runs on every
-training Trial of a Task that lists the Verifier. See
-[Credit in hindsight](../project/verifiers.md#credit-in-hindsight).
+- **While the episode runs**, a Verifier's `reward` function runs after each action and
+  can read every App. See [Reward each step](../project/verifiers.md#reward-each-step).
+- **In hindsight**, a Verifier's `hindsight` function reads the whole finished Trial
+  and credits whichever moves deserve it. See
+  [Credit in hindsight](../project/verifiers.md#credit-in-hindsight).
 
 ### Label stored Trials
 
 Rewards are often designed after the data exists. Edit a Verifier's `reward` or
-`hindsight`, then see what it would give on training Trials you already ran. On an
-eval Trial, `try` and `apply` rerun only `check` and `measure`. Nothing runs the
-Agent again, and nothing is saved:
+`hindsight`, then see what it gives on training Trials you already ran, without running
+the Agent again or saving anything. `reward` runs again on each recorded step, against
+the State each App had then, and `hindsight` on the finished trajectory. On an
+evaluation Trial, `try` reruns only `check` and `measure`.
 
 ```bash
 plural verifier try solved --job JOB_ID
@@ -146,16 +102,11 @@ plural verifier try solved --job JOB_ID
 
 ```text
 TRIAL_ID: score 1, 5 step rewards totalling +1, 1 hindsight totalling +0.7
-  step  e2     +0.000  step
-  step  e3     +0.000  step
-  step  e4     +0.000  step
   step  e5     +1.000  step
   step  e5     +0.700  hindsight
 ```
 
-`reward` runs again on each recorded step, against the State each App had at that
-step, and `hindsight` on the finished trajectory. When the numbers look right, bump
-the Verifier's `version` and record them:
+When the numbers look right, bump the Verifier's `version` and record them:
 
 ```bash
 plural verifier apply solved --job JOB_ID
@@ -169,49 +120,31 @@ step  e5     +0.700  hindsight:solved@0.2.0
 ```
 
 Each version's records sit beside the others, so an export can pick which labels to
-use. A Trial that already has records from the Verifier's current version is left as
-it is.
-
-If you recorded the Job with `plural job record` or `--record`, `apply` adds the new records to the
-hosted Trials' ledgers too, where the Trial page shows each reward on the step it
-credits. Each record is stored once, so applying again never duplicates one.
-
-The final Task score remains the weighted aggregate of its Verifiers' `check`
-results, and rewards never contribute to it. Keep that evaluation metric stable as you
-experiment with rewards.
+use. A Trial that already has records from the current version is left as it is. For
+a recorded Job, `apply` adds the new records to the hosted Trials' ledgers too, once
+each. Keep `check` stable while you experiment.
 
 ## 5. Export training data
-
-`plural job export --rewards` writes one JSON line per Trial of a training Job, joining its trajectory with its
-reward ledger:
 
 ```bash
 plural job export JOB_ID --rewards --out training.jsonl
 ```
 
-Each line has the Trial's `score`, and `turns`: one entry per model call, with the
-reward credited to it, any span rewards mapped onto token positions, and its TITO
-record when the Trial captured one. A step's reward is credited to the model call
-whose turn issued the action. The options choose which labels to use:
+This writes one JSON line per Trial of a training Job: its `score`, and `turns`, one
+entry per model call, with its TITO record and the rewards credited to it (a step's
+reward goes to the model call whose turn issued the action; span rewards are mapped
+onto token positions).
 
-- `--verifier NAME` or `--verifier NAME@VERSION` keeps only those verifiers. By
-  default every verifier is used, at its latest version.
-- `--aggregate sum|mean|last` combines several rewards on one target. The default is
-  `sum`.
-- `--include-off-recording` keeps rewards on steps where a replayed App answered a
-  call its recording didn't cover. They are left out by default, because the
-  recording can't vouch for them.
+- `--verifier NAME` or `--verifier NAME@VERSION` keeps only those Verifiers. By default
+  every Verifier is used, at its latest version.
+- `--aggregate sum|mean|last` combines several rewards on one target; `sum` by default.
+- `--include-off-recording` keeps rewards on steps where a replayed App answered a call
+  its recording didn't cover.
 
 ## 6. Train and evaluate again
 
-Select eligible Trials, preserve their Task and Agent versions and scores, and
-convert the export into your trainer's format. Apply your data access,
-redaction, and split rules before export.
-
-After training, make the updated model available through a supported endpoint and
-create a new Agent version. Run the held-out Benchmark with the same scoring and
-Runtime policy. Compare quality, cost, latency, and failure patterns before
-changing application routing.
-
-See [Providers and integrations](../reference/integrations.md#route-after-evaluation)
-for using evaluation results to choose models for application requests.
+Convert the export into your trainer's format, keeping each Trial's Task and Agent
+versions and score, and apply your data access, redaction, and split rules first.
+After training, serve the model through a supported endpoint, create a new Agent
+version, and run it on the held-out Tasks with the same scoring and Runtime. Then
+compare quality, cost, latency, and failures with `plural job report --compare`.
