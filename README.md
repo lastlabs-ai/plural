@@ -99,18 +99,20 @@ read it, scores the result:
 
 ```python
 # run.py
-from plural import Agent, DeterministicVerifier, Episode, Job, Task, VerifierOutput
+from plural import Agent, Check, CodeVerifier, Episode, Job, Task
 from wordle import environment
 
-def solved(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=float(episode.state["solved"]))
+def solved(episode: Episode) -> dict[str, bool]:
+    return {"solved": episode.state["solved"]}
 
 task = Task(
     name="crane",
     instructions="Find the hidden five-letter word.",
     environment=environment,
     initial_state={"secret": "crane"},
-    verifiers=[DeterministicVerifier(name="solved", check=solved)],
+    verifiers=[
+        CodeVerifier(name="solved", run=solved, checks=[Check(name="solved", pass_fail=True)])
+    ],
 )
 result = Job(task, agents=[Agent(model="openai/gpt-5.6-luna")]).run()  # after plural auth login
 print(result.aggregates[0].mean_score)

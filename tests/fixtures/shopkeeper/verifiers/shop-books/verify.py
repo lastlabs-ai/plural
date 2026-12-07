@@ -15,10 +15,10 @@ def measure(step: Step) -> dict[str, float]:
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Score the season by profit against the Task's target, and gate on never going negative.
+    """Grade the season's profit against the Task's target, and whether cash stayed positive.
 
-    A shop that ever went below zero scores 0, however it ended. There is no
-    final answer to read: the books in State are the whole result.
+    A shop that ever went below zero gets no profit credit, however it ended. There
+    is no final answer to read: the books in State are the whole result.
     """
     books = episode.state
     start = float(episode.expected["starting_cash"])
@@ -26,13 +26,12 @@ def check(episode: Episode) -> VerifierOutput:
     cash = float(books["cash"])
     solvent = float(books["lowest_cash"]) >= 0
     profit = cash - start
-    score = 0.0 if not solvent else min(1.0, max(0.0, profit / target))
+    share = 0.0 if not solvent else min(1.0, max(0.0, profit / target))
     days_open = len(books.get("history") or [])
     series = episode.metric_series.get("cash_on_hand", ())
     low = min((value for _, value in series), default=cash)
     return VerifierOutput(
-        score=score,
-        metrics={"never_negative_cash": float(solvent)},
+        checks={"profit_vs_target": share, "never_negative_cash": solvent},
         evidence=[
             f"opened {days_open} of {books['days']} days; cash ${start:,.2f} to ${cash:,.2f} "
             f"(lowest ${min(low, float(books['lowest_cash'])):,.2f})"

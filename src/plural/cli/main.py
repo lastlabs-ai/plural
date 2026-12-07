@@ -12,7 +12,7 @@ from plural.cli.external_commands import agent_check, agent_register
 from plural.cli.inspector_commands import agent_revise, job_inspect, job_report, trial_ask
 from plural.cli.models_commands import models_app
 from plural.cli.project_commands import init, project_app
-from plural.cli.resource_commands import resource_app
+from plural.cli.resource_commands import resource_app, verifier_check
 from plural.cli.reward_commands import (
     job_export,
     trial_export,
@@ -90,6 +90,7 @@ def _root(
 
 
 groups = {kind.cli: resource_app(kind) for kind in KINDS}
+groups["verifier"].command("check")(verifier_check)
 groups["verifier"].command("try")(verifier_try)
 groups["verifier"].command("apply")(verifier_apply)
 groups["agent"].command("check")(agent_check)

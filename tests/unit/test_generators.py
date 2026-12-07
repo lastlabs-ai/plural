@@ -156,7 +156,7 @@ def test_a_new_environment_from_a_system_gets_a_read_only_starter_task(
     instruction = (project.root / "tasks/broken-first/instruction.md").read_text()
     assert "PLURAL-TODO" in instruction and "change nothing" in instruction
     judge = yaml.safe_load((project.root / "verifiers/broken-check/verifier.yaml").read_text())
-    assert judge["kind"] == "agent"
+    assert judge["type"] == "judge"
 
     code, output, drafted = cli(
         "env", "app", "add", "broken", "--mcp", "plural-other-server", "--app", "other", "--json"
@@ -295,7 +295,7 @@ def test_add_traces_drafts_replay_apps_tasks_and_a_benchmark_the_traces_score_on
     )
     space = Workspace(project)
     assert len(space.load(ResourceRef("benchmark", "support")).value.tasks) == 2
-    assert space.load(ResourceRef("verifier", "support-judge")).value.kind == "agent"
+    assert space.load(ResourceRef("verifier", "support-judge")).value.type == "judge"
 
 
 def _call(call_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:

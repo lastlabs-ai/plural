@@ -8,7 +8,7 @@ result.
 environments/quoting/         the mill: prices, stock, the schedule, and a reference policy
 tasks/quote-001 ... 080/      eighty requests for quote, each with its answer key
 verifiers/quote-check/        decides whether the quote or handoff was right
-verifiers/tone/               a model judge of the customer note (1-5); no Task uses it yet
+verifiers/tone/               a model judge of the customer note (1-5), which counts toward the score
 agents/quote-bot/             the Agent under test, with two planted weaknesses
 benchmarks/quoting/           the eighty Tasks in four categories, 20 of them held out
 traps.py                      plants wrong answer keys, grader bugs and integrity traps in a copy

@@ -241,7 +241,7 @@ def test_reruns_use_the_pinned_inputs_and_link_to_the_original(project: Project)
     harness = project.root / "harnesses/scripted/harness.yaml"
     harness.write_text(harness.read_text().replace("answer: refunded", "answer: denied"))
     verifier = project.root / "verifiers/resolved/verify.py"
-    verifier.write_text(verifier.read_text().replace("float(correct)", "0.5"))
+    verifier.write_text(verifier.read_text().replace('{"correct": correct}', '{"correct": True}'))
 
     code, output, rerun = cli("job", "rerun", job["job_id"], "--json")
     assert code == 0, output
@@ -264,7 +264,7 @@ def test_reruns_use_the_pinned_inputs_and_link_to_the_original(project: Project)
 
     code, output, fresh = cli("run", "--benchmark", "basics", "--agent", "baseline", "--json")
     assert code == 0, output
-    assert sorted(item["score"] for item in fresh["trials"]) == [0.5, 0.5]
+    assert sorted(item["score"] for item in fresh["trials"]) == [1.0, 1.0]
 
 
 def test_live_model_runs_need_a_model_credential(project: Project) -> None:

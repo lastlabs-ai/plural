@@ -12,7 +12,7 @@ import pytest
 from plural import Agent, Environment, Job, Runtime, Task
 from plural.environments import Party
 from plural.execution import JobStore
-from plural.verifiers import DeterministicVerifier, Episode, VerifierOutput
+from plural.verifiers import Check, CodeVerifier, Episode, VerifierOutput
 
 sys.path.insert(0, str(Path(__file__).parent / "party"))
 from harness.spy import Spy  # noqa: E402
@@ -29,7 +29,7 @@ pytestmark = [
 
 
 def _played(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=1.0)
+    return VerifierOutput(checks={"played": True})
 
 
 def test_seats_share_one_thread_and_nothing_else(tmp_path: Path) -> None:
@@ -43,7 +43,9 @@ def test_seats_share_one_thread_and_nothing_else(tmp_path: Path) -> None:
         name="chat",
         instructions="Post when it is your turn.",
         environment=table,
-        verifiers=[DeterministicVerifier(name="played", check=_played)],
+        verifiers=[
+            CodeVerifier(name="played", run=_played, checks=[Check(name="played", pass_fail=True)])
+        ],
     )
     ada = Agent(name="ada", model="openai/gpt-5.6-luna", harness=Spy())
     bea = Agent(name="bea", model="openai/gpt-5.6-luna", harness=Spy())

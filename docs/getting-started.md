@@ -138,13 +138,28 @@ App's `secret`.
 A **Verifier** decides what counts as good work:
 
 ```bash
-plural verifier init solved
+plural verifier init solved --type code
 ```
 
-Replace `verifiers/solved/verify.py` with:
+A Verifier is a list of **checks**. Replace `verifiers/solved/verifier.yaml` with one
+pass/fail check that every attempt must pass, a **gate**:
+
+```yaml
+name: solved
+version: 0.1.0
+type: code
+run: verify.py
+checks:
+  - name: solved
+    pass_fail: true
+    gate: true
+    description: The secret word was found within six guesses.
+```
+
+and `verifiers/solved/verify.py` with:
 
 ```python
-"""Score 1 when the secret was guessed."""
+"""Grade the game from its final State."""
 
 from plural import Episode, VerifierOutput
 
@@ -153,12 +168,11 @@ def check(episode: Episode) -> VerifierOutput:
     """Read the final State, which the Agent never saw."""
     solved = bool(episode.state.get("solved"))
     used = 6 - int(episode.state.get("remaining", 6))
-    return VerifierOutput(score=float(solved), evidence=[f"solved={solved} after {used} guesses"])
+    return VerifierOutput(checks={"solved": solved}, evidence=[f"solved={solved} after {used} guesses"])
 ```
 
-`check` grades what happened, not the model's claim that it won. Its **score** is what
-a Benchmark ranks on; a Verifier can also declare
-[Metrics and gates](project/verifiers.md#declare-metrics).
+`check` grades what happened, not the model's claim that it won. Plural computes the
+**score** a Benchmark ranks on from the checks; see [Checks](project/verifiers.md#checks).
 
 ## 7. Group the Tasks into a Benchmark
 

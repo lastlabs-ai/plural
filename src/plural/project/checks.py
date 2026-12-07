@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -22,12 +23,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from plural.blobs import read_blob
-from plural.common import FrozenModel
+from plural.common import FrozenModel, content_hash
 from plural.harness.probes import PROBE_KINDS, SCAN_KEY, ProbeKind, probe_package
 from plural.integrity.checks import ProbeResult, TaskCheck, judge_probe
 from plural.integrity.leaks import AgentFile, LeakFinding, scan_task
 from plural.jobs import TrialResult
 from plural.project.layout import (
+    AGENT,
     BENCHMARK,
     ENVIRONMENT,
     TASK,
@@ -36,8 +38,10 @@ from plural.project.layout import (
     ResourceRef,
 )
 from plural.project.manifests import read_yaml_mapping
+from plural.project.membership import benchmark_graders
 from plural.project.resources import Workspace, _package_files
 from plural.stats import MIN_SHARED_TASKS
+from plural.verifiers import VerifierDefinition
 
 CHECKS_DIRECTORY = Path(".plural") / "checks"
 PROBE_MODEL = "openai/gpt-5.6-luna"
@@ -55,11 +59,13 @@ class CheckPlan:
         references: Each Task's reference policy as ``path.py:function``.
         skipped: Tasks that cannot be checked, with why.
         heldout: How many Tasks the Benchmark holds out; ``None`` without one.
+        graders: Each Task's Benchmark Verifiers, which grade it beside its own.
     """
 
     tasks: list[str]
     threshold: float = 1.0
     heldout: int | None = None
+    graders: dict[str, tuple[VerifierDefinition, ...]] = field(default_factory=dict)
     canaries: dict[str, tuple[str, ...]] = field(default_factory=dict)
     references: dict[str, str] = field(default_factory=dict)
     skipped: dict[str, str] = field(default_factory=dict)
@@ -78,11 +84,14 @@ def check_path(root: Path, task: str, version: str) -> Path:
     return root / CHECKS_DIRECTORY / f"{task}@{version}.json"
 
 
-def load_check(workspace: Workspace, task: str) -> TaskCheck | None:
+def load_check(
+    workspace: Workspace, task: str, verifiers: Sequence[VerifierDefinition] = ()
+) -> TaskCheck | None:
     """The saved check of a Task's current version, if it is still current.
 
     Returns:
-        The check, or ``None`` when there is none or the Task changed since.
+        The check, or ``None`` when there is none, or the Task or the Verifiers
+        grading it changed since.
     """
     resource = workspace.load(ResourceRef(TASK.name, task))
     path = check_path(workspace.project.root, task, resource.version)
@@ -92,7 +101,13 @@ def load_check(workspace: Workspace, task: str) -> TaskCheck | None:
         check = TaskCheck.model_validate_json(path.read_text(encoding="utf-8"))
     except ValueError:
         return None
-    return check if check.content_hash == resource.content_hash else None
+    return check if check.content_hash == _graded_hash(resource, verifiers) else None
+
+
+def _graded_hash(resource: Any, verifiers: Sequence[VerifierDefinition]) -> str:
+    if not verifiers:
+        return str(resource.content_hash)
+    return content_hash([resource.content_hash, *(item.content_hash for item in verifiers)])
 
 
 def save_check(workspace: Workspace, check: TaskCheck) -> Path:
@@ -129,11 +144,13 @@ def plan_checks(
     project = workspace.project
     threshold = 1.0
     heldout: int | None = None
+    graders: tuple[VerifierDefinition, ...] = ()
     if benchmark is not None:
         value = workspace.load(ResourceRef(BENCHMARK.name, benchmark)).value
         members = [task.name for task in value.tasks]
         threshold = float(value.scoring.success_threshold)
         heldout = len(value.heldout)
+        graders = tuple(value.verifiers)
         missing = [name for name in tasks if name not in members]
         if missing:
             raise ProjectError(f"{', '.join(missing)} not in Benchmark {benchmark!r}.")
@@ -159,6 +176,12 @@ def plan_checks(
         task = workspace.load(ResourceRef(TASK.name, name)).value
         if task._environment_definition().party is not None:
             plan.skipped[name] = "played by a party of Agents, which probes can't fill yet"
+            continue
+        plan.graders[name] = (
+            graders if benchmark is not None else benchmark_graders(workspace, name)
+        )
+        if not task.verifiers and not plan.graders[name]:
+            plan.skipped[name] = "no Verifier grades it: list one under verifiers: in task.yaml"
             continue
         plan.tasks.append(name)
         reference = task_reference(workspace, name)
@@ -236,8 +259,8 @@ def environment_source(workspace: Workspace, task: str) -> list[AgentFile]:
     ]
 
 
-def verifier_sources(workspace: Workspace, task: str) -> dict[str, bytes]:
-    """The source files of a Task's Verifiers.
+def verifier_sources(workspace: Workspace, task: str, also: Sequence[str] = ()) -> dict[str, bytes]:
+    """The source files of a Task's Verifiers, and of those named in ``also``.
 
     Returns:
         Each file's bytes, keyed ``verifier/path``.
@@ -245,7 +268,7 @@ def verifier_sources(workspace: Workspace, task: str) -> dict[str, bytes]:
     project = workspace.project
     payload = read_yaml_mapping(project.manifest_path(ResourceRef(TASK.name, task)))
     sources = {}
-    for name in payload.get("verifiers") or ():
+    for name in dict.fromkeys([*(payload.get("verifiers") or ()), *also]):
         root = project.resource_dir(ResourceRef(VERIFIER.name, str(name)))
         if not root.is_dir():
             continue
@@ -302,26 +325,36 @@ def run_checks(
                 harness=load_harness_directory(package),
                 auth="none",
             )
-            values = [tasks[name] for name in selected]
-            source = (
-                values[0]
-                if len(values) == 1
-                else Benchmark(name="plural-task-check", version="0.0.0", tasks=tuple(values))
-            )
-            job = Job(
-                source,
-                agents=[agent],
-                concurrency=concurrency,
-                catalog=workspace.catalog,
-                store=store,
-            )
-            result = job.run()
+            groups: dict[tuple[str, ...], list[str]] = {}
+            for name in selected:
+                key = tuple(item.content_hash for item in plan.graders.get(name, ()))
+                groups.setdefault(key, []).append(name)
             found: dict[str, TrialResult] = {}
-            for trial in result.trials:
-                name = trial.receipt.task_pin.name
-                found[name] = trial
-                if kind == "noop":
-                    scans[name] = _probe_scan(store, trial)
+            for members in groups.values():
+                graders = plan.graders.get(members[0], ())
+                values = [tasks[name] for name in members]
+                source = (
+                    values[0]
+                    if len(values) == 1 and not graders
+                    else Benchmark(
+                        name="plural-task-check",
+                        version="0.0.0",
+                        tasks=tuple(values),
+                        verifiers=graders,
+                    )
+                )
+                job = Job(
+                    source,
+                    agents=[agent],
+                    concurrency=concurrency,
+                    catalog=workspace.catalog,
+                    store=store,
+                )
+                for trial in job.run().trials:
+                    name = trial.receipt.task_pin.name
+                    found[name] = trial
+                    if kind == "noop":
+                        scans[name] = _probe_scan(store, trial)
             trials[kind] = found
     checks = []
     now = datetime.now(timezone.utc)
@@ -363,7 +396,9 @@ def run_checks(
                     info=value.info,
                     metadata=value.metadata,
                     files=agent_files(workspace, name),
-                    verifier_sources=verifier_sources(workspace, name),
+                    verifier_sources=verifier_sources(
+                        workspace, name, [item.name for item in plan.graders.get(name, ())]
+                    ),
                     canary=canary,
                     workspace_scan=scans.get(name),
                     vocabulary=vocabulary,
@@ -372,7 +407,7 @@ def run_checks(
         check = TaskCheck(
             task=name,
             version=resource.version,
-            content_hash=resource.content_hash,
+            content_hash=_graded_hash(resource, plan.graders.get(name, ())),
             checked_at=now,
             probes=tuple(results),
             leaks=tuple(dict.fromkeys(leaks)),
@@ -388,7 +423,7 @@ def saved_checks(workspace: Workspace, tasks: Iterable[str]) -> dict[str, TaskCh
     Returns:
         Checks by Task name.
     """
-    return {name: load_check(workspace, name) for name in tasks}
+    return {name: load_check(workspace, name, benchmark_graders(workspace, name)) for name in tasks}
 
 
 def _probe_scan(store: Any, trial: TrialResult) -> Mapping[str, Any]:
@@ -499,7 +534,11 @@ def check_report(
     stale = (
         plan.tasks
         if rerun or random_steps
-        else [name for name in plan.tasks if load_check(workspace, name) is None]
+        else [
+            name
+            for name in plan.tasks
+            if load_check(workspace, name, plan.graders.get(name, ())) is None
+        ]
     )
     probes: tuple[Any, ...] = ("reference", "noop", "echo") + (("random",) if random_steps else ())
     ran: list[TaskCheck] = []
@@ -508,7 +547,7 @@ def check_report(
         ran = run_checks(
             workspace, subset, probes=probes, random_steps=random_steps or 20, progress=progress
         )
-    checks = {name: load_check(workspace, name) for name in plan.tasks}
+    checks = {name: load_check(workspace, name, plan.graders.get(name, ())) for name in plan.tasks}
     present = {name: check for name, check in checks.items() if check is not None}
     sections = (
         CheckSection(title="Graders", lines=tuple(_grader_lines(present, plan.skipped))),
@@ -751,6 +790,233 @@ def _isolation_lines(
     return lines
 
 
+_VAGUE = ("good", "high quality", "high-quality", "appropriate", "reasonable", "adequate", "proper")
+_CHANGES_ONLY_ANSWER = frozenset({"answer", "task", "expected"})
+_EXACT_ANSWER = re.compile(r"episode\.answer\b[^\n]*==|==[^\n]*episode\.answer\b")
+_WORLD_READS = ("episode.state", "episode.apps", "episode.workspace", "episode.trajectory")
+
+
+def verifier_users(workspace: Workspace, name: str) -> tuple[list[str], list[str]]:
+    """The Tasks that list a Verifier, and the Benchmarks whose ``verifiers:`` do.
+
+    Returns:
+        ``(tasks, benchmarks)``, by name.
+    """
+    project = workspace.project
+
+    def listing(kind: Any) -> list[str]:
+        return [
+            other
+            for other in project.names(kind)
+            if name
+            in (
+                read_yaml_mapping(project.manifest_path(ResourceRef(kind.name, other))).get(
+                    "verifiers"
+                )
+                or ()
+            )
+        ]
+
+    return listing(TASK), listing(BENCHMARK)
+
+
+def verifier_warnings(workspace: Workspace, name: str) -> list[CheckLine]:
+    """The common Verifier mistakes, found from its files and the Trials it graded.
+
+    Returns:
+        One ``warning`` line per mistake.
+    """
+    verifier = workspace.load(ResourceRef(VERIFIER.name, name)).value
+    command = f"plural verifier check {name}"
+    lines: list[CheckLine] = []
+
+    def warn(text: str, detail: str = "") -> None:
+        lines.append(CheckLine(mark="warning", text=text, detail=detail, command=command))
+
+    for check in verifier.checks:
+        wording = (check.description or check.name).lower()
+        if verifier.type == "judge":
+            vague = next((word for word in _VAGUE if re.search(rf"\b{word}\b", wording)), None)
+            if vague:
+                warn(
+                    f"check {check.name} is vague ({vague!r})",
+                    "Say what the judge should look for, such as 'names the refund amount'.",
+                )
+            if check.pass_fail and (wording.count("?") > 1 or re.search(r"\band\b", wording)):
+                warn(
+                    f"check {check.name} may ask two things",
+                    "A pass/fail check answers one question; split it into two checks.",
+                )
+        if check.scale is not None and not check.levels:
+            warn(
+                f"scale {check.name} has no levels",
+                "Describe what each anchor means, such as levels: {1: Rude., 5: Warm.}",
+            )
+    if not any(check.gate for check in verifier.checks if check.over_time is None):
+        warn(
+            "no check is a gate",
+            "Mark what a Trial must get right with gate: true, so it can pass or fail.",
+        )
+    sources = "\n".join(
+        path.read_text("utf-8", errors="replace")
+        for path in _package_files(workspace.project.resource_dir(ResourceRef(VERIFIER.name, name)))
+        if path.suffix == ".py"
+    )
+    if verifier.type == "code" and _EXACT_ANSWER.search(sources):
+        warn(
+            "free text compared by exact match",
+            "episode.answer is free text; normalize it, compare the facts it states, or "
+            "use a judge.",
+        )
+    reads_answer_only = (
+        verifier.type == "judge"
+        and bool(verifier.looks_at)
+        and {part.split(".")[0].split("/")[0] for part in verifier.looks_at} <= _CHANGES_ONLY_ANSWER
+    ) or (
+        verifier.type == "code"
+        and "episode.answer" in sources
+        and not any(read in sources for read in _WORLD_READS)
+    )
+    tasks, benchmarks = verifier_users(workspace, name)
+    graded = list(tasks)
+    for benchmark in benchmarks:
+        payload = read_yaml_mapping(
+            workspace.project.manifest_path(ResourceRef(BENCHMARK.name, benchmark))
+        )
+        graded.extend(str(item) for item in payload.get("tasks") or ())
+    if reads_answer_only:
+        changing = [task for task in dict.fromkeys(graded) if _changes_the_world(workspace, task)]
+        if changing:
+            warn(
+                "reads only the answer, but the Task changes the world",
+                f"{_names(changing)} can change App State; check the State, not only what "
+                "the Agent says it did.",
+            )
+    if verifier.type == "judge":
+        family = verifier.model.split("/", 1)[0]
+        same = [
+            agent
+            for agent in workspace.project.names(AGENT)
+            if str(
+                read_yaml_mapping(
+                    workspace.project.manifest_path(ResourceRef(AGENT.name, agent))
+                ).get("model")
+                or ""
+            ).split("/", 1)[0]
+            == family
+        ]
+        if same:
+            warn(
+                f"the judge is from the same model family ({family}) as an Agent it grades",
+                f"{_names(same)} may be graded kindly; use a judge from another family.",
+            )
+    outcome = _latest_outcome(workspace, name)
+    if outcome is not None:
+        warn(
+            f"every Trial {outcome} in the last Job that ran it",
+            "An eval where every Trial gets the same result tells you nothing; make the "
+            "Tasks harder or the checks stricter.",
+        )
+    return lines
+
+
+def _changes_the_world(workspace: Workspace, task: str) -> bool:
+    try:
+        environment = workspace.load(ResourceRef(TASK.name, task)).value._environment_definition()
+    except ProjectError:
+        return False
+    return any(action.mutates_state for app in environment.apps for action in app.actions)
+
+
+def _latest_outcome(workspace: Workspace, name: str, least: int = 3) -> str | None:
+    from plural.jobs import JobResult
+
+    root = workspace.project.jobs_dir
+    if not root.is_dir():
+        return None
+    for directory in sorted(root.iterdir(), key=lambda item: item.stat().st_mtime, reverse=True):
+        path = directory / "result.json"
+        if not path.is_file():
+            continue
+        try:
+            result = JobResult.model_validate_json(path.read_text("utf-8"))
+        except ValueError:
+            continue
+        scores = [
+            item.score
+            for trial in result.trials
+            for item in trial.verifier_results
+            if item.verifier_name == name and item.score is not None
+        ]
+        if len(scores) < least:
+            continue
+        if all(score >= 1.0 for score in scores):
+            return "passed"
+        if all(score <= 0.0 for score in scores):
+            return "failed"
+        return None
+    return None
+
+
+def verifier_report(
+    workspace: Workspace,
+    name: str,
+    *,
+    probes: bool = True,
+    rerun: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> tuple[CheckReport, list[TaskCheck]]:
+    """Check a Verifier: its common mistakes, then the probes of every Task it grades.
+
+    Returns:
+        The report, and the Task checks that ran now.
+    """
+    warnings = verifier_warnings(workspace, name)
+    tasks, benchmarks = verifier_users(workspace, name)
+    if not tasks and not benchmarks:
+        warnings.append(
+            CheckLine(
+                mark="warning",
+                text="no Task or Benchmark lists it",
+                detail="Nothing is graded by it until a task.yaml or benchmark.yaml lists it "
+                "under verifiers:.",
+            )
+        )
+    reports: list[CheckReport] = []
+    ran: list[TaskCheck] = []
+    if probes:
+        if tasks:
+            report, now = check_report(workspace, tasks, rerun=rerun, progress=progress)
+            reports.append(report)
+            ran.extend(now)
+        for benchmark in benchmarks:
+            report, now = check_report(
+                workspace, (), benchmark=benchmark, rerun=rerun, progress=progress
+            )
+            reports.append(report)
+            ran.extend(now)
+    sections: dict[str, list[CheckLine]] = {"Verifier": list(warnings)}
+    if not warnings:
+        sections["Verifier"].append(CheckLine(mark="ok", text="no common mistakes found"))
+    for report in reports:
+        for section in report.sections:
+            sections.setdefault(section.title, []).extend(section.lines)
+    lines = [line for values in sections.values() for line in values]
+    problems = [line for line in lines if line.mark == "problem"]
+    return (
+        CheckReport(
+            tasks=sum(report.tasks for report in reports),
+            sections=tuple(
+                CheckSection(title=title, lines=tuple(dict.fromkeys(values)))
+                for title, values in sections.items()
+            ),
+            problems=len(problems),
+            next_command=problems[0].command if problems else None,
+        ),
+        ran,
+    )
+
+
 def _names(names: Sequence[str]) -> str:
     shown = ", ".join(names[:3])
     return shown + (f" and {len(names) - 3} more" if len(names) > 3 else "")
@@ -774,5 +1040,8 @@ __all__ = [
     "save_check",
     "saved_checks",
     "task_reference",
+    "verifier_report",
     "verifier_sources",
+    "verifier_users",
+    "verifier_warnings",
 ]

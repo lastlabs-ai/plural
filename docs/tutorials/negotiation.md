@@ -63,8 +63,8 @@ The `fair_deal` gate says whether each seat did its job:
 
 ```yaml
 - name: fair_deal
-  kind: running
-  aggregate: final
+  number: true
+  over_time: final
   seat_aggregate: min
   gate: true
   target: ">= 1"

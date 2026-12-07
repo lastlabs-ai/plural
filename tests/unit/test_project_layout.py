@@ -45,7 +45,7 @@ def test_project_init_creates_the_standard_structure_without_credentials(
     monkeypatch.chdir(root)
     for command in (
         ("env", "init", "queue"),
-        ("verifier", "init", "resolved"),
+        ("verifier", "init", "resolved", "--type", "code"),
         ("task", "init", "refund", "--environment", "queue", "--verifier", "resolved"),
         ("harness", "init", "loop"),
         ("agent", "init", "careful", "--model", "openai/gpt-5.6-luna"),

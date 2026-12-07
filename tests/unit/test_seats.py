@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 from fakes import TITO, FakeProvider, training
-from test_isolation import _artifacts, _lines, _task
 
 from plural import App, Runtime, State, action
 from plural.agents import AgentBinding, AgentDefinition
@@ -25,13 +24,7 @@ from plural.execution.seats import SEAT_STAGE
 from plural.jobs import JobSpec, TaskJobSource
 from plural.sandbox import DownloadedFile, ExecRequest, ExecResult, SandboxHandle
 from plural.tasks import BenchmarkDefinition, TaskDefinition
-from plural.verifiers import (
-    DeterministicVerifier,
-    Episode,
-    Step,
-    VerifierOutput,
-    WeightedVerifier,
-)
+from plural.verifiers import Check, CodeVerifier, Episode, Step, VerifierOutput
 
 
 class Table(State):
@@ -300,14 +293,44 @@ SEATED_APP = AppDefinition(
 )
 
 
+GAME_APP = AppDefinition(
+    name="game",
+    kind="python",
+    python="game.py:Game",
+    actions=(AppAction(name="move", description="Make a move."),),
+)
+WON = (Check(name="won", pass_fail=True),)
+
+
 def chips(step: Step) -> float:
     return 0.0
 
 
 def scored_by_seat(episode: Episode) -> VerifierOutput:
     return VerifierOutput(
-        score=0.25, seats={"seat_1": 1.5, "seat_2": -1.0}, evidence=("seat_1 won the pot",)
+        checks={"won": None},
+        seats={"seat_1": {"won": True}, "seat_2": {"won": False}},
+        evidence=("seat_1 won the pot",),
     )
+
+
+def _task(verifier: CodeVerifier) -> TaskDefinition:
+    return TaskDefinition(
+        task_id="desk-task",
+        instructions="Do the work.",
+        environment=EnvironmentDefinition(
+            name="desk", apps=(GAME_APP,), runtime=EnvironmentRuntime(provider="docker")
+        ),
+        verifiers=(verifier,),
+    )
+
+
+def _artifacts(store: JobStore, spec: JobSpec) -> Path:
+    return store.trial_path(spec.plan().trials[0]) / "executions/0/artifacts"
+
+
+def _lines(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
 def _seated_task(check: Any, party: Party | int | None = None) -> TaskDefinition:
@@ -320,11 +343,7 @@ def _seated_task(check: Any, party: Party | int | None = None) -> TaskDefinition
             runtime=EnvironmentRuntime(provider="docker"),
             party=Party(min=2, max=8) if party is None else Party.model_validate(party),
         ),
-        verifiers=(
-            WeightedVerifier(
-                verifier=DeterministicVerifier(name="chips", check=check, reward=chips)
-            ),
-        ),
+        verifiers=(CodeVerifier(name="chips", run=check, reward=chips, checks=WON),),
         seat_instructions={"seat_1": "You are on the button; your card is private."},
     )
 
@@ -384,7 +403,7 @@ def test_a_party_the_environment_cannot_seat_is_refused() -> None:
 
 
 def test_a_solo_task_ignores_the_party_and_keeps_its_identity() -> None:
-    task = _task(DeterministicVerifier(name="progress", check=_scored_one, reward=chips))
+    task = _task(CodeVerifier(name="progress", run=_scored_one, reward=chips, checks=WON))
     assert "seat_instructions" not in task.model_dump()
     assert "party" not in task.environment.model_dump()
     assert '"party"' not in task.model_dump_json()
@@ -416,7 +435,7 @@ def test_seat_instructions_name_numbered_seats_the_party_can_fill() -> None:
         task.model_validate({**task.model_dump(), "seat_instructions": {"seat_9": "x"}})
     with pytest.raises(ValueError, match="dealer"):
         task.model_validate({**task.model_dump(), "seat_instructions": {"dealer": "x"}})
-    solo = _task(DeterministicVerifier(name="progress", check=_scored_one, reward=chips))
+    solo = _task(CodeVerifier(name="progress", run=_scored_one, reward=chips, checks=WON))
     with pytest.raises(ValueError, match="party"):
         solo.model_validate({**solo.model_dump(), "seat_instructions": {"seat_1": "x"}})
 
@@ -465,8 +484,8 @@ async def test_each_seat_runs_its_own_harness_apart_and_is_scored_alone(tmp_path
     assert seen["seats"] == ("seat_1", "seat_2")
     assert seen["took"] == ["seat_1", "seat_2"]
     by_seat = {item.seat: item for item in trial.seats}
-    assert by_seat["seat_1"].agent_name == "alice" and by_seat["seat_1"].score == 1.5
-    assert by_seat["seat_2"].agent_name == "bob" and by_seat["seat_2"].score == -1.0
+    assert by_seat["seat_1"].agent_name == "alice" and by_seat["seat_1"].score == 1.0
+    assert by_seat["seat_2"].agent_name == "bob" and by_seat["seat_2"].score == 0.0
     assert by_seat["seat_1"].step_reward_total == 1.5
     assert trial.step_reward_total == 0.5
     assert by_seat["seat_1"].trace_id == "trace-seat_1"
@@ -505,12 +524,14 @@ async def test_each_seat_runs_its_own_harness_apart_and_is_scored_alone(tmp_path
     ]
 
     rows = {row.agent_name: row.mean_score for row in result.aggregates}
-    assert rows == {"alice": 1.5, "bob": -1.0}
+    assert rows == {"alice": 1.0, "bob": 0.0}
 
 
 async def test_a_verifier_scoring_a_seat_the_task_lacks_fails(tmp_path: Path) -> None:
     def check(episode: Episode) -> VerifierOutput:
-        return VerifierOutput(score=0, seats={"dealer": 1.0}, evidence=("x",))
+        return VerifierOutput(
+            checks={"won": False}, seats={"dealer": {"won": True}}, evidence=("x",)
+        )
 
     spec = JobSpec(source=TaskJobSource(task=_seated_task(check)), agents=_agents("alice", "bob"))
     result = await JobRunner(spec, provider=SeatedProvider(), store=JobStore(tmp_path / "j")).run()
@@ -621,7 +642,7 @@ def test_a_party_refuses_apps_that_need_agent_credentials() -> None:
 
 
 def _scored_one(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=1, evidence=("ok",))
+    return VerifierOutput(checks={"won": True}, evidence=("ok",))
 
 
 def test_the_native_harness_waits_for_its_turn(

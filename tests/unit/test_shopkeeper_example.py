@@ -218,7 +218,7 @@ def test_verifier_apply_stores_the_measured_points_once(season: dict[str, Any]) 
     (first,) = apply()["trials"]
     stored = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     assert first["metric_points"] == len(live) == len(stored)
-    assert {point["version"] for point in stored} == {"1.1.0"}
+    assert {point["version"] for point in stored} == {"2.0.0"}
     assert [(p["step"], p["values"], p["sim_time"]) for p in stored] == [
         (p["step"], p["values"], p["sim_time"]) for p in live
     ]

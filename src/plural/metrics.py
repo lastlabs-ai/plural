@@ -401,36 +401,6 @@ def aggregate_series(
     return float((steps if steps is not None else points[-1][0]) + 1)
 
 
-def default_score(specs: Iterable[MetricSpec], values: Mapping[str, float | None]) -> float:
-    """The score a Verifier that declares metrics gets when its ``check`` gives none.
-
-    The mean of its applicable ``binary`` and ``score`` metrics, each scaled to
-    0 to 1 by its range. With none applicable, as for a Verifier with only
-    ``number`` or ``running`` metrics, 1.0: a metric's ``gate`` and
-    ``target``, not its score, decide whether the Trial passes.
-
-    Returns:
-        A score from 0 to 1.
-
-    Examples:
-        >>> specs = [MetricSpec(name="a", kind="binary"), MetricSpec(name="b", kind="number")]
-        >>> default_score(specs, {"a": 0.0, "b": 12.0})
-        0.0
-        >>> default_score(specs, {"a": None, "b": 12.0})
-        1.0
-    """
-    scaled: list[float] = []
-    for spec in specs:
-        if spec.kind not in {"binary", "score"}:
-            continue
-        value = values.get(spec.name)
-        if value is None:
-            continue
-        low, high = spec.range or (0.0, 1.0)
-        scaled.append((float(value) - low) / (high - low))
-    return sum(scaled) / len(scaled) if scaled else 1.0
-
-
 class TrialGates(FrozenModel):
     """A Trial's gates: each applicable gate's verdict, and whether it passed.
 
@@ -731,7 +701,6 @@ __all__ = [
     "aggregate_series",
     "builtin_values",
     "combine_seats",
-    "default_score",
     "in_unit",
     "judge",
     "meets",

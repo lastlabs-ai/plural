@@ -2652,7 +2652,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
 │ list    List Trials waiting for a human score.                                                   │
-│ submit  Record a human score. Submissions are append-only.                                       │
+│ submit  Record a person's grades for a human Verifier's checks. Submissions are append-only.     │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2677,18 +2677,18 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural trial review submit [OPTIONS] {target}
 
- Record a human score. Submissions are append-only.
+ Record a person's grades for a human Verifier's checks. Submissions are append-only.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    target      <str>  Trial id, or a review assignment id with --hosted. [required]            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ *  --score           <str>  `criterion=value`, or a bare value for a one-criterion rubric.       │
-│                             [required]                                                           │
-│    --verifier        <str>  Human Verifier (local).                                              │
-│    --feedback        <str>  Notes for the record.                                                │
-│    --hosted                 Submit a hosted assignment.                                          │
-│    --help                   Show this message and exit.                                          │
+│ --check           <str>  `check=value`: pass or fail for a pass_fail check, a number for a scale │
+│                          or number, n/a when it does not apply. Repeatable.                      │
+│ --verifier        <str>  Human Verifier (local).                                                 │
+│ --feedback        <str>  Notes for the record.                                                   │
+│ --hosted                 Submit a hosted assignment.                                             │
+│ --help                   Show this message and exit.                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2739,7 +2739,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ init      Create a new Verifier from the standard template.                                      │
+│ init      Create a Verifier: a program, a model, or a person grades each episode.                │
 │ validate  Check a resource and everything it depends on, without uploading.                      │
 │ push      Validate and push an immutable, private revision to the bound project.                 │
 │ release   Label the revision matching your files with a release version, pushing it first.       │
@@ -2747,6 +2747,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ show      Show a resource: the local copy if there is one, otherwise the hosted one.             │
 │ list      List resources of this kind, labeled local or hosted.                                  │
 │ delete    Delete a resource's local folder, refusing while other local resources use it.         │
+│ check     Check a Verifier for the common mistakes, and prove the Tasks it grades are fair.      │
 │ try       Run a Verifier on stored Trials and print what it gives, without saving anything.      │
 │ apply     Run a Verifier on stored Trials, store its metric points, and add its rewards.         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -2780,6 +2781,34 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural verifier check`
+
+```text
+
+ Usage: plural verifier check [OPTIONS] {name}
+
+ Check a Verifier for the common mistakes, and prove the Tasks it grades are fair.
+
+ It warns on a vague judge check or one that asks two things, a scale without
+ levels, a check that reads only the answer when the Task changes the world,
+ free text compared by exact match, a judge from the same model family as an
+ Agent, no gate, and a last run where every Trial passed or every one failed.
+ Then each Task it grades runs its reference policy, which must pass, and the
+ do-nothing and echo probes, which must fail. Problems exit 1.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    name      <str>  The Verifier, by name. [required]                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --probes    --no-probes      Run the reference and probe Agents on the Tasks it grades.          │
+│                              --no-probes only looks for mistakes.                                │
+│                              [default: probes]                                                   │
+│ --rerun                      Run the probes again, even for unchanged Tasks.                     │
+│ --json                       Print machine-readable JSON.                                        │
+│ --help                       Show this message and exit.                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural verifier delete`
 
 ```text
@@ -2809,13 +2838,18 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural verifier init [OPTIONS] {name}
 
- Create a new Verifier from the standard template.
+ Create a Verifier: a program, a model, or a person grades each episode.
+
+ Without --type it asks one question: can a program check the result
+ exactly? Yes makes a code Verifier; no makes a judge.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    name      <str>  Verifier name. [required]                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --help          Show this message and exit.                                                      │
+│ --type           <str>  code, judge, or human. Asked for when omitted in a terminal.             │
+│ --model  -m      <str>  A judge's model. Default openai/gpt-5.6-luna.                            │
+│ --help                  Show this message and exit.                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

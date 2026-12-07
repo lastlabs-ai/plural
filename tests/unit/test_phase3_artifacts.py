@@ -7,7 +7,7 @@ from plural.environments.definition import EnvironmentDefinition
 from plural.jobs import BenchmarkJobSource, JobSpec
 from plural.tasks import BenchmarkDefinition, TaskDefinition
 from plural.trajectory import normalize_trajectory
-from plural.verifiers import DeterministicVerifier, VerifierRuntime, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier, VerifierRuntime
 
 
 def test_trajectory_normalizes_native_formats_and_preserves_original() -> None:
@@ -84,12 +84,11 @@ def test_planning_pins_benchmark_task_and_catalog_endpoint() -> None:
         instructions="Solve",
         environment=EnvironmentDefinition(name="env"),
         verifiers=(
-            WeightedVerifier(
-                verifier=DeterministicVerifier(
-                    name="check",
-                    check=("python", "check.py"),
-                    runtime=VerifierRuntime(),
-                )
+            CodeVerifier(
+                name="check",
+                run=("python", "check.py"),
+                checks=(Check(name="correct", pass_fail=True),),
+                runtime=VerifierRuntime(),
             ),
         ),
     )

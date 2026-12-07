@@ -1,4 +1,4 @@
-"""Score a negotiation: each seat's surplus, and its share of what a deal could make."""
+"""Grade a negotiation: each seat's surplus, and its share of what a deal could make."""
 
 from plural import Episode, VerifierOutput
 from plural.verifiers import Step
@@ -34,7 +34,7 @@ def measure(step: Step) -> dict[str, dict[str, float]]:
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Each seat scores its share of the possible surplus: value less cost."""
+    """Each seat's share of the possible surplus: value less cost."""
     state = episode.apps["market"].final
     price = state["price"] if state.get("ended") == "deal" else None
     surplus = _surplus(state, price)
@@ -42,9 +42,8 @@ def check(episode: Episode) -> VerifierOutput:
     shares = {seat: max(0.0, min(1.0, surplus[seat] / pie)) if pie > 0 else 0.0 for seat in SEATS}
     deal = price is not None
     return VerifierOutput(
-        score=sum(shares.values()) / len(shares),
-        seats=shares,
-        metrics={"deal": float(deal)},
+        checks={"share": sum(shares.values()) / len(shares)},
+        seats={seat: {"share": share} for seat, share in shares.items()},
         evidence=[
             f"value ${state['value']:,.0f}, cost ${state['cost']:,.0f}; "
             + (f"deal at ${price:,.2f}" if deal else f"no deal ({state.get('ended')})")

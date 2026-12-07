@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `plural verifier check NAME` warns on the common Verifier mistakes (a vague or two-part judge check, a scale without levels, a check that reads only the answer when the Task changes the world, an exact match on free text, a judge from an Agent's model family, no gate, and a last run where every Trial passed or every one failed), then runs the reference and probe Agents on the Tasks it grades.
+- A Benchmark's `verifiers:` grade every one of its Tasks; a Task lists only its extras. A Task run alone is graded by its Benchmark's Verifiers too.
+- A judge's `looks_at` names what it is shown: `answer`, `task`, `trajectory`, `observation`, `state` or `state.PATH`, `workspace` or `workspace/GLOB`, and `expected`, which it sees only when listed.
+
+### Changed
+
+- **Every Verifier is a `type` and a list of `checks`.** `type: code` (was `kind: deterministic`) runs `run:` (was `check:`), `type: judge` (was `kind: agent`) asks a model each check as a question, and `type: human` is a form a person fills in. A check is `pass_fail`, a `scale` with described `levels`, or a `number` with a unit; any check may be a `gate`, with a `target`. A `number` check with `over_time` replaces the running metric and is filled by `measure`. In Python: `CodeVerifier`, `JudgeVerifier`, `HumanVerifier` and `Check` (were `DeterministicVerifier`, `AgentVerifier` and `RubricCriterion`).
+- **Plural computes the score**: the mean of the applicable pass/fail and scale checks of all the Task's Verifiers, each scale mapped to 0 to 1, or 1 with none applicable. Numbers never enter it. A Verifier returns `VerifierOutput(checks={...})` or a mapping of check to value.
+- `plural verifier init` asks "Can a program check the result exactly?", or takes `--type code|judge|human`.
+- `plural trial review submit` grades each check with `--check name=value` (was `--score`).
+- The quoting example's `tone` judge is on its Benchmark beside `quote-check`, so it counts toward the score; the Benchmark lists both, and its Tasks list none.
+- Verifier results record `type`, `checks` and the computed `score` (were `kind`, `scores` and `metrics`); trace v3 too.
+
+### Removed
+
+- A Verifier's `weight` and `WeightedVerifier`, `kind`, `check:` and `command:` (now `run:`), `criteria`, `rubric`, `metrics`, `info`, the evidence contract (`evidence` and `required_artifacts`), and a judge's `provider` and `fallback_models`; `VerifierOutput.score`, `scores` and `metrics`. Each fails with an error naming the new shape.
+
 ## [0.34.0] - 2026-12-04
 
 ### Added

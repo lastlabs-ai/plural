@@ -164,7 +164,7 @@ def gentle(step):
 
 
 def test_trial_stages_resources_and_the_app_host_reads_initial_state_by_app():
-    from plural import DeterministicVerifier
+    from plural import CodeVerifier
 
     staged = {}
 
@@ -187,7 +187,7 @@ def test_trial_stages_resources_and_the_app_host_reads_initial_state_by_app():
         info={"hint": "visible"},
         metadata={"tier": "gold"},
         expected="the answer",
-        verifiers=(SimpleNamespace(verifier=DeterministicVerifier(name="gentle", reward=gentle)),),
+        verifiers=(CodeVerifier(name="gentle", reward=gentle),),
     )
     asyncio.run(
         TrialRunner._stage_environment(

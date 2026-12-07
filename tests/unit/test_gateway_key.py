@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from plural import Agent, DeterministicVerifier, Environment, Episode, Job, Runtime, Task
+from plural import Agent, Check, CodeVerifier, Environment, Episode, Job, Runtime, Task
 from plural.auth import AuthHTTPError, check_gateway_key
 from plural.common import ErrorCode
 from plural.execution.engine import ExecutionFailure
@@ -65,7 +65,7 @@ def gateway(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[str]:
 
 
 def _paid(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=1.0 if episode.answer else 0.0)
+    return VerifierOutput(checks={"paid": bool(episode.answer)})
 
 
 def _task() -> Task:
@@ -73,7 +73,9 @@ def _task() -> Task:
         name="refund-01",
         instructions="Say PAID.",
         environment=Environment(name="support", runtime=Runtime.local()),
-        verifiers=[DeterministicVerifier(name="paid", check=_paid)],
+        verifiers=[
+            CodeVerifier(name="paid", run=_paid, checks=(Check(name="paid", pass_fail=True),))
+        ],
     )
 
 

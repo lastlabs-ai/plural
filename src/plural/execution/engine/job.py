@@ -233,9 +233,8 @@ class JobRunner:
                     self._provider_for(task.environment.runtime.provider),
                     package,
                 )
-            for binding in task.verifiers:
-                verifier = binding.verifier
-                if isinstance(verifier, HumanVerifier):
+            for verifier in task.verifiers:
+                if isinstance(verifier, HumanVerifier) or not verifier.grades:
                     continue
                 provider_name, requirements = verifier_score_sandbox(
                     task.environment, verifier.runtime

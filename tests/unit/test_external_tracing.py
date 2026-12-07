@@ -15,7 +15,7 @@ import uvicorn
 import yaml
 from pydantic import ValidationError
 
-from plural import Agent, DeterministicVerifier, Environment, Job, Runtime, Task, VerifierOutput
+from plural import Agent, Check, CodeVerifier, Environment, Job, Runtime, Task, VerifierOutput
 from plural.atif import validate_atif
 from plural.errors import ConfigurationError
 from plural.external import (
@@ -491,7 +491,7 @@ def test_a_served_agent_in_a_bare_environment_is_scored_on_its_answer(
 
     def matches(episode: Any) -> VerifierOutput:
         return VerifierOutput(
-            score=float(episode.answer == episode.expected),
+            checks={"doors": episode.answer == episode.expected},
             evidence=(f"answer: {episode.answer!r}",),
         )
 
@@ -499,7 +499,9 @@ def test_a_served_agent_in_a_bare_environment_is_scored_on_its_answer(
         name="count-doors",
         instructions="Count the doors on A-201.",
         environment=Environment(name="bare", runtime=Runtime.local(), limits={"max_seconds": 20}),
-        verifiers=[DeterministicVerifier(name="doors", check=matches)],
+        verifiers=[
+            CodeVerifier(name="doors", run=matches, checks=(Check(name="doors", pass_fail=True),))
+        ],
         expected="12 doors",
     )
     agent = Agent(

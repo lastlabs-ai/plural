@@ -115,7 +115,7 @@ refuses any call without an exact recording.
 ## 3. Review the drafts
 
 Make sure each `tasks/*/instruction.md` says what the user actually wanted. Sharpen
-the judge's `criteria` in `verifiers/support-judge/verifier.yaml` until they describe
+the judge's `checks` in `verifiers/support-judge/verifier.yaml` until they describe
 your policy, such as "refunds over $50 need a manager". Then check the draft:
 
 ```bash

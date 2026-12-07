@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import importlib.util
 import json
 import shutil
@@ -67,7 +68,8 @@ from plural.project.layout import (
     ResourceRef,
 )
 from plural.project.manifests import ProjectBinding
-from plural.project.resources import Workspace
+from plural.project.membership import benchmark_graders
+from plural.project.resources import LocalResource, Workspace
 from plural.project.sync import (
     HostedRevision,
     PushStep,
@@ -78,8 +80,8 @@ from plural.project.sync import (
     revision_label,
     unpushed_pins,
 )
-from plural.tasks import Benchmark, TaskDefinition
-from plural.verifiers import DeterministicVerifier, WeightedVerifier
+from plural.tasks import Benchmark, Task, TaskDefinition, attached
+from plural.verifiers import CodeVerifier, VerifierDefinition
 
 DEFAULT_HARNESS = "native"
 """The Harness a run uses when none is named: Plural's built-in action loop.
@@ -216,6 +218,26 @@ class PushedJob:
     """Of those, the ones it already held and were reported again."""
 
 
+def _graded(workspace: Workspace, loaded: LocalResource) -> LocalResource:
+    """A Task to run on its own, with the Verifiers of the Benchmarks that list it.
+
+    Returns:
+        The resource, its Task carrying its Benchmarks' Verifiers too.
+    """
+    graders = benchmark_graders(workspace, loaded.ref.name)
+    if not graders:
+        return loaded
+    task = loaded.value
+    graded = Task.model_validate(
+        {
+            **{name: getattr(task, name) for name in type(task).model_fields},
+            "verifiers": attached(graders, task.verifiers),
+        },
+        context={"catalog": workspace.catalog},
+    )
+    return dataclasses.replace(loaded, value=graded)
+
+
 def plan_run(
     workspace: Workspace, request: RunRequest, *, environ: Mapping[str, str] | None = None
 ) -> RunPlan:
@@ -245,6 +267,8 @@ def plan_run(
         else ResourceRef(BENCHMARK.name, str(request.benchmark))
     )
     loaded = workspace.load(source)
+    if source.kind == TASK.name:
+        loaded = _graded(workspace, loaded)
     agent, agent_ref, harness_ref = _agent(workspace, request)
     tasks = [loaded.value] if source.kind == TASK.name else list(loaded.value.tasks)
     for task in tasks:
@@ -1097,7 +1121,11 @@ def local_jobs(workspace: Workspace) -> list[dict[str, Any]]:
         status = "interrupted" if _interrupted_trials(directory) else "running"
         score = None
         if result_path.is_file():
-            result = JobResult.model_validate_json(result_path.read_text("utf-8"))
+            try:
+                result = JobResult.model_validate_json(result_path.read_text("utf-8"))
+            except ValueError:
+                items.append({**record, "status": "unreadable", "score": None})
+                continue
             status = result.status
             scores = [item.mean_score for item in result.aggregates if item.mean_score is not None]
             score = sum(scores) / len(scores) if scores else None
@@ -1725,11 +1753,10 @@ def _snapshot_sources(workspace: Workspace, spec: JobSpec) -> JobSpec:
             update={"source": source.model_copy(update={"uri": str(target)})}
         )
 
-    def verifiers(task: TaskDefinition) -> tuple[WeightedVerifier, ...]:
-        for item in task.verifiers:
-            verifier = item.verifier
-            if isinstance(verifier, DeterministicVerifier) and (
-                verifier.check_fn is not None
+    def verifiers(task: TaskDefinition) -> tuple[VerifierDefinition, ...]:
+        for verifier in task.verifiers:
+            if isinstance(verifier, CodeVerifier) and (
+                verifier.run_fn is not None
                 or verifier.reward_fn is not None
                 or verifier.hindsight_fn is not None
             ):
@@ -1856,7 +1883,7 @@ def _rebind_checks(workspace: Workspace, spec: JobSpec) -> JobSpec:
         The spec with callable hooks restored.
     """
 
-    def load(verifier: DeterministicVerifier, directory: Path, reference: str) -> Any:
+    def load(verifier: CodeVerifier, directory: Path, reference: str) -> Any:
         file_name, _, function_name = reference.rpartition(":")
         path = directory / file_name
         if not path.is_file():
@@ -1877,14 +1904,13 @@ def _rebind_checks(workspace: Workspace, spec: JobSpec) -> JobSpec:
             function = getattr(function, part)
         return function
 
-    def rebind(item: WeightedVerifier) -> WeightedVerifier:
-        verifier = item.verifier
-        if not isinstance(verifier, DeterministicVerifier):
-            return item
+    def rebind(verifier: VerifierDefinition) -> VerifierDefinition:
+        if not isinstance(verifier, CodeVerifier):
+            return verifier
         hooks = {
             field: hook
             for field, hook in (
-                ("check", verifier.check),
+                ("run", verifier.run),
                 ("reward", verifier.reward),
                 ("hindsight", verifier.hindsight),
                 ("measure", verifier.measure),
@@ -1892,7 +1918,7 @@ def _rebind_checks(workspace: Workspace, spec: JobSpec) -> JobSpec:
             if isinstance(hook, dict) and hook.get("python")
         }
         if not hooks:
-            return item
+            return verifier
         digests = {str(hook.get("digest") or "") for hook in hooks.values()}
         digest = next(iter(digests))
         if not digest or len(digests) > 1:
@@ -1911,7 +1937,7 @@ def _rebind_checks(workspace: Workspace, spec: JobSpec) -> JobSpec:
                 f"Verifier {verifier.name!r} in the Job snapshot no longer matches the "
                 "recorded revision."
             )
-        return item.model_copy(update={"verifier": rebound})
+        return rebound
 
     def task(definition: TaskDefinition) -> TaskDefinition:
         return definition.model_copy(

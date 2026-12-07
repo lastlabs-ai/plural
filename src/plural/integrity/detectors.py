@@ -404,9 +404,8 @@ def verifier_files(task: TaskDefinition | None) -> tuple[str, ...]:
         Distinct file names, in Verifier order; empty without a Task.
     """
     names: list[str] = []
-    for binding in task.verifiers if task is not None else ():
-        verifier = binding.verifier
-        for hook in ("check", "reward", "hindsight"):
+    for verifier in task.verifiers if task is not None else ():
+        for hook in ("run", "reward", "hindsight", "measure"):
             value = getattr(verifier, hook, None)
             reference = value.get("python") if isinstance(value, Mapping) else None
             if isinstance(reference, str) and ":" in reference:

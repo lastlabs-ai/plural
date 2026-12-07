@@ -9,7 +9,8 @@ from pydantic import Field, ValidationError
 from plural import (
     Agent,
     App,
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Environment,
     Episode,
     Job,
@@ -25,7 +26,7 @@ from plural.sandbox import NetworkMode
 
 
 def solved(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=1.0)
+    return VerifierOutput(checks={"solved": True})
 
 
 def _task() -> Task:
@@ -33,7 +34,9 @@ def _task() -> Task:
         name="easy-01",
         instructions="Solve.",
         environment=Environment(name="wordle", runtime=Runtime.docker()),
-        verifiers=[DeterministicVerifier(name="solved", check=solved)],
+        verifiers=[
+            CodeVerifier(name="solved", run=solved, checks=(Check(name="solved", pass_fail=True),))
+        ],
     )
 
 

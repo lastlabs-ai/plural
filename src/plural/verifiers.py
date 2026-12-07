@@ -15,11 +15,14 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
+    BeforeValidator,
     ConfigDict,
     Field,
     PrivateAttr,
+    SerializerFunctionWrapHandler,
     ValidationInfo,
     field_serializer,
+    model_serializer,
     model_validator,
 )
 
@@ -31,10 +34,10 @@ from plural._renamed import (
 )
 from plural.apps.definition import SecretReference
 from plural.catalog import ModelCatalog
-from plural.common import FrozenModel, RoutingSpec, described
+from plural.common import FrozenModel, described
 from plural.environments.definition import Every
 from plural.identity import revision_hash
-from plural.metrics import MetricSpec, default_score
+from plural.metrics import Aggregate, Direction, MetricSpec, SeatAggregate
 from plural.rewards import HindsightVerifier
 from plural.sandbox.models import (
     RUNTIME_RENAMES,
@@ -45,7 +48,7 @@ from plural.sandbox.models import (
 
 NO_REWARD_SCORE = (
     "rewards never become a score: they are only for training Jobs. Score the finished "
-    "episode with a check, such as check: verify.py:check"
+    "episode with a check, such as run: verify.py"
 )
 
 
@@ -506,101 +509,305 @@ class Step:
     an empty ``app`` and ``action``; it reads the Apps through ``apps``."""
 
 
-class VerifierOutput(FrozenModel):
-    """What a Verifier's ``check`` hook returns for the finished episode.
+CheckValue = float | bool | None
+"""One check's value: a number, ``True``/``False`` for a pass/fail check, or
+``None`` when the check does not apply to this episode."""
 
-    ``score`` is the headline number for the Task; ``scores`` holds any named
-    sub-metrics behind it. Step rewards are separate: a ``reward`` hook returns a
-    number per action, which goes to a training Job's reward ledger and never
-    reaches a score.
+_CHECK_EXAMPLE = "such as {name: tone, scale: [1, 5], levels: {1: Rude., 5: Warm.}}"
+_OLD_VERIFIER_KEYS = {
+    "kind": "Use type: code | judge | human (deterministic is now code, agent is now judge).",
+    "criteria": f"List each criterion under checks:, {_CHECK_EXAMPLE}.",
+    "rubric": f"List each criterion under checks:, {_CHECK_EXAMPLE}.",
+    "metrics": (
+        "List each metric under checks: a binary metric is {name, pass_fail: true}, a "
+        "rating is {name, scale: [low, high]}, a number is {name, number: UNIT}, and a "
+        "running metric is {name, number: UNIT, over_time: final}."
+    ),
+    "weight": (
+        "Plural computes the score as the mean of the applicable pass_fail and scale "
+        "checks, so a Verifier has no weight."
+    ),
+    "info": "Put the answer key in the Task's expected, or guidance in a judge's instructions.",
+    "provider": "A judge calls the one model in model:, with no provider or fallbacks.",
+    "fallback_models": "A judge calls the one model in model:, with no provider or fallbacks.",
+    "check": "Use run:, such as run: verify.py, and list what it grades under checks:.",
+    "command": "Use run:, such as run: [python, grade.py], and list what it grades under checks:.",
+    "evidence": "Return evidence in the Verifier's result instead.",
+    "required_artifacts": "Read the workspace from episode.workspace instead.",
+}
+_OLD_OUTPUT_KEYS = {
+    "score": "Return checks:; Plural computes the score from the pass_fail and scale checks.",
+    "scores": "Return checks:, keyed by each check's name.",
+    "metrics": "Return checks:, keyed by each check's name.",
+}
 
-    For a Task with seats, ``seats`` gives each seat's score, and ``score`` the
-    episode's, such as their mean. Each Agent is ranked by its seats' scores.
 
-    ``metrics`` gives the value of each metric the Verifier declares, or
-    ``None`` for one that does not apply to this episode, such as a price check
-    on a correct handoff. A Verifier that declares metrics may leave ``score``
-    out: it is the mean of its applicable ``binary`` and ``score`` metrics, or
-    1.0 when it has none (see :func:`plural.metrics.default_score`).
+def _refuse_old_keys(payload: Mapping[str, Any], table: Mapping[str, str], owner: str) -> None:
+    for key, instead in table.items():
+        if key in payload:
+            raise ValueError(f"{owner} {key} was removed. {instead}")
+
+
+class Check(FrozenModel):
+    """One thing a Verifier grades: a pass/fail question, a scale, or a number.
+
+    Give exactly one of ``pass_fail: true``, ``scale: [low, high]`` (with
+    ``levels`` describing its anchors), or ``number: UNIT`` (``number: true``
+    for a count with no unit). Any check may be a ``gate``, which a Trial must
+    pass; a ``number`` or ``scale`` gate needs a ``target`` such as ``>= 150``.
+
+    Plural computes the score as the mean of the applicable pass/fail and scale
+    checks, each scale mapped to 0 to 1. Numbers are reported with their
+    targets and never averaged into the score. ``None`` means a check does not
+    apply to this episode.
+
+    A ``number`` check with ``over_time`` (``final``, ``mean``, ``min``, ``max``,
+    ``auc``, ``time_to``) is filled after each step by a code Verifier's
+    ``measure`` hook, and reduced to one value per Trial.
+
+    Examples:
+        >>> Check(name="price_correct", pass_fail=True, gate=True).kind
+        'pass_fail'
+        >>> Check(name="tone", scale=(1, 5), levels={1: "Rude.", 5: "Warm."}).normalized(4)
+        0.75
     """
 
-    score: float | None = None
-    scores: dict[str, float] = Field(default_factory=dict)
-    metrics: dict[str, float | None] = Field(default_factory=dict)
-    evidence: tuple[str, ...] = ()
-    feedback: str = ""
-    seats: dict[str, float] = Field(default_factory=dict)
+    name: str = Field(min_length=1, max_length=64)
+    description: str = ""
+    pass_fail: bool = False
+    scale: tuple[float, float] | None = None
+    levels: dict[int, str] = Field(default_factory=dict)
+    number: str | bool | None = None
+    gate: bool = False
+    target: str | None = None
+    direction: Direction = "higher"
+    """For a number: which way is better."""
+    over_time: Aggregate | None = None
+    threshold: float | None = None
+    """For ``over_time: time_to``: the value the series must reach."""
+    seat_aggregate: SeatAggregate | None = None
+    """For a number measured per seat: how the seats' values make the Trial's."""
+
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict):
+            for key, default in _CHECK_DEFAULTS.items():
+                if data.get(key) == default:
+                    data.pop(key, None)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _shape(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        payload = dict(value)
+        if "kind" in payload:
+            raise ValueError(
+                f"check {payload.get('name')!r} kind was removed; use pass_fail: true, "
+                "scale: [low, high], or number: UNIT."
+            )
+        target = payload.get("target")
+        if isinstance(target, (int, float)) and not isinstance(target, bool):
+            payload["target"] = f"== {target}"
+        return payload
 
     @model_validator(mode="after")
-    def _scored(self) -> VerifierOutput:
-        if self.score is None and not self.metrics:
+    def _valid(self) -> Check:
+        given = [self.pass_fail, self.scale is not None, self.number not in (None, False)]
+        if sum(given) != 1:
             raise ValueError(
-                "a Verifier result needs a score, or metrics when the Verifier declares them"
+                f"check {self.name!r} needs exactly one of pass_fail: true, "
+                "scale: [low, high], or number: UNIT (number: true for no unit)"
             )
+        if self.levels and self.scale is None:
+            raise ValueError(f"check {self.name!r}: only a scale has levels")
+        if self.scale is not None:
+            low, high = self.scale
+            outside = sorted(level for level in self.levels if not low <= level <= high)
+            if outside:
+                raise ValueError(
+                    f"check {self.name!r}: levels {outside} are outside its scale "
+                    f"{low:g} to {high:g}"
+                )
+        if self.over_time is not None and self.number in (None, False):
+            raise ValueError(f"check {self.name!r}: only a number check is measured over time")
+        if self.threshold is not None and self.over_time != "time_to":
+            raise ValueError(f"check {self.name!r}: threshold is only for over_time: time_to")
+        if self.seat_aggregate is not None and self.over_time is None:
+            raise ValueError(
+                f"check {self.name!r}: seat_aggregate is only for a number measured over time"
+            )
+        if self.direction != "higher" and self.number in (None, False):
+            raise ValueError(f"check {self.name!r}: direction is only for a number")
+        _ = self.metric
         return self
 
-    def validated_finite(self) -> VerifierOutput:
-        """Reject non-finite scores.
+    @property
+    def kind(self) -> Literal["pass_fail", "scale", "number"]:
+        """Which of the three kinds of check this is."""
+        if self.pass_fail:
+            return "pass_fail"
+        return "scale" if self.scale is not None else "number"
+
+    @property
+    def unit(self) -> str | None:
+        """A number check's unit, or ``None``."""
+        return self.number if isinstance(self.number, str) else None
+
+    @property
+    def scored(self) -> bool:
+        """Whether the check counts toward the score: pass/fail and scale checks do."""
+        return self.kind != "number"
+
+    @property
+    def metric(self) -> MetricSpec:
+        """The metric this check reports as, in results and reports."""
+        common: dict[str, Any] = {
+            "name": self.name,
+            "gate": self.gate,
+            "target": self.target,
+            "description": self.description,
+        }
+        if self.kind == "pass_fail":
+            return MetricSpec(kind="binary", **common)
+        if self.kind == "scale":
+            return MetricSpec(kind="rating", range=self.scale, **common)
+        if self.over_time is not None:
+            return MetricSpec(
+                kind="running",
+                unit=self.unit,
+                direction=self.direction,
+                aggregate=self.over_time,
+                threshold=self.threshold,
+                seat_aggregate=self.seat_aggregate,
+                **common,
+            )
+        return MetricSpec(kind="number", unit=self.unit, direction=self.direction, **common)
+
+    def value(self, raw: Any) -> float | None:
+        """Validate one value of this check.
 
         Returns:
-            This output when all scores are finite.
+            The value as a number (``True`` is 1), or ``None`` when it does not apply.
+
+        Raises:
+            ValueError: When the value doesn't fit the check.
         """
-        values = (
-            *(() if self.score is None else (self.score,)),
-            *self.scores.values(),
-            *self.seats.values(),
-            *(value for value in self.metrics.values() if value is not None),
-        )
-        if any(not math.isfinite(item) for item in values):
-            raise ValueError("Verifier emitted non-finite scores")
-        return self
+        if raw is None:
+            return None
+        if isinstance(raw, bool):
+            raw = float(raw)
+        if not isinstance(raw, (int, float)):
+            raise ValueError(f"check {self.name!r} must be a number, not {raw!r}")
+        return self.metric.check_value(raw)
+
+    def normalized(self, value: float | None) -> float | None:
+        """A pass/fail or scale value mapped to 0 to 1; ``None`` for a number.
+
+        Returns:
+            The value's share of the scale, or ``None`` when it doesn't count.
+        """
+        if value is None or not self.scored:
+            return None
+        if self.scale is None:
+            return float(value)
+        low, high = self.scale
+        return (float(value) - low) / (high - low)
 
 
-class RubricCriterion(FrozenModel):
-    """One Agent or Human rubric criterion."""
+_CHECK_DEFAULTS: dict[str, Any] = {
+    "description": "",
+    "pass_fail": False,
+    "scale": None,
+    "levels": {},
+    "number": None,
+    "gate": False,
+    "target": None,
+    "direction": "higher",
+    "over_time": None,
+    "threshold": None,
+    "seat_aggregate": None,
+}
 
-    name: str = Field(min_length=1)
-    description: str = Field(min_length=1)
-    weight: float = Field(default=1, gt=0)
-    min_score: float = 0
-    max_score: float = 1
 
-    @model_validator(mode="after")
-    def _range(self) -> RubricCriterion:
-        if self.max_score <= self.min_score:
-            raise ValueError("max_score must exceed min_score")
-        return self
-
-
-def rubric_score(criteria: Sequence[RubricCriterion], scores: Mapping[str, float]) -> float:
-    """The score a rubric gives: each criterion normalized to 0 to 1, then weight-averaged.
-
-    A judge and a reviewer both score this way, so a rubric means the same thing
-    whoever applies it.
+def scored_values(checks: Iterable[Check], values: Mapping[str, Any]) -> list[float]:
+    """The applicable pass/fail and scale values, each mapped to 0 to 1.
 
     Returns:
-        The weighted mean of the normalized criterion scores, from 0 to 1.
-
-    Raises:
-        ValueError: When ``scores`` does not name exactly the rubric's criteria, or a
-            score is outside its criterion's range.
+        One number per check that counts toward the score and applies.
     """
-    expected = {item.name: item for item in criteria}
-    if set(scores) != set(expected):
-        raise ValueError(f"scores must match rubric criteria: {sorted(expected)!r}")
-    weighted = 0.0
-    total_weight = 0.0
-    for name, criterion in expected.items():
-        value = float(scores[name])
-        if not math.isfinite(value) or not criterion.min_score <= value <= criterion.max_score:
-            raise ValueError(
-                f"criterion {name!r} must be between "
-                f"{criterion.min_score} and {criterion.max_score}"
-            )
-        normalized = (value - criterion.min_score) / (criterion.max_score - criterion.min_score)
-        weighted += normalized * criterion.weight
-        total_weight += criterion.weight
-    return weighted / total_weight
+    shares: list[float] = []
+    for check in checks:
+        share = check.normalized(values.get(check.name))
+        if share is not None:
+            shares.append(share)
+    return shares
+
+
+def score_of(shares: Sequence[float]) -> float:
+    """The score: the mean of the applicable pass/fail and scale checks.
+
+    With none applicable, as for a Verifier that only measures numbers, 1.0:
+    the gates, not the score, decide whether the Trial passes.
+
+    Returns:
+        A score from 0 to 1.
+
+    Examples:
+        >>> score_of([1.0, 0.0, 0.75]), score_of([])
+        (0.5833333333333334, 1.0)
+    """
+    return math.fsum(shares) / len(shares) if shares else 1.0
+
+
+class VerifierOutput(FrozenModel):
+    """What a Verifier returns for the finished episode: a value for each of its checks.
+
+    ``checks`` maps each check the Verifier declares to its value: ``True`` or
+    ``False`` (or 1 and 0) for pass/fail, a number on the scale, or a number in
+    its unit; ``None`` when it does not apply. Plural computes the score.
+    ``evidence`` says what the values rest on, and ``feedback`` is a note for
+    whoever reads the result.
+
+    For a Task with seats, ``seats`` gives a seat's own value of a check where
+    it differs from the episode's, such as each side's share of a deal. Each
+    seat's score is computed from its values the same way.
+    """
+
+    checks: Mapping[str, CheckValue] = Field(default_factory=dict)
+    evidence: tuple[str, ...] = ()
+    feedback: str = ""
+    seats: Mapping[str, Mapping[str, CheckValue]] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_shape(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            _refuse_old_keys(value, _OLD_OUTPUT_KEYS, "VerifierOutput")
+        return value
+
+    def validated_finite(self) -> VerifierOutput:
+        """Reject non-finite values.
+
+        Returns:
+            This output when every value is finite.
+
+        Raises:
+            ValueError: When one is not.
+        """
+        values = [
+            *self.checks.values(),
+            *(value for seat in self.seats.values() for value in seat.values()),
+        ]
+        if any(
+            isinstance(item, float) and not math.isfinite(item)
+            for item in values
+            if item is not None
+        ):
+            raise ValueError("Verifier emitted a non-finite value")
+        return self
 
 
 @lru_cache(maxsize=1)
@@ -608,161 +815,75 @@ def _bundled_catalog() -> ModelCatalog:
     return ModelCatalog()
 
 
-def criterion_metric(name: str) -> str:
-    """The rating metric a rubric criterion becomes: its name as a metric slug.
+def resolve_checks(output: VerifierOutput, verifier: Verifier) -> VerifierOutput:
+    """Check an output against the checks its Verifier declares.
+
+    Every check graded at the end of the episode needs a value, ``None`` where
+    it does not apply; a check measured over time comes from ``measure``, not
+    here. Pass/fail values become 1 and 0.
 
     Returns:
-        Lowercase letters, digits, and underscores.
-
-    Examples:
-        >>> criterion_metric("Tone of voice")
-        'tone_of_voice'
-    """
-    slug = "".join(char if char.isalnum() else "_" for char in name.strip().lower())
-    slug = "_".join(part for part in slug.split("_") if part) or "criterion"
-    return slug if slug[0].isalpha() else f"m_{slug}"
-
-
-def criterion_metric_names(
-    criteria: Sequence[RubricCriterion], declared: Iterable[str] = ()
-) -> dict[str, str]:
-    """Each rubric criterion's rating metric name, unique within its Verifier.
-
-    A criterion whose slug a declared metric already has is that metric.
-    Criteria whose names slug the same, such as ``Tone`` and ``tone!``, get
-    ``_2``, ``_3`` and so on, in the order they are listed.
-
-    Returns:
-        The metric name by criterion name.
-
-    Examples:
-        >>> rubric = [RubricCriterion(name=n, description="d") for n in ("Tone", "tone!")]
-        >>> criterion_metric_names(rubric)
-        {'Tone': 'tone', 'tone!': 'tone_2'}
-    """
-    own = set(declared)
-    taken = set(own)
-    names: dict[str, str] = {}
-    for item in criteria:
-        base = criterion_metric(item.name)
-        if base in own and base not in names.values():
-            names[item.name] = base
-            continue
-        name, number = base, 1
-        while name in taken:
-            number += 1
-            name = f"{base}_{number}"
-        taken.add(name)
-        names[item.name] = name
-    return names
-
-
-def criterion_metrics(
-    verifier: AgentVerifier | HumanVerifier, scores: Mapping[str, float]
-) -> dict[str, float | None]:
-    """A rubric's scores as rating metrics, one per criterion, named by :func:`criterion_metric`.
-
-    A criterion with no score is ``None``.
-
-    Returns:
-        Each criterion's rating by metric name.
-    """
-    declared = {spec.name for spec in verifier.metrics}
-    names = criterion_metric_names(verifier.criteria, declared)
-    return {
-        names[item.name]: (float(scores[item.name]) if scores.get(item.name) is not None else None)
-        for item in verifier.criteria
-    }
-
-
-def resolve_metrics(
-    output: VerifierOutput, specs: Sequence[MetricSpec], *, verifier_name: str
-) -> VerifierOutput:
-    """Check an output's metrics against what its Verifier declares, and fill in its score.
-
-    With declared metrics, ``scores`` is an alias for ``metrics`` and is merged
-    into it; a key in both is an error. Every value must be a declared metric
-    that is not ``running`` (those come from ``measure``), within its range.
-    A Verifier that declares nothing keeps today's behavior.
-
-    Returns:
-        The output, with ``metrics`` complete and ``score`` set.
+        The output, with each value validated.
 
     Raises:
-        ValueError: When a metric is undeclared or invalid, or the output has
-            no score and declares nothing to derive one from.
+        ValueError: When a check is missing, unknown, or has an invalid value.
     """
-    if not specs:
-        if output.metrics:
-            raise ValueError(
-                f"Verifier {verifier_name!r} returned metrics "
-                f"({', '.join(sorted(output.metrics))}) but declares none. Declare them in "
-                "its metrics list."
-            )
-        return output
-    declared = {spec.name: spec for spec in specs}
-    metrics: dict[str, float | None] = dict(output.metrics)
-    for key, number in output.scores.items():
-        if key in declared:
-            if key in metrics:
-                raise ValueError(
-                    f"Verifier {verifier_name!r} returned {key!r} in both scores and metrics."
-                )
-            metrics[key] = number
-    for key, value in metrics.items():
-        spec = declared.get(key)
-        if spec is None or spec.kind == "running":
-            known = ", ".join(sorted(n for n, s in declared.items() if s.kind != "running"))
-            raise ValueError(
-                f"Verifier {verifier_name!r} returned metric {key!r}, which it does not "
-                + ("declare" if spec is None else "measure at the end: it is a running metric")
-                + f". Its end-of-episode metrics are: {known or 'none'}."
-            )
-        metrics[key] = spec.check_value(value)
-    scores = {key: number for key, number in output.scores.items() if key not in declared}
-    score = output.score
-    if score is None:
-        score = default_score(specs, metrics)
-    return output.model_copy(update={"metrics": metrics, "scores": scores, "score": score})
+    declared = {check.name: check for check in verifier.end_checks}
+    name = verifier.name
+    unknown = sorted(set(output.checks) - set(declared))
+    if unknown:
+        raise ValueError(
+            f"Verifier {name!r} returned {', '.join(map(repr, unknown))}, which it does not "
+            f"grade at the end. Its checks are: {', '.join(declared) or 'none'}."
+        )
+    missing = [key for key in declared if key not in output.checks]
+    if missing:
+        raise ValueError(
+            f"Verifier {name!r} returned no value for {', '.join(map(repr, missing))}. "
+            "Return None for a check that does not apply."
+        )
+    try:
+        checks = {key: declared[key].value(value) for key, value in output.checks.items()}
+        seats = {}
+        for seat, values in output.seats.items():
+            extra = sorted(set(values) - set(declared))
+            if extra:
+                raise ValueError(f"seat {seat!r} has values for unknown checks {extra}")
+            seats[seat] = {key: declared[key].value(value) for key, value in values.items()}
+    except ValueError as exc:
+        raise ValueError(f"Verifier {name!r}: {exc}") from None
+    return output.model_copy(update={"checks": checks, "seats": seats})
 
 
-def coerce_verifier_output(
-    value: Any, *, verifier_name: str, metrics: Sequence[MetricSpec] = ()
-) -> VerifierOutput:
-    """Accept a VerifierOutput, mapping, or object with the same fields.
-
-    Args:
-        value: What ``check`` returned.
-        verifier_name: For error messages.
-        metrics: The metrics the Verifier declares, to check its values against
-            and to derive a missing score from.
+def coerce_verifier_output(value: Any, verifier: Verifier) -> VerifierOutput:
+    """Accept a VerifierOutput, or a mapping of check name to value.
 
     Returns:
-        A validated VerifierOutput with a score.
+        A validated VerifierOutput.
+
+    Raises:
+        ValueError: Naming what was wrong with the value.
     """
-    if isinstance(value, VerifierOutput):
-        return resolve_metrics(value, metrics, verifier_name=verifier_name)
     if isinstance(value, Mapping):
-        declared = {spec.name for spec in metrics}
-        if declared and value and all(key in declared for key in value):
-            # A check that returns only its declared metrics, such as {"margin_usd": 12.5}.
-            value = {"metrics": dict(value)}
+        declared = {check.name for check in verifier.checks}
+        if value and all(key in declared for key in value):
+            value = {"checks": dict(value)}
         try:
-            parsed = VerifierOutput.model_validate(value)
+            value = VerifierOutput.model_validate(value)
         except Exception as exc:
             raise ValueError(
-                f"Verifier {verifier_name!r} returned an invalid result.\n"
-                "Return VerifierOutput or a mapping with a finite 'score' and optional "
-                "'scores', 'metrics', 'evidence', and 'feedback'. A Verifier that declares "
-                "metrics may return just {metric: value}, and leave out the score.\n"
+                f"Verifier {verifier.name!r} returned an invalid result.\n"
+                "Return VerifierOutput(checks={...}, evidence=[...]) or a mapping of each "
+                "check's name to its value.\n"
                 f"Got: {value!r}\n"
                 f"Cause: {exc}"
             ) from exc
-        return resolve_metrics(parsed, metrics, verifier_name=verifier_name)
-    raise ValueError(
-        f"Verifier {verifier_name!r} must return VerifierOutput or a mapping.\n"
-        f"Got {type(value).__name__}."
-    )
+    if not isinstance(value, VerifierOutput):
+        raise ValueError(
+            f"Verifier {verifier.name!r} must return VerifierOutput or a mapping of check "
+            f"to value.\nGot {type(value).__name__}."
+        )
+    return resolve_checks(value, verifier)
 
 
 def _file_digest(path: Path) -> str | None:
@@ -793,91 +914,65 @@ def _accepts_episode(fn: Callable[..., Any]) -> bool:
 
 
 class Verifier(FrozenModel):
-    """Fields shared by every completed-Trial verifier."""
+    """What every Verifier has: a name, a version, and the checks it grades."""
 
     name: str = Field(min_length=1)
     version: str = "0.1.0"
-    info: Any = None
-    criteria: tuple[RubricCriterion, ...] = ()
-    weight: float = Field(default=1, gt=0)
+    checks: tuple[Check, ...] = ()
+    """What this Verifier grades. Plural computes the score from them."""
     metadata: dict[str, Any] = Field(default_factory=dict)
     secrets: tuple[SecretReference, ...] = ()
     """Names the Job supplies to this Verifier, such as a key for a system it checks."""
-    metrics: tuple[MetricSpec, ...] = ()
-    """The metrics this Verifier produces, each optionally a ``gate`` with a ``target``."""
 
     @model_validator(mode="before")
     @classmethod
-    def _compatibility_names(cls, value: Any) -> Any:
+    def _old_shape(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
         payload = dict(value)
-        schema_version = payload.pop("schema_version", "2")
-        if str(schema_version) != "2":
+        if str(payload.pop("schema_version", "2")) != "2":
             raise ValueError("only verifier schema version 2 is supported")
-        if "version" not in payload and "revision" in payload:
-            payload["version"] = payload.pop("revision")
-        if "criteria" not in payload and "rubric" in payload:
-            payload["criteria"] = payload.pop("rubric")
-        payload.pop("evidence", None)
+        refuse_removed_keys(payload)
         return payload
 
     @model_validator(mode="after")
-    def _semantic_version(self) -> Verifier:
+    def _valid_checks(self) -> Verifier:
         from plural.common import semantic_version
 
         semantic_version(self.version)
-        return self
-
-    @property
-    def scores(self) -> bool:
-        """Whether this Verifier produces a score at the end of the episode."""
-        return True
-
-    @property
-    def revision(self) -> str:
-        """Compatibility name used by internal hosted code."""
-        return self.version
-
-    @property
-    def rubric(self) -> tuple[RubricCriterion, ...]:
-        """Compatibility name used by the execution engine."""
-        return self.criteria
-
-    @model_validator(mode="after")
-    def _unique_metrics(self) -> Verifier:
-        names = [spec.name for spec in self.metric_specs]
+        names = [check.name for check in self.checks]
         repeated = sorted({name for name in names if names.count(name) > 1})
         if repeated:
             raise ValueError(
-                f"Verifier {self.name!r} declares metric {', '.join(repeated)} more than once"
+                f"Verifier {self.name!r} lists check {', '.join(repeated)} more than once"
             )
         return self
 
     @property
-    def metric_specs(self) -> tuple[MetricSpec, ...]:
-        """Every metric this Verifier produces.
+    def grades(self) -> bool:
+        """Whether this Verifier grades the finished episode."""
+        return True
 
-        Those it declares, then one ``rating`` per rubric criterion it does not
-        already declare.
+    @property
+    def end_checks(self) -> tuple[Check, ...]:
+        """The checks graded once the episode is over, not measured over time."""
+        return tuple(check for check in self.checks if check.over_time is None)
+
+    @property
+    def metric_specs(self) -> tuple[MetricSpec, ...]:
+        """Every check, as the metric results and reports show it."""
+        return tuple(check.metric for check in self.checks)
+
+    def score(self, values: Mapping[str, Any]) -> float:
+        """This Verifier's score for one set of check values.
+
+        Returns:
+            The mean of its applicable pass/fail and scale checks, from 0 to 1.
         """
-        declared = {spec.name for spec in self.metrics}
-        criteria = getattr(self, "criteria", ())
-        names = criterion_metric_names(criteria, declared)
-        rated = tuple(
-            MetricSpec(
-                name=names[item.name],
-                kind="rating",
-                range=(item.min_score, item.max_score),
-                description=item.description,
-            )
-            for item in criteria
-            if names[item.name] not in declared
-        )
-        return (*self.metrics, *rated)
+        return score_of(scored_values(self.checks, values))
 
     def _hash_payload(self) -> dict[str, Any]:
-        return _without_empty_metrics(_legacy_runtime_keys(self.model_dump(mode="json")))
+        return _legacy_runtime_keys(self.model_dump(mode="json", exclude_none=True))
 
     @property
     def content_hash(self) -> str:
@@ -885,24 +980,20 @@ class Verifier(FrozenModel):
         return revision_hash("verifier", self._hash_payload())
 
 
-class DeterministicVerifier(Verifier):
-    """Code that verifies an episode: it scores the end, rewards actions, or both.
+class CodeVerifier(Verifier):
+    """A program that grades an episode: ``run`` returns a value for each check.
 
-    ``check`` scores the finished episode; that score is what Tasks and
-    Benchmarks rank on. It is a function of the :class:`Episode`, a
-    ``{"python": "verify.py:check"}`` reference, or a command argv.
+    ``run`` is a function of the :class:`Episode`, a ``verify.py`` file (its
+    ``check`` function) or ``verify.py:function`` reference, or a command that
+    writes its result to ``result_path``.
 
-    ``reward`` rewards each action while the episode runs. It is a function of
-    one :class:`Step`, or a ``{"python": "verify.py:reward"}`` reference, and
-    runs in the Runtime beside the Apps, so it can read every App. What it
-    returns goes to the Trial's reward ledger. It runs only in training Jobs,
-    and a reward never reaches the score.
+    ``measure`` fills the ``number`` checks with ``over_time`` after each step:
+    a function of one :class:`Step` returning ``{check: value}``. It runs in the
+    App host, beside the Apps.
 
-    ``hindsight`` credits the finished trajectory as a whole: a function of a
-    :class:`~plural.rewards.HindsightTrial` that returns
-    :class:`~plural.rewards.Credit` values, or a ``{"python":
-    "verify.py:efficiency"}`` reference. It runs after the score, and can also
-    run later on stored Trials with ``plural verifier apply``.
+    ``reward`` and ``hindsight`` are for training Jobs only: ``reward`` credits
+    each action and ``hindsight`` the finished trajectory, into the Trial's
+    reward ledger. A reward never reaches the score.
     """
 
     model_config = ConfigDict(
@@ -910,24 +1001,19 @@ class DeterministicVerifier(Verifier):
         extra="forbid",
         json_schema_extra={
             "anyOf": [
-                {"required": ["check"]},
-                {"required": ["command"]},
+                {"required": ["run"]},
                 {"required": ["reward"]},
                 {"required": ["hindsight"]},
+                {"required": ["measure"]},
             ]
         },
     )
 
-    kind: Literal["deterministic"] = "deterministic"
-    check: Any = None
+    type: Literal["code"] = "code"
+    run: Any = None
     reward: Any = None
     hindsight: Any = None
     measure: Any = None
-    """Running metrics after each action: a function of one :class:`Step`
-    returning ``{metric: value}`` for metrics declared ``running``, or a
-    ``{"python": "verify.py:measure"}`` reference. It runs in the App host,
-    like ``reward``. With seats a value may be ``{seat: value}``, one series
-    per seat."""
     measure_every: Every | None = None
     """Run ``measure`` once a period instead of after every step: every
     ``sim_time`` clock units, or every ``steps`` steps. In YAML it is
@@ -945,22 +1031,16 @@ class DeterministicVerifier(Verifier):
         if not isinstance(value, dict):
             return value
         payload = dict(value)
-        if "check" not in payload and "command" in payload:
-            payload["check"] = payload.pop("command")
-        check = payload.get("check")
-        if (isinstance(check, dict) and ("reward" in check or "builtin" in check)) or (
-            check == "total_reward"
-        ):
+        run = payload.get("run")
+        if run == "total_reward" or (isinstance(run, dict) and "reward" in run):
             raise ValueError(
-                f"Cannot create DeterministicVerifier {payload.get('name')!r}.\n"
-                f"check: total_reward was removed; {NO_REWARD_SCORE}."
+                f"Cannot create CodeVerifier {payload.get('name')!r}.\n"
+                f"run: total_reward was removed; {NO_REWARD_SCORE}."
             )
-        if isinstance(check, str):
-            payload["check"] = (
-                {"python": check} if _looks_like_reference(check) else tuple(shlex.split(check))
-            )
-        elif isinstance(check, list):
-            payload["check"] = tuple(str(item) for item in check)
+        if isinstance(run, str):
+            payload["run"] = _hook_reference(run, "check") or tuple(shlex.split(run))
+        elif isinstance(run, list):
+            payload["run"] = tuple(str(item) for item in run)
         for hook in ("reward", "hindsight", "measure"):
             if isinstance(payload.get(hook), str):
                 payload[hook] = {"python": payload[hook]}
@@ -972,102 +1052,59 @@ class DeterministicVerifier(Verifier):
                 raise ValueError("give measure's period once: measure.every or measure_every")
             payload["measure"] = measure
             payload["measure_every"] = every
-        payload.pop("required_artifacts", None)
-        payload.pop("evidence", None)
         return payload
 
     @model_validator(mode="after")
-    def _valid_hooks(self) -> DeterministicVerifier:
-        if (
-            self.check is None
-            and self.reward is None
-            and self.hindsight is None
-            and self.measure is None
+    def _valid_hooks(self) -> CodeVerifier:
+        header = f"Cannot create CodeVerifier {self.name!r}.\n"
+        if (self.run, self.reward, self.hindsight, self.measure) == (None, None, None, None):
+            raise ValueError(
+                header + "Give it run, a program that returns a value for each check:\n"
+                "  run: verify.py\n"
+                "  checks: [{name: solved, pass_fail: true}]"
+            )
+        _hook_shape(header, "run", self.run, "def check(episode: Episode) -> dict: ...")
+        if isinstance(self.run, tuple) and (
+            not self.run or not all(isinstance(item, str) for item in self.run)
         ):
+            raise ValueError(header + "run must be a function, a reference, or a command.")
+        _hook_shape(header, "reward", self.reward, "def reward(step: Step) -> float | None: ...")
+        _hook_shape(header, "measure", self.measure, "def measure(step: Step) -> dict: ...")
+        _hook_shape(
+            header,
+            "hindsight",
+            self.hindsight,
+            "def efficiency(trial: HindsightTrial): yield trial.credit(...)",
+        )
+        if self.run is not None and not self.end_checks:
             raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "Give it check, to score the finished episode, reward, to reward each "
-                "action, hindsight, to credit the finished trajectory, or several:\n"
-                "  DeterministicVerifier(name='solved', check=solved, reward=progress)"
+                header + "run returns a value for each check, so list them:\n"
+                "  checks: [{name: solved, pass_fail: true, gate: true}]"
             )
-        check = self.check
-        if check is not None and not (
-            (callable(check) and _accepts_episode(check))
-            or (isinstance(check, dict) and check.get("python"))
-            or (isinstance(check, tuple) and check and all(isinstance(i, str) for i in check))
-        ):
+        timed = [check.name for check in self.checks if check.over_time is not None]
+        if timed and self.measure is None:
             raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "check must be a function that accepts the finished Episode, a "
-                "'verify.py:check' reference, or a command.\n"
-                "Define it like:\n"
-                "  def check(episode: Episode) -> VerifierOutput: ...\n"
-                f"Got {type(check).__name__}: {check!r}."
+                header + f"{', '.join(timed)} {'is' if len(timed) == 1 else 'are'} measured over "
+                "time, which a measure hook does after each step. Add measure: verify.py:measure."
             )
-        reward = self.reward
-        if reward is not None and not (
-            (callable(reward) and _accepts_episode(reward))
-            or (isinstance(reward, dict) and reward.get("python"))
-        ):
+        if self.measure is not None and not timed:
             raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "reward must be a function that accepts one Step, or a "
-                "'verify.py:reward' reference. Define it like:\n"
-                "  def reward(step: Step) -> float | None: ...\n"
-                f"Got {type(reward).__name__}: {reward!r}."
+                header + "measure fills the checks measured over time, so give at least one:\n"
+                "  checks: [{name: cash_on_hand, number: USD, over_time: final}]"
             )
-        measure = self.measure
-        if measure is not None and not (
-            (callable(measure) and _accepts_episode(measure))
-            or (isinstance(measure, dict) and measure.get("python"))
-        ):
+        if self.measure_every is not None and self.measure is None:
             raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "measure must be a function that accepts one Step, or a "
-                "'verify.py:measure' reference. Define it like:\n"
-                "  def measure(step: Step) -> dict[str, float]: ...\n"
-                f"Got {type(measure).__name__}: {measure!r}."
-            )
-        if self.measure_every is not None and measure is None:
-            raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "measure_every sets how often measure runs, so it needs a measure hook."
-            )
-        if measure is not None and not any(spec.kind == "running" for spec in self.metrics):
-            raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "measure samples running metrics, so declare at least one:\n"
-                "  metrics: [{name: cash_on_hand, kind: running, aggregate: final}]"
-            )
-        hindsight = self.hindsight
-        if hindsight is not None and not (
-            (callable(hindsight) and _accepts_episode(hindsight))
-            or (isinstance(hindsight, dict) and hindsight.get("python"))
-        ):
-            raise ValueError(
-                f"Cannot create DeterministicVerifier {self.name!r}.\n"
-                "hindsight must be a function that accepts one HindsightTrial, or a "
-                "'verify.py:efficiency' reference. Define it like:\n"
-                "  def efficiency(trial: HindsightTrial): yield trial.credit(...)\n"
-                f"Got {type(hindsight).__name__}: {hindsight!r}."
+                header + "measure_every sets how often measure runs, so it needs a measure hook."
             )
         return self
 
-    @field_serializer("check", "reward", "hindsight", "measure")
+    @field_serializer("run", "reward", "hindsight", "measure")
     def _serialize_hook(self, hook: Any) -> Any:
         if callable(hook):
             return self._callable_reference(hook)
         if isinstance(hook, tuple):
             return list(hook)
         return hook
-
-    def _hash_payload(self) -> dict[str, Any]:
-        payload = _legacy_runtime_keys(self.model_dump(mode="json"))
-        # A Verifier without a hook hashes as it did before that hook existed.
-        for hook in ("reward", "hindsight", "measure", "measure_every"):
-            if payload.get(hook) is None:
-                payload.pop(hook, None)
-        return _without_empty_metrics(payload)
 
     def _callable_reference(self, hook: Callable[..., Any]) -> dict[str, str]:
         """Name a callable hook and fingerprint the code behind it.
@@ -1088,22 +1125,22 @@ class DeterministicVerifier(Verifier):
         return reference
 
     @property
-    def scores(self) -> bool:
-        """Whether this Verifier produces a score: it has ``check``."""
-        return self.check is not None
+    def grades(self) -> bool:
+        """Whether this Verifier grades the finished episode: it has ``run``."""
+        return self.run is not None
 
     @property
     def command(self) -> tuple[str, ...]:
-        """``check`` as a command argv, if it is one."""
-        check = self.check
-        if isinstance(check, tuple) and check and all(isinstance(item, str) for item in check):
-            return check
+        """``run`` as a command argv, if it is one."""
+        run = self.run
+        if isinstance(run, tuple) and run and all(isinstance(item, str) for item in run):
+            return run
         return ()
 
     @property
-    def python_ref(self) -> str | None:
-        """``check`` as a ``file.py:function`` reference, if it is one."""
-        return _reference(self.check)
+    def run_ref(self) -> str | None:
+        """``run`` as a ``file.py:function`` reference, if it is one."""
+        return _reference(self.run)
 
     @property
     def reward_ref(self) -> str | None:
@@ -1116,24 +1153,24 @@ class DeterministicVerifier(Verifier):
         return _reference(self.measure)
 
     @property
-    def measure_fn(self) -> Callable[..., Any] | None:
-        """``measure`` as an in-process function, if it is one."""
-        return self.measure if callable(self.measure) else None
-
-    @property
     def hindsight_ref(self) -> str | None:
         """``hindsight`` as a ``file.py:function`` reference, if it is one."""
         return _reference(self.hindsight)
 
     @property
-    def check_fn(self) -> Callable[[Episode], Any] | None:
-        """``check`` as an in-process function, if it is one."""
-        return self.check if callable(self.check) else None
+    def run_fn(self) -> Callable[[Episode], Any] | None:
+        """``run`` as an in-process function, if it is one."""
+        return self.run if callable(self.run) else None
 
     @property
     def reward_fn(self) -> Callable[..., Any] | None:
         """``reward`` as an in-process function, if it is one."""
         return self.reward if callable(self.reward) else None
+
+    @property
+    def measure_fn(self) -> Callable[..., Any] | None:
+        """``measure`` as an in-process function, if it is one."""
+        return self.measure if callable(self.measure) else None
 
     @property
     def hindsight_fn(self) -> Callable[..., Any] | None:
@@ -1155,7 +1192,7 @@ class DeterministicVerifier(Verifier):
         self._source_digest = digest
 
     def invoke(self, episode: Episode) -> VerifierOutput:
-        """Run ``check`` in-process on the finished Episode.
+        """Run ``run`` in-process on the finished Episode.
 
         Returns:
             A validated VerifierOutput.
@@ -1164,25 +1201,56 @@ class DeterministicVerifier(Verifier):
             EvidenceMissing: When the result gives no evidence and the Verifier
                 requires it, as a hosted project would refuse it.
         """
-        fn = self.check_fn
+        fn = self.run_fn
         if fn is None:
             raise ValueError(
                 f"Verifier {self.name!r} cannot be invoked in-process.\n"
-                "Its check is a command or Python reference that has not been resolved."
+                "Its run is a command or Python reference that has not been resolved."
             )
         try:
             output = fn(episode)
         except Exception as exc:
-            raise ValueError(f"Verifier {self.name!r} check raised {described(exc)}") from exc
-        result = coerce_verifier_output(output, verifier_name=self.name, metrics=self.metric_specs)
+            raise ValueError(f"Verifier {self.name!r} run raised {described(exc)}") from exc
+        result = coerce_verifier_output(output, self)
         if self.evidence_required and not result.evidence:
             raise EvidenceMissing(
                 f"Verifier {self.name!r} returned no evidence, and it requires some.\n"
-                "Say what the score rests on, such as:\n"
-                "  return VerifierOutput(score=1.0, evidence=('total matches: 1140.00',))\n"
+                "Say what the values rest on, such as:\n"
+                "  return VerifierOutput(checks={'total_matches': True},"
+                " evidence=['total matches: 1140.00'])\n"
                 "or set evidence_required: false on the Verifier."
             )
         return result
+
+
+def _hook_reference(value: str, default: str) -> dict[str, str] | None:
+    """Read ``run`` as a Python reference when it is one.
+
+    Returns:
+        ``{"python": "file.py:function"}``, with ``default`` as the function for a
+        bare ``file.py``; ``None`` for a command.
+    """
+    if " " in value:
+        return None
+    file, separator, function = value.partition(":")
+    if not file.endswith(".py"):
+        return None
+    if not separator:
+        return {"python": f"{file}:{default}"}
+    return {"python": value} if function else None
+
+
+def _hook_shape(header: str, name: str, hook: Any, example: str) -> None:
+    if hook is None or isinstance(hook, tuple):
+        return
+    if (callable(hook) and _accepts_episode(hook)) or (
+        isinstance(hook, dict) and hook.get("python")
+    ):
+        return
+    raise ValueError(
+        header + f"{name} must be a function or a 'verify.py:function' reference. Define it "
+        f"like:\n  {example}\nGot {type(hook).__name__}: {hook!r}."
+    )
 
 
 class EvidenceMissing(ValueError):
@@ -1192,46 +1260,17 @@ class EvidenceMissing(ValueError):
 def hindsight_hooks(verifiers: Iterable[Any]) -> list[HindsightVerifier]:
     """The ``hindsight`` hooks of these Verifiers that can run in this process.
 
-    Accepts Verifiers or a Task's weighted Verifiers. A hook still named only by
-    reference, such as one pulled from a hosted project without its source, is
-    left out.
+    A hook still named only by reference, such as one pulled from a hosted
+    project without its source, is left out.
 
     Returns:
         One runner per hook, recording under the Verifier's name and version.
     """
-    hooks: list[HindsightVerifier] = []
-    for item in verifiers:
-        verifier = getattr(item, "verifier", item)
-        if isinstance(verifier, DeterministicVerifier) and verifier.hindsight_fn is not None:
-            hooks.append(
-                HindsightVerifier(
-                    verifier.hindsight_fn, name=verifier.name, version=verifier.version
-                )
-            )
-    return hooks
-
-
-def _without_empty_metrics(payload: dict[str, Any]) -> dict[str, Any]:
-    # A Verifier with no metrics hashes as it did before metrics existed, and a
-    # metric with no gate or target as it did before those fields existed.
-    if not payload.get("metrics"):
-        payload.pop("metrics", None)
-        return payload
-    metrics = []
-    for item in payload["metrics"]:
-        item = dict(item)
-        if not item.get("gate"):
-            item.pop("gate", None)
-        if item.get("target") is None:
-            item.pop("target", None)
-        metrics.append(item)
-    payload["metrics"] = metrics
-    return payload
-
-
-def _looks_like_reference(value: str) -> bool:
-    file, separator, function = value.partition(":")
-    return bool(separator and file.endswith(".py") and function and " " not in value)
+    return [
+        HindsightVerifier(verifier.hindsight_fn, name=verifier.name, version=verifier.version)
+        for verifier in verifiers
+        if isinstance(verifier, CodeVerifier) and verifier.hindsight_fn is not None
+    ]
 
 
 def _reference(hook: Any) -> str | None:
@@ -1241,95 +1280,160 @@ def _reference(hook: Any) -> str | None:
     return None
 
 
-class AgentVerifier(Verifier):
-    """Model-judge verifier with its own runtime and connectivity policy."""
+LOOKS_AT = ("answer", "expected", "observation", "state", "trajectory", "workspace", "task")
+"""What a judge may be shown. ``state.PATH`` narrows to part of the final State and
+``workspace/GLOB`` to some files."""
 
-    kind: Literal["agent"] = "agent"
+
+class JudgeVerifier(Verifier):
+    """A model that answers each check as one question about the episode.
+
+    Each check is a ``pass_fail`` question or a ``scale`` with ``levels``
+    describing its anchors; the judge answers all of them, with evidence.
+    ``looks_at`` names what it is shown: ``answer``, ``state`` (or
+    ``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,
+    ``observation``, ``task``, and ``expected``, the Task's answer key, which
+    it sees only when listed. Left empty, it sees everything but ``expected``.
+
+    A judge starts uncalibrated: grade some of its Trials yourself in
+    ``plural trial review`` to measure how often it agrees with you.
+    """
+
+    type: Literal["judge"] = "judge"
     model: str = Field(min_length=1)
-    instructions: str = Field(min_length=1)
-    provider: str | None = None
-    fallback_models: tuple[str, ...] = ()
-    criteria: tuple[RubricCriterion, ...] = Field(min_length=1)
+    instructions: str = ""
+    looks_at: tuple[str, ...] = ()
     runtime: VerifierRuntime = Field(default_factory=VerifierRuntime)
 
     @model_validator(mode="after")
-    def _catalog_model(self, info: ValidationInfo) -> AgentVerifier:
+    def _judge(self, info: ValidationInfo) -> JudgeVerifier:
+        if not self.checks:
+            raise ValueError(
+                f"Judge {self.name!r} needs checks: each is one question it answers, such as\n"
+                "  checks: [{name: polite, pass_fail: true, description: Is the reply polite?}]"
+            )
+        numbers = [check.name for check in self.checks if check.kind == "number"]
+        if numbers:
+            raise ValueError(
+                f"Judge {self.name!r}: {', '.join(numbers)} "
+                f"{'is a number' if len(numbers) == 1 else 'are numbers'}. A judge answers "
+                "pass_fail and scale questions; measure numbers with a code Verifier."
+            )
+        unknown = [
+            item for item in self.looks_at if item.split(".")[0].split("/")[0] not in LOOKS_AT
+        ]
+        if unknown:
+            raise ValueError(
+                f"Judge {self.name!r}: looks_at {', '.join(map(repr, unknown))} is not one of "
+                f"{', '.join(LOOKS_AT)}, state.PATH, or workspace/GLOB."
+            )
         context = info.context if isinstance(info.context, dict) else {}
         catalog = context.get("catalog") or _bundled_catalog()
         if not isinstance(catalog, ModelCatalog):
             raise TypeError("catalog validation context must be a ModelCatalog")
-        selected = catalog.get(self.model)
-        if selected is None:
+        if catalog.get(self.model) is None:
             nearby = catalog.suggest(self.model) if hasattr(catalog, "suggest") else []
             hint = f" Did you mean {', '.join(nearby)}?" if nearby else ""
             raise ValueError(
                 f"Verifier {self.name!r}: unknown model {self.model!r}.{hint} "
                 "`plural model list` shows every model id."
             )
-        if self.provider is not None and self.provider not in selected.host_providers():
-            raise ValueError(
-                f"Cannot create AgentVerifier {self.name!r}.\n"
-                f"provider {self.provider!r} is not a catalog endpoint for model {self.model!r}."
-            )
-        unknown = [model for model in self.fallback_models if catalog.get(model) is None]
-        if unknown:
-            raise ValueError(
-                f"Cannot create AgentVerifier {self.name!r}.\n"
-                "unknown fallback models: " + ", ".join(repr(model) for model in unknown)
-            )
         return self
 
     @classmethod
-    def from_catalog(cls, catalog: ModelCatalog, **fields: Any) -> AgentVerifier:
-        """Create a model judge against an explicit effective catalog.
+    def from_catalog(cls, catalog: ModelCatalog, **fields: Any) -> JudgeVerifier:
+        """Create a judge against an explicit effective catalog.
 
         Returns:
-            A validated AgentVerifier without global registration.
+            A validated JudgeVerifier.
         """
         return cls.model_validate(fields, context={"catalog": catalog})
 
-    @property
-    def routing(self) -> RoutingSpec:
-        """Internal routing representation used by the judge harness."""
-        return RoutingSpec(provider=self.provider, fallback_models=self.fallback_models)
+    def sees(self, part: str) -> bool:
+        """Whether the judge is shown one part of the episode, such as ``expected``.
+
+        Returns:
+            True when ``looks_at`` lists it, or, with no ``looks_at``, for anything
+            but ``expected``.
+        """
+        if not self.looks_at:
+            return part != "expected"
+        return any(item.split(".")[0].split("/")[0] == part for item in self.looks_at)
 
 
 class HumanVerifier(Verifier):
-    """Human review verifier."""
+    """A person grades the checks as a form, in ``plural trial review``."""
 
-    kind: Literal["human"] = "human"
-    criteria: tuple[RubricCriterion, ...] = Field(min_length=1)
+    type: Literal["human"] = "human"
     instructions: str = ""
+
+    @model_validator(mode="after")
+    def _human(self) -> HumanVerifier:
+        if not self.checks:
+            raise ValueError(
+                f"Human Verifier {self.name!r} needs checks: the form a reviewer fills in."
+            )
+        timed = [check.name for check in self.checks if check.over_time is not None]
+        if timed:
+            raise ValueError(
+                f"Human Verifier {self.name!r}: {', '.join(timed)} can't be measured over time "
+                "by a person; use a code Verifier's measure hook."
+            )
+        return self
+
+
+def refuse_removed_keys(payload: Mapping[str, Any]) -> None:
+    """Refuse a Verifier written in the shape before checks.
+
+    Raises:
+        ValueError: Naming the first removed key and what replaces it.
+    """
+    name = payload.get("name")
+    _refuse_old_keys(payload, _OLD_VERIFIER_KEYS, f"Verifier {name!r}:" if name else "Verifier:")
+
+
+def _verifier_type(value: Any) -> Any:
+    if isinstance(value, Mapping) and "type" not in value:
+        refuse_removed_keys(value)
+    return value
 
 
 VerifierDefinition = Annotated[
-    DeterministicVerifier | AgentVerifier | HumanVerifier,
-    Field(discriminator="kind"),
+    CodeVerifier | JudgeVerifier | HumanVerifier,
+    Field(discriminator="type"),
+    BeforeValidator(_verifier_type),
 ]
 
 
-class WeightedVerifier(FrozenModel):
-    """One pinned Verifier revision and aggregate weight."""
-
-    verifier: VerifierDefinition
-    weight: float = Field(default=1, gt=0)
-
-
 __getattr__ = module_getattr(
-    "plural.verifiers", {"total_reward": "a Verifier's own check; rewards never become a score"}
+    "plural.verifiers",
+    {
+        "DeterministicVerifier": "plural.CodeVerifier",
+        "AgentVerifier": "plural.JudgeVerifier",
+        "RubricCriterion": "plural.Check",
+        "WeightedVerifier": (
+            "a plain Verifier: weights were removed, and Plural computes the score from checks"
+        ),
+        "rubric_score": "Verifier.score",
+        "resolve_metrics": "plural.verifiers.resolve_checks",
+        "total_reward": "a Verifier's own run; rewards never become a score",
+    },
 )
 
 __all__ = [
     "EPISODE_WORKSPACE",
+    "LOOKS_AT",
+    "refuse_removed_keys",
     "VERIFIER_INPUT",
-    "AgentVerifier",
     "AppSnapshot",
-    "DeterministicVerifier",
+    "Check",
+    "CheckValue",
+    "CodeVerifier",
     "Episode",
     "EpisodeUsage",
     "EvidenceMissing",
     "HumanVerifier",
-    "RubricCriterion",
+    "JudgeVerifier",
     "Step",
     "StepTask",
     "StopReason",
@@ -1337,10 +1441,8 @@ __all__ = [
     "VerifierDefinition",
     "VerifierOutput",
     "VerifierRuntime",
-    "WeightedVerifier",
     "coerce_verifier_output",
-    "criterion_metric",
-    "criterion_metric_names",
-    "criterion_metrics",
-    "resolve_metrics",
+    "resolve_checks",
+    "score_of",
+    "scored_values",
 ]

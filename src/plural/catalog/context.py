@@ -13,7 +13,6 @@ from plural.catalog.models import ModelCatalog, ModelSpec
 
 if TYPE_CHECKING:
     from plural.agents import Agent
-    from plural.verifiers import AgentVerifier
 
 
 class CatalogContext:
@@ -54,16 +53,6 @@ class CatalogContext:
         from plural.agents import Agent
 
         return Agent.from_catalog(self.catalog, **fields)
-
-    def agent_verifier(self, **fields: Any) -> AgentVerifier:
-        """Create an AgentVerifier against this effective catalog.
-
-        Returns:
-            A validated AgentVerifier.
-        """
-        from plural.verifiers import AgentVerifier
-
-        return AgentVerifier.from_catalog(self.catalog, **fields)
 
 
 __all__ = ["CatalogContext"]

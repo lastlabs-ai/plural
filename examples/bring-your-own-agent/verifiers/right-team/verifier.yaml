@@ -1,5 +1,9 @@
 # Verifier: the agent's answer against the Task's answer key.
 name: right-team
-kind: deterministic
-check: verify.py:check
-weight: 1
+type: code
+run: verify.py
+checks:
+  - name: right_team
+    pass_fail: true
+    gate: true
+    description: The agent named the team the answer key expects.

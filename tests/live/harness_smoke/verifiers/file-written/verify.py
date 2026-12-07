@@ -12,8 +12,7 @@ def check(episode: Episode) -> VerifierOutput:
     found = episode.workspace.list(f"**/{name}") if episode.workspace.available else []
     written = any(episode.workspace.read(path).strip() == text for path in found)
     return VerifierOutput(
-        score=float(written),
-        metrics={"file_written": float(written)},
+        checks={"file_written": written},
         evidence=[f"{name} found at {', '.join(found) or 'no path'}"],
         feedback=f"{name} {'holds' if written else 'is missing or does not hold'} {text}",
     )

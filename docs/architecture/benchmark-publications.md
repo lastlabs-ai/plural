@@ -91,7 +91,7 @@ The manifest carries only public routing metadata:
 - provenance, evaluation dates, lineage, license, and correction status.
 
 It never carries private evaluation material: a Task's initial State and reset
-options, Verifier definitions, rubrics, and expected outputs, resource contents,
+options, Verifier definitions and their checks, and expected outputs, resource contents,
 secrets, or trace contents. Task instructions and Verifier findings on example
 attempts are included only when the publisher chooses, after a preview that
 lists what stays private. The manifest states this boundary in its `boundary`

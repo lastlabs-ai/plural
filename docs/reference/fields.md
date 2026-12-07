@@ -22,8 +22,8 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [Environment](#environment)
 - [Harness](#harness)
 - [Task](#task)
-- [DeterministicVerifier](#deterministicverifier)
-- [AgentVerifier](#agentverifier)
+- [CodeVerifier](#codeverifier)
+- [JudgeVerifier](#judgeverifier)
 - [HumanVerifier](#humanverifier)
 - [Agent](#agent)
 - [Benchmark](#benchmark)
@@ -33,6 +33,7 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [AppDefinition](#appdefinition)
 - [BenchmarkCategory](#benchmarkcategory)
 - [BenchmarkScoring](#benchmarkscoring)
+- [Check](#check)
 - [Checkpoint](#checkpoint)
 - [CheckpointWorkspace](#checkpointworkspace)
 - [Clock](#clock)
@@ -51,11 +52,9 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [HarnessPolicy](#harnesspolicy)
 - [HarnessTool](#harnesstool)
 - [Horizon](#horizon)
-- [MetricSpec](#metricspec)
 - [NetworkMode](#networkmode)
 - [Party](#party)
 - [ResourceRequirements](#resourcerequirements)
-- [RubricCriterion](#rubriccriterion)
 - [RuntimePackages](#runtimepackages)
 - [RuntimeVariable](#runtimevariable)
 - [SandboxCapability](#sandboxcapability)
@@ -106,7 +105,7 @@ One versioned unit of work in a Python-authored Environment.
 - **`info`** — `JSON value`; optional. Default: `null`.
 - **`metadata`** — `object`; optional.
 - **`environment`** — `JSON value`; required.
-- **`verifiers`** — `array of DeterministicVerifier | AgentVerifier | HumanVerifier`; required. Constraints: `{"minItems": 1}`.
+- **`verifiers`** — `array of CodeVerifier | JudgeVerifier | HumanVerifier`; optional. Default: `[]`.
 - **`resources`** — `array of Resource`; optional. Default: `[]`.
 - **`initial_state`** — `object`; optional.
 - **`seat_instructions`** — `object`; optional.
@@ -117,20 +116,17 @@ One versioned unit of work in a Python-authored Environment.
 - **`checkpoint`** — `Checkpoint | null`; optional. Default: `null`.
 - **`checkpoint_bundle`** — `string | null`; optional. Default: `null`.
 
-## DeterministicVerifier
+## CodeVerifier
 
-Code that verifies an episode: it scores the end, rewards actions, or both.
+A program that grades an episode: ``run`` returns a value for each check.
 
 - **`name`** — `string`; required. Constraints: `{"minLength": 1}`.
 - **`version`** — `string`; optional. Default: `"0.1.0"`.
-- **`info`** — `JSON value`; optional. Default: `null`.
-- **`criteria`** — `array of RubricCriterion`; optional. Default: `[]`.
-- **`weight`** — `number`; optional. Default: `1`. Constraints: `{"exclusiveMinimum": 0}`.
+- **`checks`** — `array of Check`; optional. Default: `[]`.
 - **`metadata`** — `object`; optional.
 - **`secrets`** — `array of Secret`; optional. Default: `[]`.
-- **`metrics`** — `array of MetricSpec`; optional. Default: `[]`.
-- **`kind`** — `"deterministic"`; optional. Default: `"deterministic"`.
-- **`check`** — `JSON value`; optional. Default: `null`.
+- **`type`** — `"code"`; optional. Default: `"code"`.
+- **`run`** — `JSON value`; optional. Default: `null`.
 - **`reward`** — `JSON value`; optional. Default: `null`.
 - **`hindsight`** — `JSON value`; optional. Default: `null`.
 - **`measure`** — `JSON value`; optional. Default: `null`.
@@ -139,38 +135,31 @@ Code that verifies an episode: it scores the end, rewards actions, or both.
 - **`result_path`** — `string`; optional. Default: `"verifier-result.json"`.
 - **`evidence_required`** — `boolean`; optional. Default: `true`.
 
-## AgentVerifier
+## JudgeVerifier
 
-Model-judge verifier with its own runtime and connectivity policy.
+A model that answers each check as one question about the episode.
 
 - **`name`** — `string`; required. Constraints: `{"minLength": 1}`.
 - **`version`** — `string`; optional. Default: `"0.1.0"`.
-- **`info`** — `JSON value`; optional. Default: `null`.
-- **`criteria`** — `array of RubricCriterion`; required. Constraints: `{"minItems": 1}`.
-- **`weight`** — `number`; optional. Default: `1`. Constraints: `{"exclusiveMinimum": 0}`.
+- **`checks`** — `array of Check`; optional. Default: `[]`.
 - **`metadata`** — `object`; optional.
 - **`secrets`** — `array of Secret`; optional. Default: `[]`.
-- **`metrics`** — `array of MetricSpec`; optional. Default: `[]`.
-- **`kind`** — `"agent"`; optional. Default: `"agent"`.
+- **`type`** — `"judge"`; optional. Default: `"judge"`.
 - **`model`** — `string`; required. Constraints: `{"minLength": 1}`.
-- **`instructions`** — `string`; required. Constraints: `{"minLength": 1}`.
-- **`provider`** — `string | null`; optional. Default: `null`.
-- **`fallback_models`** — `array of string`; optional. Default: `[]`.
+- **`instructions`** — `string`; optional. Default: `""`.
+- **`looks_at`** — `array of string`; optional. Default: `[]`.
 - **`runtime`** — `VerifierRuntime`; optional.
 
 ## HumanVerifier
 
-Human review verifier.
+A person grades the checks as a form, in ``plural trial review``.
 
 - **`name`** — `string`; required. Constraints: `{"minLength": 1}`.
 - **`version`** — `string`; optional. Default: `"0.1.0"`.
-- **`info`** — `JSON value`; optional. Default: `null`.
-- **`criteria`** — `array of RubricCriterion`; required. Constraints: `{"minItems": 1}`.
-- **`weight`** — `number`; optional. Default: `1`. Constraints: `{"exclusiveMinimum": 0}`.
+- **`checks`** — `array of Check`; optional. Default: `[]`.
 - **`metadata`** — `object`; optional.
 - **`secrets`** — `array of Secret`; optional. Default: `[]`.
-- **`metrics`** — `array of MetricSpec`; optional. Default: `[]`.
-- **`kind`** — `"human"`; optional. Default: `"human"`.
+- **`type`** — `"human"`; optional. Default: `"human"`.
 - **`instructions`** — `string`; optional. Default: `""`.
 
 ## Agent
@@ -217,6 +206,7 @@ A semantic version that pins an ordered set of Tasks.
 - **`title`** — `string | null`; optional. Default: `null`. Display name in the hosted project. Defaults to name.
 - **`version`** — `string`; required.
 - **`tasks`** — `array of Task`; required. Constraints: `{"minItems": 1}`.
+- **`verifiers`** — `array of CodeVerifier | JudgeVerifier | HumanVerifier`; optional. Default: `[]`.
 - **`primary_metric`** — `string`; optional. Default: `"score"`.
 - **`description`** — `string`; optional. Default: `""`.
 - **`metadata`** — `object`; optional.
@@ -296,6 +286,23 @@ How a release turns attempts into one score per configuration.
 - **`harness_timeout`** — `"infrastructure_error" | "agent_failure"`; optional. Default: `"infrastructure_error"`.
 - **`min_tasks_for_interval`** — `integer`; optional. Default: `5`. Constraints: `{"minimum": 2}`.
 - **`integrity`** — `"report" | "exclude_critical" | "zero_critical"`; optional. Default: `"report"`.
+
+## Check
+
+One thing a Verifier grades: a pass/fail question, a scale, or a number.
+
+- **`name`** — `string`; required. Constraints: `{"maxLength": 64, "minLength": 1}`.
+- **`description`** — `string`; optional. Default: `""`.
+- **`pass_fail`** — `boolean`; optional. Default: `false`.
+- **`scale`** — `array of JSON value | null`; optional. Default: `null`.
+- **`levels`** — `object`; optional.
+- **`number`** — `string | boolean | null`; optional. Default: `null`.
+- **`gate`** — `boolean`; optional. Default: `false`.
+- **`target`** — `string | null`; optional. Default: `null`.
+- **`direction`** — `"higher" | "lower"`; optional. Default: `"higher"`.
+- **`over_time`** — `"final" | "mean" | "min" | "max" | "auc" | "time_to" | null`; optional. Default: `null`.
+- **`threshold`** — `number | null`; optional. Default: `null`.
+- **`seat_aggregate`** — `"mean" | "sum" | "min" | "max" | null`; optional. Default: `null`.
 
 ## Checkpoint
 
@@ -518,22 +525,6 @@ When an autonomous episode ends: after ``sim_time`` clock units, or ``max_steps`
 - **`sim_time`** — `number | null`; optional. Default: `null`.
 - **`max_steps`** — `integer | null`; optional. Default: `null`.
 
-## MetricSpec
-
-One metric a Verifier declares: what it measures and which way is better.
-
-- **`name`** — `string`; required. Constraints: `{"maxLength": 64, "minLength": 1}`.
-- **`kind`** — `"binary" | "score" | "number" | "rating" | "running"`; optional. Default: `"score"`.
-- **`unit`** — `string | null`; optional. Default: `null`.
-- **`direction`** — `"higher" | "lower"`; optional. Default: `"higher"`.
-- **`range`** — `array of JSON value | null`; optional. Default: `null`.
-- **`aggregate`** — `"final" | "mean" | "min" | "max" | "auc" | "time_to" | null`; optional. Default: `null`.
-- **`threshold`** — `number | null`; optional. Default: `null`.
-- **`gate`** — `boolean`; optional. Default: `false`.
-- **`target`** — `string | null`; optional. Default: `null`.
-- **`description`** — `string`; optional. Default: `""`.
-- **`seat_aggregate`** — `"mean" | "sum" | "min" | "max" | null`; optional. Default: `null`.
-
 ## NetworkMode
 
 Requested sandbox network policy.
@@ -558,16 +549,6 @@ Optional compute limits.
 - **`pids`** — `integer | null`; optional. Default: `null`.
 - **`disk_mb`** — `integer | null`; optional. Default: `null`.
 - **`storage_mb`** — `integer | null`; optional. Default: `null`.
-
-## RubricCriterion
-
-One Agent or Human rubric criterion.
-
-- **`name`** — `string`; required. Constraints: `{"minLength": 1}`.
-- **`description`** — `string`; required. Constraints: `{"minLength": 1}`.
-- **`weight`** — `number`; optional. Default: `1`. Constraints: `{"exclusiveMinimum": 0}`.
-- **`min_score`** — `number`; optional. Default: `0`.
-- **`max_score`** — `number`; optional. Default: `1`.
 
 ## RuntimePackages
 

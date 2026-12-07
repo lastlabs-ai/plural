@@ -7,7 +7,8 @@ from pydantic import ValidationError
 
 from plural import (
     App,
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Environment,
     Episode,
     Runtime,
@@ -25,7 +26,11 @@ from plural.verifiers import AppSnapshot, VerifierRuntime
 
 
 def solved(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=float(bool(episode.observation.get("solved"))))
+    return VerifierOutput(checks={"solved": bool(episode.observation.get("solved"))})
+
+
+def solved_verifier() -> CodeVerifier:
+    return CodeVerifier(name="solved", run=solved, checks=(Check(name="solved", pass_fail=True),))
 
 
 def _environment(state_schema: dict[str, Any], *, name: str = "wordle") -> EnvironmentDefinition:
@@ -57,7 +62,7 @@ def test_task_bind_accepts_an_app_environment_without_package_call() -> None:
         name="easy-01",
         instructions="Play.",
         environment=environment,
-        verifiers=[DeterministicVerifier(name="solved", check=solved)],
+        verifiers=[solved_verifier()],
     )
     definition = environment.definition()
     assert environment.source is not None
@@ -103,10 +108,10 @@ def test_default_verifier_runtime_uses_the_task_environment() -> None:
 
 
 def test_verifier_rejects_non_callable_final() -> None:
-    with pytest.raises(ValidationError, match="Cannot create DeterministicVerifier") as exc:
-        DeterministicVerifier(name="solved", check=123)
+    with pytest.raises(ValidationError, match="Cannot create CodeVerifier") as exc:
+        CodeVerifier(name="solved", run=123, checks=(Check(name="solved", pass_fail=True),))
     message = str(exc.value)
-    assert "function that accepts the finished Episode" in message
+    assert "run must be a function" in message
     assert "Got int" in message
 
 
@@ -167,7 +172,7 @@ def test_task_bind_rejects_unknown_initial_state() -> None:
             name="ticket-1",
             instructions="Triage.",
             environment=environment,
-            verifiers=[DeterministicVerifier(name="solved", check=solved)],
+            verifiers=[solved_verifier()],
             initial_state={"answer": "billing"},
         )
     assert "does not define: 'answer'" in str(exc.value)
@@ -180,8 +185,8 @@ def test_task_refuses_two_verifiers_with_one_name() -> None:
             instructions="Solve.",
             environment=Environment(name="wordle", runtime=Runtime.docker()),
             verifiers=[
-                DeterministicVerifier(name="solved", check=solved),
-                DeterministicVerifier(name="solved", check=solved),
+                solved_verifier(),
+                solved_verifier(),
             ],
         )
 
@@ -191,7 +196,7 @@ def test_function_verifier_binds_to_an_environment_without_apps() -> None:
         name="easy-01",
         instructions="Solve.",
         environment=Environment(name="wordle", runtime=Runtime.docker()),
-        verifiers=[DeterministicVerifier(name="solved", check=solved)],
+        verifiers=[solved_verifier()],
     )
     assert task.verifiers[0].name == "solved"
-    assert task.verifiers[0].check_fn is solved
+    assert task.verifiers[0].run_fn is solved

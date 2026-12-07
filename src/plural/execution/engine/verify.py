@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import functools
 import json
 from collections.abc import Callable, Mapping, Sequence
@@ -64,20 +65,18 @@ from plural.tasks import TaskDefinition
 from plural.verifiers import (
     EPISODE_WORKSPACE,
     VERIFIER_INPUT,
-    AgentVerifier,
-    DeterministicVerifier,
+    CodeVerifier,
     Episode,
     EpisodeUsage,
     EpisodeWorkspace,
     EvidenceMissing,
     HumanVerifier,
+    JudgeVerifier,
     VerifierDefinition,
     VerifierOutput,
     VerifierRuntime,
-    criterion_metrics,
     hindsight_hooks,
-    resolve_metrics,
-    rubric_score,
+    resolve_checks,
 )
 
 if TYPE_CHECKING:
@@ -229,22 +228,21 @@ async def _run_verifiers(
     results: list[VerifierResult] = []
     stdout = bytearray()
     stderr = bytearray()
-    for binding in self.task.verifiers:
-        verifier = binding.verifier
+    for verifier in self.task.verifiers:
         began = datetime.now(timezone.utc)
         if isinstance(verifier, HumanVerifier):
             results.append(
                 VerifierResult(
                     verifier_name=verifier.name,
                     verifier_digest=verifier.content_hash,
-                    kind="human",
+                    type="human",
                     status="awaiting_review",
                 )
             )
             continue
-        if not verifier.scores:
+        if not verifier.grades:
             continue
-        if isinstance(verifier, DeterministicVerifier) and verifier.check_fn is not None:
+        if isinstance(verifier, CodeVerifier) and verifier.run_fn is not None:
             episode = self._episode(
                 artifacts,
                 observation=observation,
@@ -261,29 +259,18 @@ async def _run_verifiers(
                 raise ExecutionFailure(ErrorCode.VERIFIER_FAILED, str(exc)) from exc
             self._check_seats(verifier.name, parsed.seats)
             results.append(
-                VerifierResult(
-                    verifier_name=verifier.name,
-                    verifier_digest=verifier.content_hash,
-                    kind="deterministic",
-                    status="succeeded",
-                    score=parsed.score,
-                    scores=parsed.scores,
-                    metrics=parsed.metrics,
-                    evidence=parsed.evidence,
-                    feedback=parsed.feedback,
-                    seats=parsed.seats,
-                    started_at=began,
-                    completed_at=datetime.now(timezone.utc),
+                graded(verifier, parsed, self.seat_names).model_copy(
+                    update={"started_at": began, "completed_at": datetime.now(timezone.utc)}
                 )
             )
             continue
-        if isinstance(verifier, AgentVerifier):
+        if isinstance(verifier, JudgeVerifier):
             command: tuple[str, ...] = (
                 "python",
                 "-c",
-                _AGENT_VERIFIER_SCRIPT,
+                _JUDGE_SCRIPT,
             )
-            result_path = "agent-verifier-result.json"
+            result_path = JUDGE_RESULT
             evidence_required = True
         else:
             command = verifier.command
@@ -292,7 +279,6 @@ async def _run_verifiers(
         result, out, err = await self._run_score_command(
             name=verifier.name,
             digest=verifier.content_hash,
-            kind=verifier.kind,
             command=command,
             runtime=verifier.runtime,
             result_path=result_path,
@@ -313,7 +299,39 @@ async def _run_verifiers(
     return tuple(results), bytes(stdout), bytes(stderr)
 
 
-def _check_seats(self: TrialRunner, verifier: str, scored: Mapping[str, float]) -> None:
+def graded(
+    verifier: VerifierDefinition, output: VerifierOutput, seats: Sequence[str] = ()
+) -> VerifierResult:
+    """A Verifier's result: its checks, and the score Plural computes from them.
+
+    Returns:
+        A succeeded VerifierResult.
+    """
+    seat_scores = {
+        seat: verifier.score({**output.checks, **output.seats.get(seat, {})})
+        for seat in seats
+        if seat in output.seats
+    }
+    return VerifierResult(
+        verifier_name=verifier.name,
+        verifier_digest=verifier.content_hash,
+        type=verifier.type,
+        status="succeeded",
+        score=verifier.score(output.checks),
+        checks={
+            key: None if value is None else float(value) for key, value in output.checks.items()
+        },
+        evidence=output.evidence,
+        feedback=output.feedback,
+        seats={
+            seat: {key: None if value is None else float(value) for key, value in values.items()}
+            for seat, values in output.seats.items()
+        },
+        seat_scores=seat_scores,
+    )
+
+
+def _check_seats(self: TrialRunner, verifier: str, scored: Mapping[str, Any]) -> None:
     unknown = unknown_seats(self.seat_names, scored)
     if unknown:
         raise ExecutionFailure(
@@ -390,7 +408,6 @@ async def _run_score_command(
     *,
     name: str,
     digest: str,
-    kind: str,
     command: tuple[str, ...],
     runtime: VerifierRuntime,
     result_path: str,
@@ -436,22 +453,16 @@ async def _run_score_command(
                 "state": episode.state,
             },
         }
-        if isinstance(verifier, AgentVerifier):
-            payload["agent_verifier"] = verifier.model_dump(mode="json")
-            payload["judge_input"] = {
-                "task": self.task.public_payload,
-                "trace_id": trace_id,
-                "episode": payload["episode"],
-                "environment_view": payload["environment_view"],
-                "final": _final_evidence(artifacts),
-                "requested_artifacts": _bounded_artifact_evidence(
-                    artifacts,
-                    tuple(item.path for item in artifacts),
-                ),
-                "workspace": _bounded_artifact_evidence(
-                    workspace_files, tuple(item.path for item in workspace_files)
-                ),
-            }
+        if isinstance(verifier, JudgeVerifier):
+            payload["judge"] = verifier.model_dump(mode="json")
+            payload["judge_input"] = judge_input(
+                verifier,
+                episode,
+                task=self.task.public_payload,
+                expected=self.task.expected,
+                artifacts=artifacts,
+                workspace_files=workspace_files,
+            )
         uploads = [
             FileUpload(path=VERIFIER_INPUT, data=json.dumps(payload).encode()),
             *(FileUpload(path=f"artifacts/{item.path}", data=item.data) for item in artifacts),
@@ -496,16 +507,11 @@ async def _run_score_command(
             raise ExecutionFailure(
                 ErrorCode.EVIDENCE_MISSING, f"Verifier {name!r} result is missing"
             )
+        if verifier is None:
+            raise ExecutionFailure(ErrorCode.VERIFIER_FAILED, f"Verifier {name!r} is unknown")
         try:
             output = VerifierOutput.model_validate_json(files[0].data).validated_finite()
-            if isinstance(verifier, AgentVerifier):
-                judged = rubric_score(verifier.criteria, output.scores)
-                rated = criterion_metrics(verifier, output.scores)
-                output = output.model_copy(
-                    update={"score": judged, "metrics": {**rated, **output.metrics}}
-                )
-            elif verifier is not None:
-                output = resolve_metrics(output, verifier.metric_specs, verifier_name=verifier.name)
+            output = resolve_checks(output, verifier)
         except ValueError as exc:
             raise ExecutionFailure(ErrorCode.VERIFIER_FAILED, f"Verifier {name!r}: {exc}") from exc
         self._check_seats(name, output.seats)
@@ -513,22 +519,7 @@ async def _run_score_command(
             raise ExecutionFailure(
                 ErrorCode.EVIDENCE_MISSING, f"Verifier {name!r} evidence is required"
             )
-        return (
-            VerifierResult(
-                verifier_name=name,
-                verifier_digest=digest,
-                kind=kind,  # type: ignore[arg-type]
-                status="succeeded",
-                score=output.score,
-                scores=output.scores,
-                metrics=output.metrics,
-                evidence=output.evidence,
-                feedback=output.feedback,
-                seats=output.seats,
-            ),
-            verifier_stdout,
-            verifier_stderr,
-        )
+        return graded(verifier, output, self.seat_names), verifier_stdout, verifier_stderr
     finally:
         self._active.pop((provider.name, handle.sandbox_id), None)
         await provider.destroy(handle)
@@ -537,7 +528,7 @@ async def _run_score_command(
 def _verifier_env(self: TrialRunner, verifier: VerifierDefinition | None) -> dict[str, str]:
     declared = {item.name for item in verifier.secrets} if verifier is not None else set()
     values = {name: self.environ[name] for name in declared if self.environ.get(name)}
-    if isinstance(verifier, AgentVerifier):
+    if isinstance(verifier, JudgeVerifier):
         names = ("PLURAL_GATEWAY_URL", "PLURAL_API_KEY", "PLURAL_PROJECT_ID")
         values.update({name: self.environ[name] for name in names if self.environ.get(name)})
     return values
@@ -556,11 +547,11 @@ def submit_review(
     self: JobRunner,
     trial_id: str,
     verifier_name: str,
-    scores: Mapping[str, float],
+    checks: Mapping[str, Any],
     *,
     feedback: str = "",
 ) -> JobResult:
-    """Resolve one pending Human Verifier and recompute deterministic aggregates.
+    """Fill in one pending Human Verifier's checks and recompute the Trial's score.
 
     Returns:
         Updated durable Job result.
@@ -575,31 +566,26 @@ def submit_review(
     if trial_spec is None:
         raise ValueError(f"Trial {trial_id!r} is not part of this Job")
     task = next(item for item in self.spec.tasks if item.content_hash == trial_spec.task_digest)
-    binding = next(
+    verifier = next(
         (
             item
             for item in task.verifiers
-            if item.verifier.name == verifier_name and isinstance(item.verifier, HumanVerifier)
+            if item.name == verifier_name and isinstance(item, HumanVerifier)
         ),
         None,
     )
-    if binding is None or not isinstance(binding.verifier, HumanVerifier):
+    if verifier is None:
         raise ValueError(f"pending Human Verifier {verifier_name!r} was not found")
     try:
-        review_score = rubric_score(binding.verifier.rubric, scores)
+        output = resolve_checks(
+            VerifierOutput(checks=dict(checks), feedback=feedback).validated_finite(), verifier
+        )
     except ValueError as exc:
         raise ValueError(f"review {exc}") from exc
+    reviewed = graded(verifier, output)
     source = next(item for item in aggregate.trials if item.receipt.trial_id == trial_id)
     replacements = tuple(
-        VerifierResult(
-            verifier_name=item.verifier_name,
-            verifier_digest=item.verifier_digest,
-            kind="human",
-            status="succeeded",
-            score=review_score,
-            scores={str(key): float(value) for key, value in scores.items()},
-            feedback=feedback,
-        )
+        reviewed
         if item.verifier_name == verifier_name and item.status == "awaiting_review"
         else item
         for item in source.verifier_results
@@ -637,9 +623,9 @@ def submit_review(
         trial_spec,
         verifier_name,
         {
-            "scores": dict(scores),
+            "checks": dict(reviewed.checks),
             "feedback": feedback,
-            "score": review_score,
+            "score": reviewed.score,
         },
         updated_trial,
     )
@@ -651,7 +637,7 @@ def submit_review(
         "succeeded" if not still_pending else "awaiting_review",
         updated_trial.status,
         trial_id=trial_id,
-        data={"verifier": verifier_name, "score": review_score},
+        data={"verifier": verifier_name, "score": reviewed.score},
     )
     return updated
 
@@ -695,38 +681,117 @@ def _review_hindsight(
             )
 
 
-_AGENT_VERIFIER_SCRIPT = r"""
-import json, math, os, urllib.error, urllib.request
+JUDGE_RESULT = "judge-result.json"
+
+
+def judge_input(
+    judge: JudgeVerifier,
+    episode: Episode,
+    *,
+    task: Mapping[str, Any],
+    expected: Any,
+    artifacts: Sequence[DownloadedFile],
+    workspace_files: Sequence[DownloadedFile],
+) -> dict[str, Any]:
+    """What a judge is shown: the parts of the episode its ``looks_at`` names.
+
+    ``expected``, the answer key, only when it names it.
+
+    Returns:
+        The judge's evidence, each part bounded.
+    """
+    shown: dict[str, Any] = {}
+    if judge.sees("task"):
+        shown["task"] = dict(task)
+    if judge.sees("answer"):
+        shown["answer"] = episode.answer
+        shown["final"] = _final_evidence(artifacts)
+    if judge.sees("expected"):
+        shown["expected"] = expected
+    if judge.sees("observation"):
+        shown["observation"] = episode.observation
+    if judge.sees("state"):
+        paths = [item[len("state.") :] for item in judge.looks_at if item.startswith("state.")]
+        shown["state"] = (
+            {path: _at(episode.state, path) for path in paths} if paths else episode.state
+        )
+    if judge.sees("trajectory"):
+        shown["trajectory"] = episode.trajectory
+    if judge.sees("workspace"):
+        globs = [
+            item[len("workspace/") :] for item in judge.looks_at if item.startswith("workspace/")
+        ]
+        chosen = [
+            item
+            for item in workspace_files
+            if not globs or any(fnmatch.fnmatch(item.path, pattern) for pattern in globs)
+        ]
+        shown["workspace"] = _bounded_artifact_evidence(chosen, tuple(item.path for item in chosen))
+    if not judge.looks_at:
+        shown["artifacts"] = _bounded_artifact_evidence(
+            artifacts, tuple(item.path for item in artifacts)
+        )
+    return shown
+
+
+def _at(value: Any, path: str) -> Any:
+    for part in path.split("."):
+        if isinstance(value, Mapping):
+            value = value.get(part)
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            return None
+    return value
+
+
+_JUDGE_SCRIPT = r"""
+import json, os, urllib.error, urllib.request
 data = json.load(open(".plural/verifier-input.json"))
-spec = data["agent_verifier"]
+spec = data["judge"]
 base = (os.getenv("PLURAL_GATEWAY_URL") or "").rstrip("/")
 if not base:
-    raise SystemExit("AgentVerifier requires PLURAL_GATEWAY_URL for its model call")
-judge_input = data["judge_input"]
+    raise SystemExit("A judge needs PLURAL_GATEWAY_URL for its model call")
+questions = []
+properties = {}
+for check in spec["checks"]:
+    question = {"name": check["name"], "question": check.get("description") or check["name"]}
+    if check.get("pass_fail"):
+        question["answer"] = "true or false"
+        properties[check["name"]] = {"type": "boolean"}
+    else:
+        low, high = check["scale"]
+        question["answer"] = f"a number from {low:g} to {high:g}"
+        if check.get("levels"):
+            question["levels"] = check["levels"]
+        properties[check["name"]] = {"type": "number"}
+    questions.append(question)
 prompt = json.dumps({
-    "instructions": spec["instructions"],
-    "criteria": spec["criteria"],
-    "evidence": judge_input,
+    "instructions": spec.get("instructions") or (
+        "Grade the episode. Answer each question from the evidence alone."
+    ),
+    "questions": questions,
+    "evidence": data["judge_input"],
     "output_contract": {
-        "scores": "object mapping each criterion name to a number in its min_score..max_score",
-        "evidence": "non-empty list of concise strings citing supplied evidence",
+        "checks": "object answering every question by its name",
+        "evidence": "non-empty list of concise strings citing the evidence",
         "feedback": "string",
     },
 })
-names = [criterion["name"] for criterion in spec["criteria"]]
+names = list(properties)
 schema = {
     "type": "object",
     "properties": {
-        "scores": {
+        "checks": {
             "type": "object",
-            "properties": {name: {"type": "number"} for name in names},
+            "properties": properties,
             "required": names,
             "additionalProperties": False,
         },
         "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1},
         "feedback": {"type": "string"},
     },
-    "required": ["scores", "evidence", "feedback"],
+    "required": ["checks", "evidence", "feedback"],
     "additionalProperties": False,
 }
 body = json.dumps({
@@ -734,7 +799,7 @@ body = json.dumps({
     "messages": [{"role": "user", "content": prompt}],
     "response_format": {
         "type": "json_schema",
-        "json_schema": {"name": "verifier_output", "strict": True, "schema": schema},
+        "json_schema": {"name": "judge_output", "strict": True, "schema": schema},
     },
 }).encode()
 headers = {"Content-Type": "application/json"}
@@ -745,36 +810,11 @@ req = urllib.request.Request(base + "/chat/completions", data=body, headers=head
 try:
     response = json.load(urllib.request.urlopen(req))
 except urllib.error.HTTPError as exc:
-    raise SystemExit(f"AgentVerifier model call failed ({exc.code}): {exc.read()[:1000]!r}")
-content = response["choices"][0]["message"]["content"]
-result = json.loads(content)
-def finite_number(value):
-    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
-if set(result) != {"scores", "evidence", "feedback"}:
-    raise ValueError("AgentVerifier output must have exactly scores, evidence, and feedback")
-if not isinstance(result["scores"], dict) or any(
-    not isinstance(name, str) or not finite_number(value)
-    for name, value in result["scores"].items()
-):
-    raise ValueError("AgentVerifier scores must map names to finite numbers")
-if set(result["scores"]) != set(names):
-    raise ValueError(f"AgentVerifier scores must name exactly the criteria {sorted(names)!r}")
-weighted = total = 0.0
-for criterion in spec["criteria"]:
-    low, high, weight = criterion["min_score"], criterion["max_score"], criterion["weight"]
-    value = result["scores"][criterion["name"]]
-    if not low <= value <= high:
-        raise ValueError(f"criterion {criterion['name']!r} must be between {low} and {high}")
-    weighted += (value - low) / (high - low) * weight
-    total += weight
-result["score"] = weighted / total
-if not isinstance(result["evidence"], list) or not result["evidence"] or any(
-    not isinstance(item, str) for item in result["evidence"]
-):
-    raise ValueError("AgentVerifier evidence must be a non-empty list of strings")
-if not isinstance(result["feedback"], str):
-    raise ValueError("AgentVerifier feedback must be a string")
-json.dump(result, open("agent-verifier-result.json", "w"))
+    raise SystemExit(f"The judge's model call failed ({exc.code}): {exc.read()[:1000]!r}")
+result = json.loads(response["choices"][0]["message"]["content"])
+if set(result) != {"checks", "evidence", "feedback"}:
+    raise ValueError("A judge's answer must have exactly checks, evidence, and feedback")
+json.dump(result, open("judge-result.json", "w"))
 """
 
 

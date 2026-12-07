@@ -55,6 +55,8 @@ description: Categorize and resolve support tickets according to policy.
 purpose: >-
   Measures whether an Agent reads a ticket and its policy, routes it to the
   right team, and closes it with a reply.
+verifiers:
+  - correct-category
 tasks:
   - ticket-1
   - ticket-2
@@ -70,7 +72,9 @@ scoring:
   harness_timeout: agent_failure
 ```
 
-`name` must match the folder name, and `tasks` names Task folders. Pushing, releasing,
+`name` must match the folder name, and `tasks` names Task folders. `verifiers` grade
+every Task in the Benchmark, beside any a Task lists itself; see
+[Attach Verifiers once](verifiers.md#attach-verifiers-once). Pushing, releasing,
 and `--record` require a `README.md`, a `purpose`, and a `scoring.description`; while
 the template's `PLURAL-TODO` lines remain, the Benchmark still runs locally. The
 [release fields](#declare-what-a-release-measures) go here, named and nested as in
@@ -85,7 +89,7 @@ plural benchmark push support-triage --with-deps
 immutable, private revision, as for [Tasks](tasks.md#push-and-pull).
 
 `primary_metric` is what the Benchmark ranks on. It defaults to `score`, and can name
-any [metric](verifiers.md#declare-metrics) its Verifiers declare, such as
+any [check](verifiers.md#checks) its Verifiers declare, such as
 `primary_metric: net_worth_usd` in the `vending-sim` example. A named metric ranks on
 its mean over the Trials it applied to, in its `direction`; the score is still shown
 beside it.
@@ -100,9 +104,9 @@ Every attempt has one outcome, and `scoring` decides what each is worth:
 
 | Outcome | When | Scored as |
 | --- | --- | --- |
-| Scored | A Verifier produced a score inside `score_range`. | That score. |
+| Scored | The Verifiers graded the attempt's checks. | The score Plural computes from them. |
 | Agent failure | The Agent crashed, gave up, or ran out of turns, time, or budget with no score, or the Harness produced no valid answer. | The bottom of `score_range` with `agent_failure: zero`; left out with `exclude`. |
-| Infrastructure error | The Runtime, the model provider, or a Verifier failed, or a Verifier scored outside `score_range`. | Left out, and reported separately. |
+| Infrastructure error | The Runtime, the model provider, or a Verifier failed. | Left out, and reported separately. |
 | Cancelled or still running | | Not counted; blocks official ranking while running. |
 
 A Harness of your own killed for running past its time follows `harness_timeout`:

@@ -6,12 +6,7 @@ from pydantic import ValidationError
 import plural
 from plural import Agent, Benchmark, Environment, Harness, Job, Runtime, Task
 from plural.tasks import TaskDefinition
-from plural.verifiers import (
-    AgentVerifier,
-    DeterministicVerifier,
-    HumanVerifier,
-    RubricCriterion,
-)
+from plural.verifiers import Check, CodeVerifier, HumanVerifier, JudgeVerifier
 
 
 class CustomHarness(Harness):
@@ -21,12 +16,11 @@ class CustomHarness(Harness):
         return {"task": task.id}
 
 
-def solved(*, weight: float = 1) -> DeterministicVerifier:
-    return DeterministicVerifier(
+def solved() -> CodeVerifier:
+    return CodeVerifier(
         name="solved",
-        check="python verifier.py",
-        criteria=(RubricCriterion(name="correct", description="The answer is correct."),),
-        weight=weight,
+        run="python verifier.py",
+        checks=(Check(name="correct", pass_fail=True, description="The answer is correct."),),
     )
 
 
@@ -37,7 +31,7 @@ def task(name: str, *, version: str = "0.1.0") -> Task:
         instructions=f"Solve {name}.",
         goals=("Return the correct answer.",),
         environment=Environment(name="world", version="1.0.0", runtime=Runtime.docker()),
-        verifiers=(solved(weight=2),),
+        verifiers=(solved(),),
         initial_state={},
     )
 
@@ -92,35 +86,35 @@ def test_agent_catalog_provider_fallback_and_single_harness(tmp_path) -> None:
         )
 
 
-def test_verifier_contract_uses_final_criteria_and_catalog_models() -> None:
-    deterministic = solved(weight=3)
-    assert deterministic.check == ("python", "verifier.py")
-    assert deterministic.command == deterministic.check
-    assert deterministic.scores
-    assert deterministic.weight == 3
+def test_verifier_contract_uses_checks_and_catalog_models() -> None:
+    code = solved()
+    assert code.run == ("python", "verifier.py")
+    assert code.command == code.run
+    assert code.grades
+    assert [check.name for check in code.end_checks] == ["correct"]
 
-    criterion = RubricCriterion(name="quality", description="Response quality.")
-    judge = AgentVerifier(
+    check = Check(name="quality", scale=(1, 5), description="Response quality.")
+    judge = JudgeVerifier(
         name="judge",
         model="openai/gpt-5.6-luna",
         instructions="Judge the response.",
-        criteria=(criterion,),
+        checks=(check,),
     )
-    human = HumanVerifier(name="human", criteria=(criterion,))
-    assert judge.rubric == judge.criteria
-    assert human.rubric == human.criteria
+    human = HumanVerifier(name="human", checks=(check,))
+    assert judge.checks == human.checks == (check,)
+    assert judge.score({"quality": 4}) == 0.75
     with pytest.raises(ValidationError, match="(?i)unknown model"):
-        AgentVerifier(
+        JudgeVerifier(
             name="judge",
             model="not-registered/model",
             instructions="Judge.",
-            criteria=(criterion,),
+            checks=(check,),
         )
 
 
 def test_task_compiles_python_environment_and_attaches_verifiers_directly() -> None:
     environment = Environment(name="world", version="1.2.3", runtime=Runtime.docker())
-    verifier = solved(weight=2)
+    verifier = solved()
     value = Task(
         name="case-1",
         instructions="Solve it.",
@@ -129,9 +123,8 @@ def test_task_compiles_python_environment_and_attaches_verifiers_directly() -> N
     )
     assert value.environment.version == "1.2.3"
     assert value.verifiers == (verifier,)
-    assert value.verifiers[0].weight == 2
     planned = Job(value, agents=(Agent(model="openai/gpt-5.6-luna"),)).spec.tasks[0]
-    assert planned.verifiers[0].weight == 2
+    assert planned.verifiers == (verifier,)
 
 
 def test_benchmark_requires_semver_and_exports_structured_diff() -> None:

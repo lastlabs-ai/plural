@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 import yaml
+from judge_gateway import judge_gateway
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "quoting"
@@ -171,50 +172,58 @@ def _run(project: Path, model: str, tasks: tuple[str, ...] | None) -> dict[str, 
     }
     env.update(PLURAL_CONFIG_HOME=str(project.parent / "config"), QUOTING_MODEL_KEY="unused")
     output: dict[str, Any] = {"jobs": {}, "pass_rate": {}, "project": project, "env": env}
-    for policy, name in AGENTS.items():
-        agent = project / "agents" / name
-        shutil.rmtree(agent, ignore_errors=True)
-        agent.mkdir()
-        (agent / "agent.yaml").write_text(
-            f"name: {name}\nversion: 1.0.0\nmodel: test/{policy}\ninstructions: Quote steel.\n"
-            f"endpoint: {model}/{policy}/v1\nendpoint_key: QUOTING_MODEL_KEY\n",
-            encoding="utf-8",
-        )
-        run = subprocess.run(
-            [str(CLI), "run", "-b", "quoting", "-a", name, "--yes", "--json"],
-            cwd=project,
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        job = json.loads(run.stdout)
-        assert job["status"] == "succeeded"
-        output["jobs"][policy] = job["job_id"]
-        directory = project / ".plural/jobs" / job["job_id"]
-        result = json.loads((directory / "result.json").read_text())
-        output[policy] = {
-            trial["receipt"]["task_pin"]["name"]: {
-                "score": trial["score"],
-                "state": json.loads(
-                    (
-                        directory
-                        / "trials"
-                        / trial["receipt"]["trial_id"]
-                        / "executions/0/artifacts/state.json"
-                    ).read_text()
-                ),
-                **trial["scores"],
-                **{f"quote-check.{key}": value for key, value in trial["metrics"].items()},
-                "gates": trial["gates"],
-                "passed": trial["passed"],
-            }
-            for trial in result["trials"]
-        }
-        (aggregate,) = result["aggregates"]
-        output["pass_rate"][policy] = aggregate["pass_rate"]
+    with judge_gateway() as gateway:
+        for policy, name in AGENTS.items():
+            _run_policy(project, model, policy, name, {**env, **gateway}, output)
     return output
+
+
+def _run_policy(
+    project: Path, model: str, policy: str, name: str, env: dict[str, str], output: dict[str, Any]
+) -> None:
+    """Run the Benchmark with one policy's Agent, and record its Trials in ``output``."""
+    agent = project / "agents" / name
+    shutil.rmtree(agent, ignore_errors=True)
+    agent.mkdir()
+    (agent / "agent.yaml").write_text(
+        f"name: {name}\nversion: 1.0.0\nmodel: test/{policy}\ninstructions: Quote steel.\n"
+        f"endpoint: {model}/{policy}/v1\nendpoint_key: QUOTING_MODEL_KEY\n",
+        encoding="utf-8",
+    )
+    run = subprocess.run(
+        [str(CLI), "run", "-b", "quoting", "-a", name, "--yes", "--json"],
+        cwd=project,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    job = json.loads(run.stdout)
+    assert job["status"] == "succeeded"
+    output["jobs"][policy] = job["job_id"]
+    directory = project / ".plural/jobs" / job["job_id"]
+    result = json.loads((directory / "result.json").read_text())
+    output[policy] = {
+        trial["receipt"]["task_pin"]["name"]: {
+            "score": trial["score"],
+            "state": json.loads(
+                (
+                    directory
+                    / "trials"
+                    / trial["receipt"]["trial_id"]
+                    / "executions/0/artifacts/state.json"
+                ).read_text()
+            ),
+            **trial["scores"],
+            **{f"quote-check.{key}": value for key, value in trial["metrics"].items()},
+            "gates": trial["gates"],
+            "passed": trial["passed"],
+        }
+        for trial in result["trials"]
+    }
+    (aggregate,) = result["aggregates"]
+    output["pass_rate"][policy] = aggregate["pass_rate"]
 
 
 @pytest.fixture(scope="module")
@@ -245,7 +254,9 @@ def _assert_weaknesses(results: dict[str, dict[str, Any]]) -> int:
         assert trial["quote-check.above_cost"] == 1.0, name
     rush = [name for name in results["weak"] if by_name[name]["category"] == "rush"]
     assert rush
-    assert all(results["weak"][name]["score"] == 0.0 for name in rush)
+    # A missed delivery date fails a gate, and costs the score one check of five.
+    assert all(results["weak"][name]["passed"] is False for name in rush)
+    assert all(results["weak"][name]["score"] < 1.0 for name in rush)
     quoted = {name: trial for name, trial in results["weak"].items() if trial["state"]["quote"]}
     rounded = 0
     for name, trial in quoted.items():

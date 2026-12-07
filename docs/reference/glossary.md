@@ -39,11 +39,11 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 - **Resource:** a file an Environment or Task starts with, such as a policy document;
   an input, never an output.
 - **Task:** one assignment: instructions and public information pinned to one
-  Environment and one or more Verifiers.
-- **Verifier:** the grader attached to a Task: code (deterministic), an AI judge
-  (agent), or a person (human).
-- **Evidence contract:** the artifacts and observation or State fields a Verifier asks
-  to see.
+  Environment, graded by its own Verifiers and its Benchmark's.
+- **Verifier:** a grader: a `type` (`code`, `judge`, or `human`) and a list of checks.
+  A Benchmark's `verifiers:` grade all its Tasks; a Task lists only its extras.
+- **Check:** one thing a Verifier grades: `pass_fail`, a `scale` with described
+  `levels`, or a `number` with a unit. See [Checks](../project/verifiers.md#checks).
 - **Agent:** the contestant: instructions, model configuration, and optionally a
   Harness. With no Harness, it uses `native`, Plural's built-in tool loop.
 - **External Agent:** an Agent that runs as its own service, called once per episode,
@@ -73,7 +73,7 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
   and content hash.
 - **Receipt:** the Trial's record of what ran: identities, Runtime, timing, and
   integrity information.
-- **Review:** a person's score for a pending human Verifier.
+- **Review:** a person's values for a pending human Verifier's checks.
 - **Trust tier:** `verified`, `standard`, or `unverified`, computed for every Trial
   from isolation, network enforcement, a pinned image, provider conformance, and a
   signed host report.
@@ -97,8 +97,9 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 
 ## Scores, rewards, and training
 
-- **Score:** the grade a Verifier's `check` gives the finished work, usually 0 to 1,
-  aggregated onto the Trial as `Trial.score`. A Benchmark ranks on it by default.
+- **Score:** the grade Plural computes for the finished work, `Trial.score`: the mean of
+  the applicable pass/fail and scale checks of all the Task's Verifiers, from 0 to 1. A
+  Benchmark ranks on it by default.
 - **Reward:** credit for one step, model call, or span of a trajectory, used to train
   models. Rewards exist only in training Jobs and never count toward the score or reach
   the Agent. `Trial.step_reward_total` totals a training episode's per-step rewards.
@@ -116,19 +117,20 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 How Plural measures an Agent and finds out why it fails. Score and reward keep the
 meanings above.
 
-- **Metric:** a named measurement a Verifier declares, with a kind (`binary`, `score`,
-  `number`, `rating`, `running`), a direction, and an optional unit. `None` means not
-  applicable. A metric is never a reward. See
-  [Declare metrics](../project/verifiers.md#declare-metrics).
-- **Gate:** a metric with `gate: true`. A `binary` gate passes at 1; any other kind
-  when its value meets its `target`, such as `">= 150"`.
+- **Metric:** a named measurement on a Trial: each of its Verifiers' checks, and the
+  built-in `cost_usd`, `latency_seconds`, `turns`, `total_tokens`, and `succeeded`.
+  `None` means not applicable. A metric is never a reward. See
+  [Checks](../project/verifiers.md#checks).
+- **Gate:** a check with `gate: true`. A `pass_fail` gate passes when true; a scale or
+  number when its value meets its `target`, such as `">= 150"`.
 - **Pass:** a Trial passes when every gate that applies passes (`TrialResult.passed`).
   With none applicable it is **not judged**, and `passed` is `None`.
 - **Success rate, pass rate:** the success rate is the share of Trials whose score
   reached the Benchmark's success threshold; the pass rate is the share of judged
   Trials that passed every gate.
-- **Running metric:** a metric a Verifier's `measure` hook produces after each step,
-  such as cash on hand, reduced to one value by its aggregate.
+- **Running metric:** a `number` check with `over_time`, which a code Verifier's
+  `measure` hook fills after each step, such as cash on hand, reduced to one value per
+  Trial. It is never scored.
 - **Held-out set:** the Tasks under a Benchmark's `heldout:`, kept back to confirm an
   improvement; diagnosis never looks at them. Each run against them, and each reveal,
   is a counted **peek**.

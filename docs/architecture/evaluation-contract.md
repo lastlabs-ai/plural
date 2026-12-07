@@ -39,7 +39,7 @@ algorithms consume its records but are not part of its public domain model.
 | Runtime | `Runtime` | `runtime:` in `environment.yaml` | none | content hash |
 | Agent | `Agent` | `agents/<name>/agent.yaml` | `agent` | name, version, content hash |
 | Harness | `Harness` | `harnesses/<name>/harness.yaml` | `harness` | name, version, content hash |
-| Verifier | `DeterministicVerifier`, `AgentVerifier`, `HumanVerifier` | `verifiers/<name>/verifier.yaml` | `verifier` | name, version, content hash |
+| Verifier | `CodeVerifier`, `JudgeVerifier`, `HumanVerifier` | `verifiers/<name>/verifier.yaml` | `verifier` | name, version, content hash |
 | Task | `Task` | `tasks/<name>/task.yaml` | `task` | name, version, content hash |
 | Benchmark | `Benchmark` | `benchmarks/<name>/benchmark.yaml` | `benchmark` | name, required semantic version, content hash |
 | Job | `Job` | none; output only | `run`, `job` | a new id for every run |
@@ -65,7 +65,7 @@ push, compare, and share.
   optional Harness, and metadata. It does not own an Environment or Task.
 - A Harness is one optional Agent execution strategy. Packaging, binding,
   capability grants, and digests are derived internally from that one value.
-- A Verifier owns its information, criteria, evidence requirements, Runtime,
+- A Verifier owns its information, checks, evidence requirements, Runtime,
   its `check` behavior, which produces the score, and an optional `reward`
   behavior, which produces per-step rewards. Deterministic, agent, and human Verifiers share one
   result contract.

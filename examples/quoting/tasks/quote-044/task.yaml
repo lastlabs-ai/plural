@@ -3,8 +3,6 @@ name: quote-044
 version: 1.0.0
 instructions: instruction.md
 environment: quoting
-verifiers:
-  - quote-check
 expected:
   decision: quote
   grade: A516-70

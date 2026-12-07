@@ -287,13 +287,13 @@ def _verifier_secret_values(self: TrialRunner) -> dict[str, str]:
     """
     values: dict[str, str] = {}
     missing: list[str] = []
-    for binding in self.task.verifiers:
-        for item in binding.verifier.secrets:
+    for verifier in self.task.verifiers:
+        for item in verifier.secrets:
             value = self.environ.get(item.name)
             if value:
                 values[item.name] = value
             elif item.required:
-                missing.append(f"Verifier {binding.verifier.name!r} needs {item.name}")
+                missing.append(f"Verifier {verifier.name!r} needs {item.name}")
     if missing:
         raise ExecutionFailure(
             ErrorCode.AUTHENTICATION,
@@ -376,7 +376,7 @@ async def _check_gateway_key(self: JobRunner) -> None:
     if not key or self.key_check is None:
         return
     judged = any(
-        binding.verifier.kind == "agent" for task in self.spec.tasks for binding in task.verifiers
+        verifier.type == "judge" for task in self.spec.tasks for verifier in task.verifiers
     )
     native = any(
         agent.external is None and agent.agent.endpoint is None and agent.auth != "none"

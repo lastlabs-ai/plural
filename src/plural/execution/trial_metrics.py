@@ -53,8 +53,8 @@ def task_metric_specs(task: TaskDefinition) -> dict[str, MetricSpec]:
         Each metric's spec.
     """
     specs: dict[str, MetricSpec] = {}
-    for binding in task.verifiers:
-        for spec in binding.verifier.metric_specs:
+    for verifier in task.verifiers:
+        for spec in verifier.metric_specs:
             specs.setdefault(spec.name, spec)
     return specs
 
@@ -114,7 +114,7 @@ def trial_metrics(
     """Every metric's value on one Trial.
 
     The built-ins come first; then each running metric's aggregate over the
-    App host's points; then what each Verifier's ``check`` returned. A
+    App host's points; then each check a Verifier graded at the end. A
     declared metric whose Verifier gave no value is ``None``, and so is a
     running metric with no points. When the Trial failed before its checks
     ran (``checked`` false), their metrics are missing rather than ``None``:
@@ -150,7 +150,7 @@ def trial_metrics(
         elif checked:
             values.setdefault(name, None)
     for result in results:
-        for name, value in result.metrics.items():
+        for name, value in result.checks.items():
             values[name] = value
     return values
 

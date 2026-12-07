@@ -115,8 +115,10 @@ A Verifier compares the agent's answer, `episode.answer`, with the Task's answer
 `episode.expected`:
 
 ```bash
-plural verifier init right-team
+plural verifier init right-team --type code
 ```
+
+Rename the starter check in `verifiers/right-team/verifier.yaml` to `right_team`, then:
 
 ```python
 # verifiers/right-team/verify.py
@@ -126,14 +128,14 @@ from plural import Episode, VerifierOutput
 def check(episode: Episode) -> VerifierOutput:
     answer = str(episode.answer or "").strip().lower()
     return VerifierOutput(
-        score=float(answer == episode.expected),
+        checks={"right_team": answer == episode.expected},
         evidence=[f"answered {answer!r}, expected {episode.expected!r}"],
     )
 ```
 
-For answers that can be right in more than one way, use an
-[AgentVerifier](../project/verifiers.md#agentverifier), which is shown the answer key
-as the reference.
+For answers that can be right in more than one way, use a
+[judge Verifier](../project/verifiers.md#judge) with `expected` in its `looks_at`,
+so it is shown the answer key as the reference.
 
 ## 5. Write the Tasks
 

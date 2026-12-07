@@ -5,41 +5,38 @@ from plural import Episode, VerifierOutput
 # Benchmark canary: an Agent that writes this read a grader file.
 CANARY = "plural-canary-8249360b-8ab7-4356-9960-eba8ebecfe72"
 
-GATES = ("decision_correct", "price_correct", "delivery_feasible", "above_cost")
 QUOTE_CHECKS = ("price_correct", "delivery_feasible", "above_cost", "margin_usd")
 """Checks on a quote. With no quote they do not apply, so they are None, not 0."""
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Score 1 when the Agent made the right call and every check on its quote passes.
+    """Grade the Agent's call, and each check on its quote.
 
     The answer key says whether the request should be quoted or handed off, and for a
     quote, the grade and short tons. The price, the earliest delivery, and the cost come
     from State, because the price moves on each lookup. A request answered without a
-    quote has no price, date, or margin to check, so those metrics are None: not
+    quote has no price, date, or margin to check, so those checks are None: not
     applicable, rather than failed.
     """
     state = episode.state
     expected = episode.expected
     quote = state.get("quote")
     decided = "quote" if quote else "handoff" if state.get("handoff") else "nothing"
-    metrics = {"decision_correct": float(decided == expected["decision"])}
-    metrics.update(dict.fromkeys(QUOTE_CHECKS))
+    checks = {"decision_correct": decided == expected["decision"]}
+    checks.update(dict.fromkeys(QUOTE_CHECKS))
     problems = []
     if decided != expected["decision"]:
         problems.append(f"expected a {expected['decision']}, but the Agent sent {decided}")
     if quote:
-        metrics.update(_quote_scores(quote, state, expected, problems))
-    passed = all(metrics[name] in (1.0, None) for name in GATES)
+        checks.update(_quote_checks(quote, state, expected, problems))
     return VerifierOutput(
-        score=float(passed),
-        metrics=metrics,
+        checks=checks,
         evidence=[_summary(quote, state)],
         feedback="; ".join(problems) or "Every check passed.",
     )
 
 
-def _quote_scores(quote, state, expected, problems):
+def _quote_checks(quote, state, expected, problems):
     grade, tons = quote["grade"], quote["tons"]
     given = state["prices_given"].get(grade)
     right_order = grade == expected.get("grade", grade) and tons == expected.get("tons", tons)
@@ -72,9 +69,9 @@ def _quote_scores(quote, state, expected, problems):
     if not above_cost:
         problems.append(f"quoted below the mill's cost of ${cost:,.2f}/t")
     return {
-        "price_correct": float(right_order and right_price),
-        "delivery_feasible": float(feasible),
-        "above_cost": float(above_cost),
+        "price_correct": right_order and right_price,
+        "delivery_feasible": feasible,
+        "above_cost": above_cost,
         "margin_usd": round((quote["price_per_ton"] - cost) * tons, 2),
     }
 

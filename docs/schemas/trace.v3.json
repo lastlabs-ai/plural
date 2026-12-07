@@ -1510,6 +1510,20 @@
     "TraceVerifierResult": {
       "description": "Final Verifier or pending human-review state.",
       "properties": {
+        "checks": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Checks",
+          "type": "object"
+        },
         "digest": {
           "title": "Digest",
           "type": "string"
@@ -1519,20 +1533,11 @@
           "title": "Feedback",
           "type": "string"
         },
-        "kind": {
-          "enum": [
-            "deterministic",
-            "agent",
-            "human"
-          ],
-          "title": "Kind",
-          "type": "string"
-        },
         "name": {
           "title": "Name",
           "type": "string"
         },
-        "reward": {
+        "score": {
           "anyOf": [
             {
               "type": "number"
@@ -1542,14 +1547,7 @@
             }
           ],
           "default": null,
-          "title": "Reward"
-        },
-        "scores": {
-          "additionalProperties": {
-            "type": "number"
-          },
-          "title": "Scores",
-          "type": "object"
+          "title": "Score"
         },
         "status": {
           "enum": [
@@ -1559,12 +1557,21 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "type": {
+          "enum": [
+            "code",
+            "judge",
+            "human"
+          ],
+          "title": "Type",
+          "type": "string"
         }
       },
       "required": [
         "name",
         "digest",
-        "kind",
+        "type",
         "status"
       ],
       "title": "TraceVerifierResult",

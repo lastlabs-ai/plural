@@ -1907,29 +1907,25 @@ Returns:
 plural.action(fn: 'Callable[..., Any] | None' = None, *, name: 'str | None' = None, read_only: 'bool' = False, timeout_seconds: 'float' = 30) -> 'Any'
 ```
 
-## plural.DeterministicVerifier
+## plural.CodeVerifier
 
-Code that verifies an episode: it scores the end, rewards actions, or both.
+A program that grades an episode: ``run`` returns a value for each check.
 
 ```text
-``check`` scores the finished episode; that score is what Tasks and
-Benchmarks rank on. It is a function of the :class:`Episode`, a
-``{"python": "verify.py:check"}`` reference, or a command argv.
+``run`` is a function of the :class:`Episode`, a ``verify.py`` file (its
+``check`` function) or ``verify.py:function`` reference, or a command that
+writes its result to ``result_path``.
 
-``reward`` rewards each action while the episode runs. It is a function of
-one :class:`Step`, or a ``{"python": "verify.py:reward"}`` reference, and
-runs in the Runtime beside the Apps, so it can read every App. What it
-returns goes to the Trial's reward ledger. It runs only in training Jobs,
-and a reward never reaches the score.
+``measure`` fills the ``number`` checks with ``over_time`` after each step:
+a function of one :class:`Step` returning ``{check: value}``. It runs in the
+App host, beside the Apps.
 
-``hindsight`` credits the finished trajectory as a whole: a function of a
-:class:`~plural.rewards.HindsightTrial` that returns
-:class:`~plural.rewards.Credit` values, or a ``{"python":
-"verify.py:efficiency"}`` reference. It runs after the score, and can also
-run later on stored Trials with ``plural verifier apply``.
+``reward`` and ``hindsight`` are for training Jobs only: ``reward`` credits
+each action and ``hindsight`` the finished trajectory, into the Trial's
+reward ledger. A reward never reaches the score.
 ```
 
-### plural.DeterministicVerifier.bind_source
+### plural.CodeVerifier.bind_source
 
 ```python
 bind_source(self, digest: 'str', directory: 'Path | None' = None) -> 'None'
@@ -1937,7 +1933,7 @@ bind_source(self, digest: 'str', directory: 'Path | None' = None) -> 'None'
 
 Fingerprint callable hooks by the package that ships them.
 
-### plural.DeterministicVerifier.bind_source_digest
+### plural.CodeVerifier.bind_source_digest
 
 ```python
 bind_source_digest(self, digest: 'str') -> 'None'
@@ -1945,13 +1941,13 @@ bind_source_digest(self, digest: 'str') -> 'None'
 
 Fingerprint callable hooks by the package that ships them.
 
-### plural.DeterministicVerifier.invoke
+### plural.CodeVerifier.invoke
 
 ```python
 invoke(self, episode: 'Episode') -> 'VerifierOutput'
 ```
 
-Run ``check`` in-process on the finished Episode.
+Run ``run`` in-process on the finished Episode.
 
 ```text
 Returns:
@@ -1962,7 +1958,7 @@ Raises:
         requires it, as a hosted project would refuse it.
 ```
 
-### plural.DeterministicVerifier.model_post_init
+### plural.CodeVerifier.model_post_init
 
 ```python
 model_post_init(self: 'BaseModel', context: 'Any', /) -> 'None'
@@ -1976,6 +1972,61 @@ It takes context as an argument since that's what pydantic-core passes when call
 Args:
     self: The BaseModel instance.
     context: The context.
+```
+
+## plural.Check
+
+One thing a Verifier grades: a pass/fail question, a scale, or a number.
+
+```text
+Give exactly one of ``pass_fail: true``, ``scale: [low, high]`` (with
+``levels`` describing its anchors), or ``number: UNIT`` (``number: true``
+for a count with no unit). Any check may be a ``gate``, which a Trial must
+pass; a ``number`` or ``scale`` gate needs a ``target`` such as ``>= 150``.
+
+Plural computes the score as the mean of the applicable pass/fail and scale
+checks, each scale mapped to 0 to 1. Numbers are reported with their
+targets and never averaged into the score. ``None`` means a check does not
+apply to this episode.
+
+A ``number`` check with ``over_time`` (``final``, ``mean``, ``min``, ``max``,
+``auc``, ``time_to``) is filled after each step by a code Verifier's
+``measure`` hook, and reduced to one value per Trial.
+
+Examples:
+    >>> Check(name="price_correct", pass_fail=True, gate=True).kind
+    'pass_fail'
+    >>> Check(name="tone", scale=(1, 5), levels={1: "Rude.", 5: "Warm."}).normalized(4)
+    0.75
+```
+
+### plural.Check.value
+
+```python
+value(self, raw: 'Any') -> 'float | None'
+```
+
+Validate one value of this check.
+
+```text
+Returns:
+    The value as a number (``True`` is 1), or ``None`` when it does not apply.
+
+Raises:
+    ValueError: When the value doesn't fit the check.
+```
+
+### plural.Check.normalized
+
+```python
+normalized(self, value: 'float | None') -> 'float | None'
+```
+
+A pass/fail or scale value mapped to 0 to 1; ``None`` for a number.
+
+```text
+Returns:
+    The value's share of the scale, or ``None`` when it doesn't count.
 ```
 
 ## plural.verifiers.Step

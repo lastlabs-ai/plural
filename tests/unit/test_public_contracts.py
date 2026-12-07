@@ -24,11 +24,13 @@ from plural.jobs import (
 )
 from plural.sandbox import NetworkMode
 from plural.tasks import BenchmarkDefinition, TaskDefinition
-from plural.verifiers import DeterministicVerifier, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier
 
 
-def verifier(name: str = "exact") -> DeterministicVerifier:
-    return DeterministicVerifier(name=name, check=("python", "verify.py"))
+def verifier(name: str = "exact") -> CodeVerifier:
+    return CodeVerifier(
+        name=name, run=("python", "verify.py"), checks=(Check(name="correct", pass_fail=True),)
+    )
 
 
 def task(name: str, environment: EnvironmentDefinition) -> TaskDefinition:
@@ -36,7 +38,7 @@ def task(name: str, environment: EnvironmentDefinition) -> TaskDefinition:
         task_id=name,
         instructions=f"Solve {name}.",
         environment=environment,
-        verifiers=(WeightedVerifier(verifier=verifier(f"verify-{name}")),),
+        verifiers=(verifier(f"verify-{name}"),),
         info={"value": name},
     )
 
@@ -74,7 +76,7 @@ def test_task_state_is_validated_and_kept_off_the_public_payload() -> None:
             task_id="hard-01",
             instructions="Guess.",
             environment=environment,
-            verifiers=(WeightedVerifier(verifier=verifier()),),
+            verifiers=(verifier(),),
             state={"secret": 1},
         )
     with pytest.raises(ValidationError, match="does not define: 'leftover'"):
@@ -82,25 +84,25 @@ def test_task_state_is_validated_and_kept_off_the_public_payload() -> None:
             task_id="hard-01",
             instructions="Guess.",
             environment=environment,
-            verifiers=(WeightedVerifier(verifier=verifier()),),
+            verifiers=(verifier(),),
             state={"leftover": True},
         )
     value = TaskDefinition(
         task_id="hard-01",
         instructions="Guess.",
         environment=environment,
-        verifiers=(WeightedVerifier(verifier=verifier()),),
+        verifiers=(verifier(),),
         state={"secret": "heart"},
     )
     assert value.state == {"secret": "heart"}
     assert "secret" not in value.public_payload
 
 
-def test_task_pins_environment_and_weighted_verifiers() -> None:
+def test_task_pins_environment_and_verifiers() -> None:
     environment = EnvironmentDefinition(name="world")
     value = task("one", environment)
     assert value.environment.identity == environment.identity
-    assert value.verifiers[0].weight == 1
+    assert value.verifiers[0].name == "verify-one"
     assert "environment" in value.model_dump()
 
 

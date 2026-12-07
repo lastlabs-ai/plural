@@ -355,15 +355,17 @@ class Environment:
             The opening observation and reset information.
         """
         from plural.apps.host import AppHost, RewardHook
-        from plural.verifiers import DeterministicVerifier, StepTask
+        from plural.verifiers import CodeVerifier, StepTask
 
         hooks: list[RewardHook] = []
         for item in verifiers:
-            if isinstance(item, DeterministicVerifier):
+            if isinstance(item, CodeVerifier):
                 if item.reward_fn is not None:
                     hooks.append(RewardHook(item.name, item.version, item.reward_fn))
                 if item.measure_fn is not None:
-                    running = tuple(spec.name for spec in item.metrics if spec.kind == "running")
+                    running = tuple(
+                        spec.name for spec in item.metric_specs if spec.kind == "running"
+                    )
                     every = item.measure_every
                     hooks.append(
                         RewardHook(

@@ -1286,8 +1286,13 @@ class _Prepared:
             return {"harness_revision_id": ids[0] if ids else None}
         if kind == BENCHMARK.name:
             # A Benchmark also depends on its opponents' Agents, which it names, not pins.
-            tasks = zip(self.resource.dependencies, ids, strict=True)
-            return {"task_revision_ids": [item for ref, item in tasks if ref.kind == TASK.name]}
+            pinned = list(zip(self.resource.dependencies, ids, strict=True))
+            return {
+                "task_revision_ids": [item for ref, item in pinned if ref.kind == TASK.name],
+                "verifier_revision_ids": [
+                    item for ref, item in pinned if ref.kind == VERIFIER.name
+                ],
+            }
         return {}
 
 
@@ -1744,16 +1749,14 @@ def _files_from_definition(
     if ref.kind == TASK.name:
         resources = _resource_files(client, ref, revision, definition.get("resources") or [])
         environments, verifiers = named(ENVIRONMENT.name), named(VERIFIER.name)
-        if not environments or not verifiers:
+        if not environments:
             raise ProjectError(
-                f"{ref} {revision.label} does not name a hosted Environment and Verifier, "
-                "so it cannot be written as a task.yaml."
+                f"{ref} {revision.label} does not name a hosted Environment, so it cannot be "
+                "written as a task.yaml."
             )
-        manifest |= {
-            "instructions": "instruction.md",
-            "environment": environments[0],
-            "verifiers": verifiers,
-        }
+        manifest |= {"instructions": "instruction.md", "environment": environments[0]}
+        if verifiers:
+            manifest["verifiers"] = verifiers
         for key in (
             "goals",
             "info",
@@ -1766,7 +1769,7 @@ def _files_from_definition(
             if key in definition and not _is_default(TaskManifest, key, definition[key]):
                 manifest[key] = definition[key]
         if definition.get("party_size") is not None:
-            manifest["party"] = definition["party_size"]
+            manifest["party_size"] = definition["party_size"]
         if resources:
             manifest["resources"] = sorted(resources)
         TaskManifest.model_validate(manifest)
@@ -1804,6 +1807,8 @@ def _files_from_definition(
                 manifest[key] = definition[key]
     else:
         manifest["tasks"] = named(TASK.name)
+        if named(VERIFIER.name):
+            manifest["verifiers"] = named(VERIFIER.name)
         for key in BenchmarkManifest.model_fields:
             if key in manifest or key == "primary_metric":
                 continue

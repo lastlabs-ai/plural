@@ -32,7 +32,7 @@ from plural.execution.engine.score import _seat_aggregates as _seat_aggregates
 from plural.execution.engine.score import _verdicts as _verdicts
 from plural.execution.engine.setup import ISOLATION_REQUIRED as ISOLATION_REQUIRED
 from plural.execution.engine.trial import TrialRunner as TrialRunner
-from plural.execution.engine.verify import _AGENT_VERIFIER_SCRIPT as _AGENT_VERIFIER_SCRIPT
+from plural.execution.engine.verify import _JUDGE_SCRIPT as _JUDGE_SCRIPT
 from plural.harness.runner import HarnessRunner as HarnessRunner
 from plural.local_models import on_this_machine as on_this_machine
 from plural.verifiers import VerifierOutput as VerifierOutput

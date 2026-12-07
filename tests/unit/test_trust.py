@@ -28,13 +28,13 @@ from plural.sandbox import NetworkMode, SandboxHandle, SandboxRequirements
 from plural.sandbox.conformance import CHECKS, CheckResult, ConformanceReport, save_report
 from plural.tasks import TaskDefinition
 from plural.trust import TrustFacts, trust_tier
-from plural.verifiers import DeterministicVerifier, Episode, VerifierOutput, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier, Episode, VerifierOutput
 
 PINNED = "sha256:" + "a" * 64
 
 
 def _scored(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=1, evidence=("scored",))
+    return VerifierOutput(checks={"ok": True}, evidence=("scored",))
 
 
 def _task(**runtime: Any) -> TaskDefinition:
@@ -52,7 +52,9 @@ def _task(**runtime: Any) -> TaskDefinition:
             apps=(game,),
             runtime=EnvironmentRuntime(provider="docker", **runtime),
         ),
-        verifiers=(WeightedVerifier(verifier=DeterministicVerifier(name="ok", check=_scored)),),
+        verifiers=(
+            CodeVerifier(name="ok", run=_scored, checks=(Check(name="ok", pass_fail=True),)),
+        ),
     )
 
 

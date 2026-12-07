@@ -1,29 +1,9 @@
 {
   "$defs": {
-    "MetricSpec": {
+    "Check": {
       "additionalProperties": false,
-      "description": "One metric a Verifier declares: what it measures and which way is better.\n\n``range`` bounds a ``score`` (by default 0 to 1) or a ``rating`` (required).\nA ``running`` metric is sampled after every step and needs an\n``aggregate`` to become one number per Trial; ``time_to`` also needs a\n``threshold``, and counts the steps until the value first crosses it in the\ngood direction.\n\n``gate: true`` makes the metric one a Trial must pass: a binary gate passes\nat 1, any other gate when it meets its ``target`` (``>= 150``, ``<= 0.5``,\n``== 1``, or ``between 1 5``), which a non-binary gate needs. A ``target``\non a metric that is not a gate is reported, never judged.\n\nA running metric a ``measure`` hook gives per seat has a series per seat,\neach aggregated on its own and judged as a gate on its own; the Trial's\nvalue combines the seats' by ``seat_aggregate`` (by default their mean).\n\nExamples:\n    >>> MetricSpec(name=\"price_correct\", kind=\"binary\").range\n    (0.0, 1.0)\n    >>> MetricSpec(name=\"tone\", kind=\"rating\", range=(1, 5)).direction\n    'higher'",
+      "description": "One thing a Verifier grades: a pass/fail question, a scale, or a number.\n\nGive exactly one of ``pass_fail: true``, ``scale: [low, high]`` (with\n``levels`` describing its anchors), or ``number: UNIT`` (``number: true``\nfor a count with no unit). Any check may be a ``gate``, which a Trial must\npass; a ``number`` or ``scale`` gate needs a ``target`` such as ``>= 150``.\n\nPlural computes the score as the mean of the applicable pass/fail and scale\nchecks, each scale mapped to 0 to 1. Numbers are reported with their\ntargets and never averaged into the score. ``None`` means a check does not\napply to this episode.\n\nA ``number`` check with ``over_time`` (``final``, ``mean``, ``min``, ``max``,\n``auc``, ``time_to``) is filled after each step by a code Verifier's\n``measure`` hook, and reduced to one value per Trial.\n\nExamples:\n    >>> Check(name=\"price_correct\", pass_fail=True, gate=True).kind\n    'pass_fail'\n    >>> Check(name=\"tone\", scale=(1, 5), levels={1: \"Rude.\", 5: \"Warm.\"}).normalized(4)\n    0.75",
       "properties": {
-        "aggregate": {
-          "anyOf": [
-            {
-              "enum": [
-                "final",
-                "mean",
-                "min",
-                "max",
-                "auc",
-                "time_to"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Aggregate"
-        },
         "description": {
           "default": "",
           "title": "Description",
@@ -43,17 +23,12 @@
           "title": "Gate",
           "type": "boolean"
         },
-        "kind": {
-          "default": "score",
-          "enum": [
-            "binary",
-            "score",
-            "number",
-            "rating",
-            "running"
-          ],
-          "title": "Kind",
-          "type": "string"
+        "levels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Levels",
+          "type": "object"
         },
         "name": {
           "maxLength": 64,
@@ -61,7 +36,47 @@
           "title": "Name",
           "type": "string"
         },
-        "range": {
+        "number": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Number"
+        },
+        "over_time": {
+          "anyOf": [
+            {
+              "enum": [
+                "final",
+                "mean",
+                "min",
+                "max",
+                "auc",
+                "time_to"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Over Time"
+        },
+        "pass_fail": {
+          "default": false,
+          "title": "Pass Fail",
+          "type": "boolean"
+        },
+        "scale": {
           "anyOf": [
             {
               "maxItems": 2,
@@ -81,7 +96,7 @@
             }
           ],
           "default": null,
-          "title": "Range"
+          "title": "Scale"
         },
         "seat_aggregate": {
           "anyOf": [
@@ -124,62 +139,12 @@
           ],
           "default": null,
           "title": "Threshold"
-        },
-        "unit": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Unit"
         }
       },
       "required": [
         "name"
       ],
-      "title": "MetricSpec",
-      "type": "object"
-    },
-    "RubricCriterion": {
-      "additionalProperties": false,
-      "description": "One Agent or Human rubric criterion.",
-      "properties": {
-        "description": {
-          "minLength": 1,
-          "title": "Description",
-          "type": "string"
-        },
-        "max_score": {
-          "default": 1,
-          "title": "Max Score",
-          "type": "number"
-        },
-        "min_score": {
-          "default": 0,
-          "title": "Min Score",
-          "type": "number"
-        },
-        "name": {
-          "minLength": 1,
-          "title": "Name",
-          "type": "string"
-        },
-        "weight": {
-          "default": 1,
-          "exclusiveMinimum": 0,
-          "title": "Weight",
-          "type": "number"
-        }
-      },
-      "required": [
-        "name",
-        "description"
-      ],
-      "title": "RubricCriterion",
+      "title": "Check",
       "type": "object"
     },
     "SecretReference": {
@@ -218,43 +183,25 @@
     }
   },
   "additionalProperties": false,
-  "description": "Human review verifier.",
+  "description": "A person grades the checks as a form, in ``plural trial review``.",
   "properties": {
-    "criteria": {
+    "checks": {
+      "default": [],
       "items": {
-        "$ref": "#/$defs/RubricCriterion"
+        "$ref": "#/$defs/Check"
       },
-      "minItems": 1,
-      "title": "Criteria",
+      "title": "Checks",
       "type": "array"
-    },
-    "info": {
-      "default": null,
-      "title": "Info"
     },
     "instructions": {
       "default": "",
       "title": "Instructions",
       "type": "string"
     },
-    "kind": {
-      "const": "human",
-      "default": "human",
-      "title": "Kind",
-      "type": "string"
-    },
     "metadata": {
       "additionalProperties": true,
       "title": "Metadata",
       "type": "object"
-    },
-    "metrics": {
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/MetricSpec"
-      },
-      "title": "Metrics",
-      "type": "array"
     },
     "name": {
       "minLength": 1,
@@ -269,21 +216,20 @@
       "title": "Secrets",
       "type": "array"
     },
+    "type": {
+      "const": "human",
+      "default": "human",
+      "title": "Type",
+      "type": "string"
+    },
     "version": {
       "default": "0.1.0",
       "title": "Version",
       "type": "string"
-    },
-    "weight": {
-      "default": 1,
-      "exclusiveMinimum": 0,
-      "title": "Weight",
-      "type": "number"
     }
   },
   "required": [
-    "name",
-    "criteria"
+    "name"
   ],
   "title": "HumanVerifier",
   "type": "object"

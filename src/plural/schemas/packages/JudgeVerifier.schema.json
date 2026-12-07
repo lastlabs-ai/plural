@@ -1,63 +1,9 @@
 {
   "$defs": {
-    "Every": {
+    "Check": {
       "additionalProperties": false,
-      "description": "A period: every ``sim_time`` clock units, or every ``steps`` steps.",
+      "description": "One thing a Verifier grades: a pass/fail question, a scale, or a number.\n\nGive exactly one of ``pass_fail: true``, ``scale: [low, high]`` (with\n``levels`` describing its anchors), or ``number: UNIT`` (``number: true``\nfor a count with no unit). Any check may be a ``gate``, which a Trial must\npass; a ``number`` or ``scale`` gate needs a ``target`` such as ``>= 150``.\n\nPlural computes the score as the mean of the applicable pass/fail and scale\nchecks, each scale mapped to 0 to 1. Numbers are reported with their\ntargets and never averaged into the score. ``None`` means a check does not\napply to this episode.\n\nA ``number`` check with ``over_time`` (``final``, ``mean``, ``min``, ``max``,\n``auc``, ``time_to``) is filled after each step by a code Verifier's\n``measure`` hook, and reduced to one value per Trial.\n\nExamples:\n    >>> Check(name=\"price_correct\", pass_fail=True, gate=True).kind\n    'pass_fail'\n    >>> Check(name=\"tone\", scale=(1, 5), levels={1: \"Rude.\", 5: \"Warm.\"}).normalized(4)\n    0.75",
       "properties": {
-        "sim_time": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Sim Time"
-        },
-        "steps": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Steps"
-        }
-      },
-      "title": "Every",
-      "type": "object"
-    },
-    "MetricSpec": {
-      "additionalProperties": false,
-      "description": "One metric a Verifier declares: what it measures and which way is better.\n\n``range`` bounds a ``score`` (by default 0 to 1) or a ``rating`` (required).\nA ``running`` metric is sampled after every step and needs an\n``aggregate`` to become one number per Trial; ``time_to`` also needs a\n``threshold``, and counts the steps until the value first crosses it in the\ngood direction.\n\n``gate: true`` makes the metric one a Trial must pass: a binary gate passes\nat 1, any other gate when it meets its ``target`` (``>= 150``, ``<= 0.5``,\n``== 1``, or ``between 1 5``), which a non-binary gate needs. A ``target``\non a metric that is not a gate is reported, never judged.\n\nA running metric a ``measure`` hook gives per seat has a series per seat,\neach aggregated on its own and judged as a gate on its own; the Trial's\nvalue combines the seats' by ``seat_aggregate`` (by default their mean).\n\nExamples:\n    >>> MetricSpec(name=\"price_correct\", kind=\"binary\").range\n    (0.0, 1.0)\n    >>> MetricSpec(name=\"tone\", kind=\"rating\", range=(1, 5)).direction\n    'higher'",
-      "properties": {
-        "aggregate": {
-          "anyOf": [
-            {
-              "enum": [
-                "final",
-                "mean",
-                "min",
-                "max",
-                "auc",
-                "time_to"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Aggregate"
-        },
         "description": {
           "default": "",
           "title": "Description",
@@ -77,17 +23,12 @@
           "title": "Gate",
           "type": "boolean"
         },
-        "kind": {
-          "default": "score",
-          "enum": [
-            "binary",
-            "score",
-            "number",
-            "rating",
-            "running"
-          ],
-          "title": "Kind",
-          "type": "string"
+        "levels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Levels",
+          "type": "object"
         },
         "name": {
           "maxLength": 64,
@@ -95,7 +36,47 @@
           "title": "Name",
           "type": "string"
         },
-        "range": {
+        "number": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Number"
+        },
+        "over_time": {
+          "anyOf": [
+            {
+              "enum": [
+                "final",
+                "mean",
+                "min",
+                "max",
+                "auc",
+                "time_to"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Over Time"
+        },
+        "pass_fail": {
+          "default": false,
+          "title": "Pass Fail",
+          "type": "boolean"
+        },
+        "scale": {
           "anyOf": [
             {
               "maxItems": 2,
@@ -115,7 +96,7 @@
             }
           ],
           "default": null,
-          "title": "Range"
+          "title": "Scale"
         },
         "seat_aggregate": {
           "anyOf": [
@@ -158,24 +139,12 @@
           ],
           "default": null,
           "title": "Threshold"
-        },
-        "unit": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Unit"
         }
       },
       "required": [
         "name"
       ],
-      "title": "MetricSpec",
+      "title": "Check",
       "type": "object"
     },
     "NetworkMode": {
@@ -264,44 +233,6 @@
       "title": "ResourceRequirements",
       "type": "object"
     },
-    "RubricCriterion": {
-      "additionalProperties": false,
-      "description": "One Agent or Human rubric criterion.",
-      "properties": {
-        "description": {
-          "minLength": 1,
-          "title": "Description",
-          "type": "string"
-        },
-        "max_score": {
-          "default": 1,
-          "title": "Max Score",
-          "type": "number"
-        },
-        "min_score": {
-          "default": 0,
-          "title": "Min Score",
-          "type": "number"
-        },
-        "name": {
-          "minLength": 1,
-          "title": "Name",
-          "type": "string"
-        },
-        "weight": {
-          "default": 1,
-          "exclusiveMinimum": 0,
-          "title": "Weight",
-          "type": "number"
-        }
-      },
-      "required": [
-        "name",
-        "description"
-      ],
-      "title": "RubricCriterion",
-      "type": "object"
-    },
     "SecretReference": {
       "additionalProperties": false,
       "description": "A named value an App needs, which it never stores itself.\n\nIn an App's ``secrets`` it is a setup secret, such as a sandbox's admin\ntoken, supplied by the project for reset and snapshot hooks and Verifiers.\nIn its ``credentials`` it is supplied by the Agent that runs, such as the\nSalesforce token of the user that Agent acts as. Either way the value\nreaches only the App host, never the Harness or the model.",
@@ -385,102 +316,43 @@
     }
   },
   "additionalProperties": false,
-  "anyOf": [
-    {
-      "required": [
-        "check"
-      ]
-    },
-    {
-      "required": [
-        "command"
-      ]
-    },
-    {
-      "required": [
-        "reward"
-      ]
-    },
-    {
-      "required": [
-        "hindsight"
-      ]
-    }
-  ],
-  "description": "Code that verifies an episode: it scores the end, rewards actions, or both.\n\n``check`` scores the finished episode; that score is what Tasks and\nBenchmarks rank on. It is a function of the :class:`Episode`, a\n``{\"python\": \"verify.py:check\"}`` reference, or a command argv.\n\n``reward`` rewards each action while the episode runs. It is a function of\none :class:`Step`, or a ``{\"python\": \"verify.py:reward\"}`` reference, and\nruns in the Runtime beside the Apps, so it can read every App. What it\nreturns goes to the Trial's reward ledger. It runs only in training Jobs,\nand a reward never reaches the score.\n\n``hindsight`` credits the finished trajectory as a whole: a function of a\n:class:`~plural.rewards.HindsightTrial` that returns\n:class:`~plural.rewards.Credit` values, or a ``{\"python\":\n\"verify.py:efficiency\"}`` reference. It runs after the score, and can also\nrun later on stored Trials with ``plural verifier apply``.",
+  "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, ``task``, and ``expected``, the Task's answer key, which\nit sees only when listed. Left empty, it sees everything but ``expected``.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review`` to measure how often it agrees with you.",
   "properties": {
-    "check": {
-      "default": null,
-      "title": "Check"
-    },
-    "criteria": {
+    "checks": {
       "default": [],
       "items": {
-        "$ref": "#/$defs/RubricCriterion"
+        "$ref": "#/$defs/Check"
       },
-      "title": "Criteria",
+      "title": "Checks",
       "type": "array"
     },
-    "evidence_required": {
-      "default": true,
-      "title": "Evidence Required",
-      "type": "boolean"
-    },
-    "hindsight": {
-      "default": null,
-      "title": "Hindsight"
-    },
-    "info": {
-      "default": null,
-      "title": "Info"
-    },
-    "kind": {
-      "const": "deterministic",
-      "default": "deterministic",
-      "title": "Kind",
+    "instructions": {
+      "default": "",
+      "title": "Instructions",
       "type": "string"
     },
-    "measure": {
-      "default": null,
-      "title": "Measure"
-    },
-    "measure_every": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Every"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null
+    "looks_at": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Looks At",
+      "type": "array"
     },
     "metadata": {
       "additionalProperties": true,
       "title": "Metadata",
       "type": "object"
     },
-    "metrics": {
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/MetricSpec"
-      },
-      "title": "Metrics",
-      "type": "array"
+    "model": {
+      "minLength": 1,
+      "title": "Model",
+      "type": "string"
     },
     "name": {
       "minLength": 1,
       "title": "Name",
       "type": "string"
-    },
-    "result_path": {
-      "default": "verifier-result.json",
-      "title": "Result Path",
-      "type": "string"
-    },
-    "reward": {
-      "default": null,
-      "title": "Reward"
     },
     "runtime": {
       "$ref": "#/$defs/VerifierRuntime"
@@ -493,21 +365,22 @@
       "title": "Secrets",
       "type": "array"
     },
+    "type": {
+      "const": "judge",
+      "default": "judge",
+      "title": "Type",
+      "type": "string"
+    },
     "version": {
       "default": "0.1.0",
       "title": "Version",
       "type": "string"
-    },
-    "weight": {
-      "default": 1,
-      "exclusiveMinimum": 0,
-      "title": "Weight",
-      "type": "number"
     }
   },
   "required": [
-    "name"
+    "name",
+    "model"
   ],
-  "title": "DeterministicVerifier",
+  "title": "JudgeVerifier",
   "type": "object"
 }

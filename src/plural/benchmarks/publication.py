@@ -26,7 +26,7 @@ MANIFEST_SCHEMA: Literal["plural.benchmark-publication/1"] = "plural.benchmark-p
 PUBLIC_ROUTING_FIELDS: tuple[str, ...] = (
     "publication, publisher, release, track, configuration, and result identifiers",
     "Task names, descriptions, categories, applicability, and requirements",
-    "score semantics: range, success threshold, weights, and Verifier names and kinds",
+    "score semantics: range, success threshold, weights, and Verifier names and types",
     "per-Task and per-category scores, coverage, sample counts, and uncertainty",
     "measured cost and latency with their units and denominators",
     "provenance, evaluation dates, lineage, license, and correction status",
@@ -34,7 +34,7 @@ PUBLIC_ROUTING_FIELDS: tuple[str, ...] = (
 
 PRIVATE_EVALUATION_MATERIAL: tuple[str, ...] = (
     "Task initial State and reset options, which can hold the answer",
-    "Verifier definitions, rubrics, and expected outputs",
+    "Verifier definitions and their checks, and expected outputs",
     "Verifier findings, unless the publisher disclosed them",
     "Task instructions, unless the publisher disclosed them",
     "trace contents, unless the publisher disclosed them",
@@ -155,8 +155,7 @@ class ManifestVerifier(FrozenModel):
     """A Verifier's public identity, never its definition."""
 
     name: str
-    kind: str
-    weight: float = 1.0
+    type: str
 
 
 class ManifestTask(FrozenModel):

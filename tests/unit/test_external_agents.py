@@ -17,7 +17,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from plural import Agent, DeterministicVerifier, Environment, Job, Runtime, Task, VerifierOutput
+from plural import Agent, Check, CodeVerifier, Environment, Job, Runtime, Task, VerifierOutput
 from plural.environments import Resource
 from plural.environments.env import load_reference
 from plural.execution.engine import JobRunner
@@ -143,7 +143,7 @@ def _task(root: Path, *, max_seconds: float = 20, info: dict[str, Any] | None = 
 
     def doors(episode: Any) -> VerifierOutput:
         doors = episode.state.get("doors")
-        return VerifierOutput(score=float(doors == 12), evidence=(f"doors: {doors}",))
+        return VerifierOutput(checks={"doors": doors == 12}, evidence=(f"doors: {doors}",))
 
     return Task(
         name="count-doors",
@@ -151,7 +151,9 @@ def _task(root: Path, *, max_seconds: float = 20, info: dict[str, Any] | None = 
         info=info or {},
         environment=environment,
         resources=[Resource.from_file(drawing)],
-        verifiers=[DeterministicVerifier(name="doors", check=doors)],
+        verifiers=[
+            CodeVerifier(name="doors", run=doors, checks=(Check(name="doors", pass_fail=True),))
+        ],
     )
 
 

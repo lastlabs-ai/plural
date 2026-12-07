@@ -27,7 +27,7 @@ _RUN = textwrap.dedent(
 
     from counter_app import Counter
     from plural import (
-        Agent, DeterministicVerifier, Environment, Episode, Job, Runtime, Task, VerifierOutput,
+        Agent, Check, CodeVerifier, Environment, Episode, Job, Runtime, Task, VerifierOutput,
     )
     from plural.execution.engine import JobRunner
 
@@ -61,7 +61,7 @@ _RUN = textwrap.dedent(
 
 
     def check(episode: Episode) -> VerifierOutput:
-        return VerifierOutput(score=1.0)
+        return VerifierOutput(checks={"ok": True})
 
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Silent)
@@ -70,7 +70,7 @@ _RUN = textwrap.dedent(
         name="count",
         instructions="Bump the counter.",
         environment=Environment(name="counter", apps=[Counter()], runtime=Runtime.local()),
-        verifiers=[DeterministicVerifier(name="ok", check=check)],
+        verifiers=[CodeVerifier(name="ok", run=check, checks=[Check(name="ok", pass_fail=True)])],
     )
     agent = Agent(model="m", endpoint=f"http://127.0.0.1:{server.server_port}/v1")
     job = Job(task, agents=[agent], allow_local_models=True)

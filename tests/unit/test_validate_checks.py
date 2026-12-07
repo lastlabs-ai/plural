@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
+from judge_gateway import judge_gateway
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "quoting"
@@ -54,14 +55,15 @@ def _project(tmp_path: Path, traps: tuple[str, ...]) -> Path:
 def _check(project: Path, *command: str) -> tuple[int, dict[str, Any]]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("PLURAL_")}
     env["PLURAL_CONFIG_HOME"] = str(project.parent / "config")
-    run = subprocess.run(
-        [str(CLI), *(command or ("benchmark", "validate", "quoting")), "--json"],
-        cwd=project,
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    with judge_gateway() as gateway:
+        run = subprocess.run(
+            [str(CLI), *(command or ("benchmark", "validate", "quoting")), "--json"],
+            cwd=project,
+            env={**env, **gateway},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
     assert run.stdout, run.stderr
     payload = json.loads(run.stdout)
     return run.returncode, payload["checks"]

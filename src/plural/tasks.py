@@ -32,7 +32,7 @@ from plural.environments.definition import (
 )
 from plural.environments.env import Environment, normalize_initial_state
 from plural.identity import revision_hash
-from plural.verifiers import VerifierDefinition, WeightedVerifier
+from plural.verifiers import VerifierDefinition
 
 
 def _json_type_name(value: Any) -> str:
@@ -332,6 +332,30 @@ def _party_problems(tasks: Sequence[tuple[str, bool, bool]], opponents: Sequence
     return [f"{item[0].upper()}{item[1:]}." for item in problems]
 
 
+def attached(benchmark: Sequence[Any], own: Sequence[Any]) -> tuple[Any, ...]:
+    """The Verifiers that grade a Task: its Benchmark's, then the extras it lists itself.
+
+    A Task that lists one of its Benchmark's Verifiers gets it once.
+
+    Returns:
+        The Verifiers, in order.
+
+    Raises:
+        ValueError: When the Task lists a different Verifier under a Benchmark Verifier's name.
+    """
+    combined = {verifier.name: verifier for verifier in benchmark}
+    for verifier in own:
+        shared = combined.get(verifier.name)
+        if shared is not None and shared.content_hash != verifier.content_hash:
+            raise ValueError(
+                f"The Task's Verifier {verifier.name!r} differs from its Benchmark's Verifier "
+                "of the same name. Rename one, or drop it from the Task: the Benchmark's "
+                "Verifiers already grade every Task."
+            )
+        combined.setdefault(verifier.name, verifier)
+    return tuple(combined.values())
+
+
 def _task_bind_errors(task: Task) -> list[str]:
     errors: list[str] = []
     environment = task.environment
@@ -358,11 +382,6 @@ def _task_bind_errors(task: Task) -> list[str]:
             f"{header}\nMore than one Verifier is named "
             f"{', '.join(map(repr, repeated))}. Give each a name of its own; rewards are "
             "recorded under the Verifier's name."
-        )
-    if not any(verifier.scores for verifier in task.verifiers):
-        errors.append(
-            f"{header}\nA Task needs at least one Verifier with a check, to score the finished "
-            "episode. A Verifier with only reward adds rewards, never a score."
         )
     if definition is not None:
         try:
@@ -499,7 +518,9 @@ class Task(FrozenModel):
     info: Any = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     environment: Any
-    verifiers: tuple[VerifierDefinition, ...] = Field(min_length=1)
+    verifiers: tuple[VerifierDefinition, ...] = ()
+    """The Task's own Verifiers. A Benchmark's ``verifiers`` grade every Task it
+    holds, so a Task there lists only the extras it needs."""
     resources: tuple[EnvironmentResource, ...] = ()
     initial_state: dict[str, Any] = Field(default_factory=dict)
     seat_instructions: dict[str, str] = Field(default_factory=dict)
@@ -628,8 +649,10 @@ class Task(FrozenModel):
         """Stable Task identifier."""
         return stable_id("tsk", self)
 
-    def definition(self) -> TaskDefinition:
+    def definition(self, verifiers: Sequence[Any] = ()) -> TaskDefinition:
         """Compile this Task into the current execution contract.
+
+        ``verifiers`` are a Benchmark's, which grade this Task before its own.
 
         This is the same local-object to hosted-revision bridge that
         ``Environment.definition()`` provides: ``client.create()``,
@@ -647,10 +670,7 @@ class Task(FrozenModel):
             instructions=self.instructions,
             goals=self.goals,
             environment=self._environment_definition(),
-            verifiers=tuple(
-                WeightedVerifier(verifier=verifier, weight=verifier.weight)
-                for verifier in self.verifiers
-            ),
+            verifiers=attached(verifiers, self.verifiers),
             info=self.info,
             metadata=self.metadata,
             resources=self.resources,
@@ -664,13 +684,13 @@ class Task(FrozenModel):
             checkpoint_bundle=self.checkpoint_bundle,
         )
 
-    def _definition(self) -> TaskDefinition:
+    def _definition(self, verifiers: Sequence[Any] = ()) -> TaskDefinition:
         """Compile this Task into the current execution contract.
 
         Returns:
             The internal immutable execution definition.
         """
-        return self.definition()
+        return self.definition(verifiers)
 
 
 class TaskDefinition(FrozenModel):
@@ -683,7 +703,8 @@ class TaskDefinition(FrozenModel):
     instructions: str = Field(min_length=1)
     goals: tuple[str, ...] = ()
     environment: EnvironmentDefinition
-    verifiers: tuple[WeightedVerifier, ...] = Field(min_length=1)
+    verifiers: tuple[VerifierDefinition, ...] = ()
+    """Every Verifier that grades the Task: its Benchmark's, then its own."""
     info: Any = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     resources: tuple[EnvironmentResource, ...] = ()
@@ -732,7 +753,7 @@ class TaskDefinition(FrozenModel):
         ) + _party_size_errors(self.task_id, self.party_size, self.competitive, self.environment)
         if seat_errors:
             raise ValueError("\n".join(seat_errors))
-        names = [binding.verifier.name for binding in self.verifiers]
+        names = [verifier.name for verifier in self.verifiers]
         repeated = sorted({name for name in names if names.count(name) > 1})
         if repeated:
             # Rewards are recorded under the Verifier's name, so two would share one ledger.
@@ -740,22 +761,21 @@ class TaskDefinition(FrozenModel):
                 f"Task {self.task_id!r} has more than one Verifier named "
                 f"{', '.join(map(repr, repeated))}. Give each a name of its own."
             )
-        # Declared metrics only: two judges that share a criterion name predate metrics,
-        # and the first one's rating keeps the name.
         owners: dict[str, str] = {}
-        for binding in self.verifiers:
-            for spec in binding.verifier.metrics:
-                owner = owners.setdefault(spec.name, binding.verifier.name)
-                if owner != binding.verifier.name:
+        for verifier in self.verifiers:
+            for check in verifier.checks:
+                owner = owners.setdefault(check.name, verifier.name)
+                if owner != verifier.name:
                     raise ValueError(
-                        f"Task {self.task_id!r}: Verifiers {owner!r} and "
-                        f"{binding.verifier.name!r} both produce metric {spec.name!r}. A "
-                        "metric's name must be unique across a Task's Verifiers."
+                        f"Task {self.task_id!r}: Verifiers {owner!r} and {verifier.name!r} "
+                        f"both grade check {check.name!r}. A check's name must be unique "
+                        "across the Verifiers that grade a Task."
                     )
-        if not any(binding.verifier.scores for binding in self.verifiers):
+        if not any(verifier.grades for verifier in self.verifiers):
             raise ValueError(
-                f"Task {self.task_id!r} needs at least one Verifier with a check, to score "
-                "the finished episode."
+                f"Task {self.task_id!r} has no Verifier to grade it. List one under "
+                "verifiers: in task.yaml, or run it in a Benchmark whose verifiers: grade "
+                "every Task."
             )
         if self.from_checkpoint is not None and self.checkpoint is None:
             raise ValueError(
@@ -1015,10 +1035,7 @@ class BenchmarkDefinition(BenchmarkRelease):
             self.name,
             self.primary_metric,
             self.heldout,
-            {
-                task.task_id: tuple(binding.verifier for binding in task.verifiers)
-                for task in self.tasks
-            },
+            {task.task_id: tuple(task.verifiers) for task in self.tasks},
         )
         return self
 
@@ -1108,6 +1125,8 @@ class Benchmark(BenchmarkRelease):
     )
     version: str
     tasks: tuple[Task, ...] = Field(min_length=1)
+    verifiers: tuple[VerifierDefinition, ...] = ()
+    """Verifiers that grade every Task, before the extras each Task lists."""
     primary_metric: str = "score"
     """What the leaderboard ranks on: ``score``, a built-in metric such as
     ``cost_usd``, or a metric a Task's Verifier declares."""
@@ -1152,12 +1171,20 @@ class Benchmark(BenchmarkRelease):
             if self.tracks
             else [(name, ExecutionLimits()) for name in names],
         )
-        _check_ranking(
-            self.name,
-            self.primary_metric,
-            self.heldout,
-            {task.name: tuple(task.verifiers) for task in self.tasks},
+        try:
+            graded = {task.name: attached(self.verifiers, task.verifiers) for task in self.tasks}
+        except ValueError as exc:
+            raise ValueError(f"Cannot create Benchmark {self.name!r}.\n{exc}") from None
+        ungraded = sorted(
+            name for name, items in graded.items() if not any(item.grades for item in items)
         )
+        if ungraded:
+            raise ValueError(
+                f"Cannot create Benchmark {self.name!r}.\nNo Verifier grades "
+                f"{', '.join(ungraded)}. List one under the Benchmark's verifiers:, which "
+                "grade every Task, or under the Task's own."
+            )
+        _check_ranking(self.name, self.primary_metric, self.heldout, graded)
         return self
 
     @property
@@ -1182,6 +1209,11 @@ class Benchmark(BenchmarkRelease):
             "benchmark",
             {
                 "tasks": [task.content_hash for task in self.tasks],
+                **(
+                    {"verifiers": [verifier.content_hash for verifier in self.verifiers]}
+                    if self.verifiers
+                    else {}
+                ),
                 "primary_metric": self.primary_metric,
                 "description": self.description,
                 "metadata": self.metadata,
@@ -1215,6 +1247,14 @@ class Benchmark(BenchmarkRelease):
             for field in ("primary_metric", "description", "metadata", "heldout")
             if getattr(self, field) != getattr(other, field)
         }
+        verifiers = (
+            tuple(f"{item.name}@{item.version}" for item in self.verifiers),
+            tuple(f"{item.name}@{item.version}" for item in other.verifiers),
+        )
+        if [item.content_hash for item in self.verifiers] != [
+            item.content_hash for item in other.verifiers
+        ]:
+            configuration_changes["verifiers"] = verifiers
         configuration_changes.update(
             {
                 field: (before_release[field], after_release[field])
@@ -1245,12 +1285,12 @@ class Benchmark(BenchmarkRelease):
                 environment.content_hash,
                 environment.model_dump(mode="json"),
             )
-            for verifier in task.verifiers:
+            for verifier in (*self.verifiers, *task.verifiers):
                 verifiers.setdefault(
                     verifier.content_hash,
                     verifier.model_dump(mode="json"),
                 )
-            task_payloads.append(task._definition().model_dump(mode="json"))
+            task_payloads.append(task._definition(self.verifiers).model_dump(mode="json"))
         return {
             "benchmark": {
                 "name": self.name,
@@ -1281,7 +1321,7 @@ class Benchmark(BenchmarkRelease):
             name=self.name,
             revision=self.version,
             source_hash=self.content_hash,
-            tasks=tuple(task._definition() for task in self.tasks),
+            tasks=tuple(task._definition(self.verifiers) for task in self.tasks),
             primary_metric=self.primary_metric,
             description=self.description,
             metadata=self.metadata,

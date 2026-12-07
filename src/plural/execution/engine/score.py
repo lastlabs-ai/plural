@@ -66,6 +66,7 @@ from plural.sandbox import (
 )
 from plural.tasks import TaskDefinition
 from plural.trust import ConformanceStatus, TrustAssessment, TrustFacts, trust_tier
+from plural.verifiers import score_of, scored_values
 
 if TYPE_CHECKING:
     from plural.execution.engine.trial import TrialRunner
@@ -270,29 +271,27 @@ def _aggregate(
     task: TaskDefinition,
     results: Sequence[VerifierResult],
 ) -> tuple[float | None, dict[str, float]]:
-    """Aggregate final Verifiers and train Verifiers deterministically."""
-    final = [
-        item
-        for item in results
-        if item.verifier_digest in {binding.verifier.content_hash for binding in task.verifiers}
-    ]
+    """The Trial's score: the mean of every applicable pass/fail and scale check.
+
+    Returns:
+        The score, ``None`` while a review is pending, and each Verifier's own score.
+    """
+    verifiers = {verifier.content_hash: verifier for verifier in task.verifiers}
+    final = [item for item in results if item.verifier_digest in verifiers]
     if any(item.status == "awaiting_review" for item in final):
         return None, {}
-    weights = {binding.verifier.content_hash: binding.weight for binding in task.verifiers}
-    weighted = [
-        (item.score, weights[item.verifier_digest])
-        for item in final
-        if item.status == "succeeded" and item.score is not None
+    graded = [item for item in final if item.status == "succeeded"]
+    if not graded:
+        return None, {}
+    shares = [
+        share
+        for item in graded
+        for share in scored_values(verifiers[item.verifier_digest].checks, item.checks)
     ]
-    total = sum(weight for _, weight in weighted)
-    score = sum(value * weight for value, weight in weighted) / total if total else None
-    scores: dict[str, float] = {}
-    for item in final:
-        if item.score is not None:
-            scores[f"verifier.{item.verifier_name}"] = item.score
-        for key, value in item.scores.items():
-            scores[f"{item.verifier_name}.{key}"] = value
-    return score, scores
+    scores = {
+        f"verifier.{item.verifier_name}": item.score for item in graded if item.score is not None
+    }
+    return score_of(shares), scores
 
 
 def _agent_aggregates(

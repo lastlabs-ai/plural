@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import plural
 from plural import Agent, Benchmark, Environment, Job, Runtime, Task
-from plural.verifiers import DeterministicVerifier, Verifier
+from plural.verifiers import Check, CodeVerifier, Verifier
 
 
 def test_plain_domain_contracts_are_top_level() -> None:
@@ -32,7 +32,9 @@ def test_internal_contract_names_are_not_top_level() -> None:
 
 def test_job_contract_plans_public_objects() -> None:
     environment = Environment(name="world", runtime=Runtime.docker())
-    verifier = DeterministicVerifier(name="exact", check="python verify.py")
+    verifier = CodeVerifier(
+        name="exact", run="python verify.py", checks=(Check(name="exact", pass_fail=True),)
+    )
     task = Task(
         name="hello",
         instructions="Say hello.",
