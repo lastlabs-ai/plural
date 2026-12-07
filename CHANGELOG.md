@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-07
+
 ### Added
 
 - `plural verifier check NAME` warns on the common Verifier mistakes (a vague or two-part judge check, a scale without levels, a check that reads only the answer when the Task changes the world, an exact match on free text, a judge from an Agent's model family, no gate, and a last run where every Trial passed or every one failed), then runs the reference and probe Agents on the Tasks it grades.
@@ -1130,7 +1132,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/lastlabs-ai/plural/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/lastlabs-ai/plural/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/lastlabs-ai/plural/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/lastlabs-ai/plural/compare/v0.31.0...v0.32.0
