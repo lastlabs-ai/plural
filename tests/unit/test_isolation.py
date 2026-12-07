@@ -28,13 +28,12 @@ from plural.rewards import HindsightTrial, RewardTarget
 from plural.sandbox import DaytonaProvider, ExecRequest, SandboxRequirements
 from plural.tasks import TaskDefinition
 from plural.verifiers import (
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Episode,
     HumanVerifier,
-    RubricCriterion,
     Step,
     VerifierOutput,
-    WeightedVerifier,
 )
 
 GAME_APP = AppDefinition(
@@ -49,8 +48,11 @@ def progress(step: Step) -> float:
     return 1.0
 
 
+OK = (Check(name="ok", pass_fail=True),)
+
+
 def _scored(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=1, evidence=("ok",))
+    return VerifierOutput(checks={"ok": True}, evidence=("ok",))
 
 
 def _host_step(number: int, value: float) -> dict[str, Any]:
@@ -71,7 +73,7 @@ def _host_step(number: int, value: float) -> dict[str, Any]:
     }
 
 
-def _task(verifier: DeterministicVerifier, *, source: Path | None = None) -> TaskDefinition:
+def _task(verifier: CodeVerifier, *, source: Path | None = None) -> TaskDefinition:
     environment = EnvironmentDefinition(
         name="desk",
         apps=(GAME_APP,),
@@ -82,7 +84,7 @@ def _task(verifier: DeterministicVerifier, *, source: Path | None = None) -> Tas
         task_id="desk-task",
         instructions="Do the work.",
         environment=environment,
-        verifiers=(WeightedVerifier(verifier=verifier),),
+        verifiers=(verifier,),
     )
 
 
@@ -106,9 +108,9 @@ async def test_rewards_come_from_the_app_host_and_never_from_the_harness(tmp_pat
 
     def check(episode: Episode) -> VerifierOutput:
         seen["terminated"] = episode.outcome.terminated
-        return VerifierOutput(score=1, evidence=("ok",))
+        return VerifierOutput(checks={"ok": True}, evidence=("ok",))
 
-    task = _task(DeterministicVerifier(name="progress", check=check, reward=progress))
+    task = _task(CodeVerifier(name="progress", run=check, reward=progress, checks=OK))
     spec = training(_spec(task), tmp_path / "harness")
     provider = FakeProvider("docker")
     provider.host_steps = [_host_step(1, 1.0)]
@@ -155,7 +157,7 @@ async def test_rewards_come_from_the_app_host_and_never_from_the_harness(tmp_pat
 async def test_a_harness_that_writes_no_episode_still_gets_the_hosts_steps(
     tmp_path: Path,
 ) -> None:
-    task = _task(DeterministicVerifier(name="progress", check=_scored, reward=progress))
+    task = _task(CodeVerifier(name="progress", run=_scored, reward=progress, checks=OK))
     spec = training(_spec(task), tmp_path / "harness")
     provider = FakeProvider("docker")
     provider.host_steps = [_host_step(1, 0.5), _host_step(2, 0.25)]
@@ -172,7 +174,7 @@ async def test_a_harness_that_writes_no_episode_still_gets_the_hosts_steps(
 async def test_an_evaluation_job_stages_no_reward_hook_and_keeps_no_rewards(
     tmp_path: Path,
 ) -> None:
-    task = _task(DeterministicVerifier(name="progress", check=_scored, reward=progress))
+    task = _task(CodeVerifier(name="progress", run=_scored, reward=progress, checks=OK))
     spec = _spec(task)
     provider = FakeProvider("docker")
     provider.host_steps = [_host_step(1, 0.5)]
@@ -189,7 +191,7 @@ async def test_an_evaluation_job_stages_no_reward_hook_and_keeps_no_rewards(
 async def test_an_answer_not_signed_with_the_trials_token_fails_the_trial(
     tmp_path: Path,
 ) -> None:
-    task = _task(DeterministicVerifier(name="progress", check=_scored, reward=progress))
+    task = _task(CodeVerifier(name="progress", run=_scored, reward=progress, checks=OK))
     spec = _spec(task)
     provider = FakeProvider("docker")
     provider.forge_host = True
@@ -211,13 +213,11 @@ async def test_hindsight_waits_for_a_review_to_score_the_trial(tmp_path: Path) -
         instructions="Write an answer",
         environment=EnvironmentDefinition(name="review"),
         verifiers=(
-            WeightedVerifier(
-                verifier=HumanVerifier(
-                    name="human",
-                    rubric=(RubricCriterion(name="quality", description="Answer quality"),),
-                )
+            HumanVerifier(
+                name="human",
+                checks=(Check(name="quality", description="Answer quality", pass_fail=True),),
             ),
-            WeightedVerifier(verifier=DeterministicVerifier(name="credit", hindsight=credit_score)),
+            CodeVerifier(name="credit", hindsight=credit_score),
         ),
     )
     spec = _spec(task)
@@ -227,7 +227,7 @@ async def test_hindsight_waits_for_a_review_to_score_the_trial(tmp_path: Path) -
     assert result.status == "awaiting_review"
     assert not ledger.exists()
 
-    job.submit_review(result.trials[0].receipt.trial_id, "human", {"quality": 1})
+    job.submit_review(result.trials[0].receipt.trial_id, "human", {"quality": True})
 
     assert [(item["verifier"], item["value"]) for item in _lines(ledger)] == [("credit", 1.0)]
 
@@ -247,10 +247,10 @@ async def test_verifier_code_beside_the_environment_never_reaches_the_runtime(
     root.mkdir()
     (root / "game.py").write_text("class Game:\n    pass\n")
     (root / "checks.py").write_text(
-        "def check(episode):\n    return {'score': 1.0, 'evidence': ['ok']}\n"
+        "def check(episode):\n    return {'checks': {'ok': True}, 'evidence': ['ok']}\n"
     )
     task = _task(
-        DeterministicVerifier(name="hidden", check=_load(root / "checks.py", "check")),
+        CodeVerifier(name="hidden", run=_load(root / "checks.py", "check"), checks=OK),
         source=root,
     )
     spec = _spec(task)
@@ -270,7 +270,7 @@ async def test_a_file_holding_both_an_app_and_a_verifier_is_refused(tmp_path: Pa
     root.mkdir()
     (root / "game.py").write_text("class Game:\n    pass\n\ndef check(episode):\n    return 1.0\n")
     task = _task(
-        DeterministicVerifier(name="mixed", check=_load(root / "game.py", "check")),
+        CodeVerifier(name="mixed", run=_load(root / "game.py", "check"), checks=OK),
         source=root,
     )
     provider = FakeProvider("docker")

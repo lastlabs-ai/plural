@@ -27,7 +27,7 @@ from plural.credentials import CredentialValue, fingerprint
 from plural.environments.definition import EnvironmentDefinition, EnvironmentRuntime
 from plural.execution import JobRunner, JobStore
 from plural.execution.engine import (
-    _AGENT_VERIFIER_SCRIPT,
+    _JUDGE_SCRIPT,
     ExecutionFailure,
     _bounded_artifact_evidence,
 )
@@ -41,20 +41,19 @@ from plural.sandbox import (
 )
 from plural.tasks import BenchmarkDefinition, TaskDefinition
 from plural.verifiers import (
-    AgentVerifier,
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Episode,
     HumanVerifier,
-    RubricCriterion,
+    JudgeVerifier,
     VerifierOutput,
     VerifierRuntime,
-    WeightedVerifier,
-    rubric_score,
+    resolve_checks,
 )
 
 
 class JudgeProvider(FakeProvider):
-    """No-network provider that emulates an AgentVerifier model response."""
+    """No-network provider that emulates a JudgeVerifier model response."""
 
     def __init__(self) -> None:
         super().__init__("docker")
@@ -65,30 +64,25 @@ class JudgeProvider(FakeProvider):
         if request.stdin is not None or ".plural/verifier-input.json" not in files:
             return await super().exec(handle, request)
         payload = json.loads(files[".plural/verifier-input.json"])
-        verifier = payload["agent_verifier"]
+        verifier = payload["judge"]
         self.judge_input = payload["judge_input"]
-        assert verifier["criteria"] == [
+        assert verifier["checks"] == [
             {
                 "name": "quality",
                 "description": "The answer is correct and concise.",
-                "weight": 1.0,
-                "min_score": 0.0,
-                "max_score": 1.0,
+                "scale": [0.0, 1.0],
             }
         ]
-        assert self.judge_input["environment_view"] == {
-            "observation": {"text": "board"},
-            "state": {"step": 1},
-        }
-        assert self.judge_input["episode"]["apps"]["game"]["final"] == {"step": 1}
-        requested = self.judge_input["requested_artifacts"]
-        assert requested[0]["name"] == "result.json"
-        assert json.loads(requested[0]["content"]) == {"answer": 42}
+        assert self.judge_input["observation"] == {"text": "board"}
+        assert self.judge_input["state"] == {"step": 1}
+        assert "expected" not in self.judge_input
+        assert payload["episode"]["apps"]["game"]["final"] == {"step": 1}
+        shown = {item["name"]: item for item in self.judge_input["artifacts"]}
+        assert json.loads(shown["result.json"]["content"]) == {"answer": 42}
         assert self.judge_input["final"]["name"] == "result.json"
-        self.files[handle.sandbox_id]["agent-verifier-result.json"] = json.dumps(
+        self.files[handle.sandbox_id]["judge-result.json"] = json.dumps(
             {
-                "score": 0.2,
-                "scores": {"quality": 0.8},
+                "checks": {"quality": 0.8},
                 "evidence": ["result.json answer=42", "observation.text=done"],
                 "feedback": "Correct and concise.",
             }
@@ -108,15 +102,16 @@ GAME_APP = AppDefinition(
 )
 
 
-def exact_verifier(provider: str) -> DeterministicVerifier:
-    return DeterministicVerifier(
+def exact_verifier(provider: str) -> CodeVerifier:
+    return CodeVerifier(
         name=f"exact-{provider}",
-        check=("python", "verify.py"),
+        run=("python", "verify.py"),
+        checks=(Check(name="correct", pass_fail=True),),
         runtime=VerifierRuntime(provider=provider),
     )
 
 
-def test_agent_verifier_artifact_evidence_is_requested_readable_and_bounded() -> None:
+def test_judge_artifact_evidence_is_requested_readable_and_bounded() -> None:
     evidence = _bounded_artifact_evidence(
         (
             DownloadedFile(path="requested.txt", data=b"x" * 40_000),
@@ -147,12 +142,12 @@ def make_task(name: str, provider: str) -> TaskDefinition:
         task_id=name,
         instructions=f"Solve {name}",
         environment=environment,
-        verifiers=(WeightedVerifier(verifier=exact_verifier(provider)),),
+        verifiers=(exact_verifier(provider),),
         info={"question": name},
     )
 
 
-async def test_agent_verifier_scores_configured_criteria_with_contracted_evidence(
+async def test_judge_verifier_grades_its_checks_with_contracted_evidence(
     tmp_path: Path,
 ) -> None:
     provider = JudgeProvider()
@@ -164,14 +159,15 @@ async def test_agent_verifier_scores_configured_criteria_with_contracted_evidenc
             targets=frozenset({ExecutionTarget.DOCKER}),
         ),
     )
-    verifier = AgentVerifier(
+    verifier = JudgeVerifier(
         name="quality-judge",
         model="openai/gpt-5.6-luna",
         instructions="Judge only the supplied evidence.",
-        criteria=(
-            RubricCriterion(
+        checks=(
+            Check(
                 name="quality",
                 description="The answer is correct and concise.",
+                scale=(0, 1),
             ),
         ),
         runtime=VerifierRuntime(provider="docker", network=NetworkMode.PUBLIC),
@@ -180,7 +176,7 @@ async def test_agent_verifier_scores_configured_criteria_with_contracted_evidenc
         task_id="judge-me",
         instructions="Return the answer.",
         environment=environment,
-        verifiers=(WeightedVerifier(verifier=verifier),),
+        verifiers=(verifier,),
     )
     spec = JobSpec(
         source=TaskJobSource(task=task),
@@ -196,8 +192,8 @@ async def test_agent_verifier_scores_configured_criteria_with_contracted_evidenc
 
     assert result.status == "succeeded"
     judged = result.trials[0].verifier_results[0]
-    assert judged.score == 0.8
-    assert judged.scores == {"quality": 0.8}
+    assert judged.score == pytest.approx(0.8)
+    assert judged.checks == {"quality": 0.8}
     assert judged.evidence == ("result.json answer=42", "observation.text=done")
     execution = store.trial_path(spec.plan().trials[0]) / "executions/0"
     assert "judge-secret" not in (execution / "logs/verifier.stdout.log").read_text()
@@ -219,7 +215,7 @@ def _strict_schema_errors(schema: dict[str, Any], path: str = "$") -> list[str]:
     return errors
 
 
-def test_agent_verifier_script_sends_a_strict_schema_and_writes_its_output(
+def test_judge_script_sends_a_strict_schema_and_writes_its_output(
     tmp_path: Path,
 ) -> None:
     requests: list[dict[str, Any]] = []
@@ -232,7 +228,7 @@ def test_agent_verifier_script_sends_a_strict_schema_and_writes_its_output(
             if errors:
                 payload, status = {"error": {"message": "; ".join(errors)}}, 400
             else:
-                output = {"scores": {"resolved": 1}, "evidence": ["ok"], "feedback": ""}
+                output = {"checks": {"resolved": True}, "evidence": ["ok"], "feedback": ""}
                 payload = {"choices": [{"message": {"content": json.dumps(output)}}]}
                 status = 200
             data = json.dumps(payload).encode()
@@ -246,19 +242,19 @@ def test_agent_verifier_script_sends_a_strict_schema_and_writes_its_output(
 
     server = HTTPServer(("127.0.0.1", 0), Gateway)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    verifier = AgentVerifier(
+    verifier = JudgeVerifier(
         name="judge",
         model="openai/gpt-5.6-luna",
         instructions="Judge the episode.",
-        criteria=(RubricCriterion(name="resolved", description="0 or 1."),),
+        checks=(Check(name="resolved", description="Was it resolved?", pass_fail=True),),
     )
     (tmp_path / ".plural").mkdir()
     (tmp_path / ".plural/verifier-input.json").write_text(
-        json.dumps({"agent_verifier": verifier.model_dump(mode="json"), "judge_input": {}})
+        json.dumps({"judge": verifier.model_dump(mode="json"), "judge_input": {}})
     )
     try:
         completed = subprocess.run(
-            [sys.executable, "-c", _AGENT_VERIFIER_SCRIPT],
+            [sys.executable, "-c", _JUDGE_SCRIPT],
             cwd=tmp_path,
             env={"PLURAL_GATEWAY_URL": f"http://127.0.0.1:{server.server_port}"},
             capture_output=True,
@@ -270,24 +266,28 @@ def test_agent_verifier_script_sends_a_strict_schema_and_writes_its_output(
 
     assert completed.returncode == 0, completed.stderr
     assert len(requests) == 1
-    written = json.loads((tmp_path / "agent-verifier-result.json").read_text())
-    assert written["scores"] == {"resolved": 1}
-    assert written["score"] == 1
-    assert "score" not in requests[0]["response_format"]["json_schema"]["schema"]["properties"]
+    written = json.loads((tmp_path / "judge-result.json").read_text())
+    assert written["checks"] == {"resolved": True}
+    assert "score" not in written
+    schema = requests[0]["response_format"]["json_schema"]["schema"]
+    assert "score" not in schema["properties"]
+    assert schema["properties"]["checks"]["properties"] == {"resolved": {"type": "boolean"}}
 
 
-def test_rubric_score_normalizes_each_criterion_and_weights_them() -> None:
-    criteria = (
-        RubricCriterion(name="resolved", description="0 or 1."),
-        RubricCriterion(name="tone", description="1 to 5.", min_score=1, max_score=5, weight=3),
+def test_a_judge_score_is_the_mean_of_its_checks_each_scale_mapped_to_one() -> None:
+    judge = JudgeVerifier(
+        name="judge",
+        model="openai/gpt-5.6-luna",
+        checks=(
+            Check(name="resolved", description="Resolved?", pass_fail=True),
+            Check(name="tone", description="1 to 5.", scale=(1, 5)),
+        ),
     )
-    assert rubric_score(criteria, {"resolved": 1, "tone": 3}) == pytest.approx(
-        (1 * 1 + 0.5 * 3) / 4
-    )
-    with pytest.raises(ValueError, match="must be between 1.0 and 5.0"):
-        rubric_score(criteria, {"resolved": 1, "tone": 6})
-    with pytest.raises(ValueError, match="must match rubric criteria"):
-        rubric_score(criteria, {"resolved": 1})
+    assert judge.score({"resolved": True, "tone": 3}) == pytest.approx((1 + 0.5) / 2)
+    with pytest.raises(ValueError, match="tone"):
+        resolve_checks(VerifierOutput(checks={"resolved": True, "tone": 6}), judge)
+    with pytest.raises(ValueError, match="returned no value for 'tone'"):
+        resolve_checks(VerifierOutput(checks={"resolved": True}), judge)
 
 
 async def test_cross_environment_scheduler_uses_each_runtime_and_bounds_concurrency(
@@ -331,11 +331,9 @@ async def test_human_verifier_yields_awaiting_review(tmp_path: Path) -> None:
         instructions="Write an answer",
         environment=environment,
         verifiers=(
-            WeightedVerifier(
-                verifier=HumanVerifier(
-                    name="human",
-                    rubric=(RubricCriterion(name="quality", description="Answer quality"),),
-                )
+            HumanVerifier(
+                name="human",
+                checks=(Check(name="quality", description="Answer quality", pass_fail=True),),
             ),
         ),
     )
@@ -351,7 +349,7 @@ async def test_human_verifier_yields_awaiting_review(tmp_path: Path) -> None:
     result = await job.run()
     assert result.status == "awaiting_review"
     assert result.trials[0].status == "awaiting_review"
-    assert result.trials[0].verifier_results[0].kind == "human"
+    assert result.trials[0].verifier_results[0].type == "human"
     trial = spec.plan().trials[0]
     execution = job.store.trial_path(trial) / "executions/0"
     immutable_before = {
@@ -368,7 +366,7 @@ async def test_human_verifier_yields_awaiting_review(tmp_path: Path) -> None:
     resolved = job.submit_review(
         result.trials[0].receipt.trial_id,
         "human",
-        {"quality": 1},
+        {"quality": True},
         feedback="approved",
     )
     assert resolved.status == "succeeded"
@@ -381,7 +379,7 @@ async def test_human_verifier_yields_awaiting_review(tmp_path: Path) -> None:
         job.submit_review(
             result.trials[0].receipt.trial_id,
             "human",
-            {"quality": 1},
+            {"quality": True},
         )
 
 
@@ -557,7 +555,7 @@ def test_event_store_redacts_hidden_state_and_secrets(tmp_path: Path) -> None:
     assert event.data["hidden_state"] == "[redacted]"
 
 
-def _app_task(verifier: DeterministicVerifier) -> TaskDefinition:
+def _app_task(verifier: CodeVerifier) -> TaskDefinition:
     crm = AppDefinition(
         name="crm",
         kind="mcp",
@@ -579,7 +577,7 @@ def _app_task(verifier: DeterministicVerifier) -> TaskDefinition:
         task_id="desk-task",
         instructions="Do the work.",
         environment=environment,
-        verifiers=(WeightedVerifier(verifier=verifier),),
+        verifiers=(verifier,),
         state={"game": {"step": 0}},
     )
 
@@ -592,9 +590,11 @@ async def test_app_host_holds_secrets_and_verifiers_query_it_before_teardown(
     def check(episode: Episode) -> VerifierOutput:
         seen["record"] = episode.apps["crm"].query("get_record", id="7")
         seen["state"] = episode.state
-        return VerifierOutput(score=1, evidence=("queried",))
+        return VerifierOutput(checks={"queried": True}, evidence=("queried",))
 
-    task = _app_task(DeterministicVerifier(name="queried", check=check))
+    task = _app_task(
+        CodeVerifier(name="queried", run=check, checks=(Check(name="queried", pass_fail=True),))
+    )
     spec = JobSpec(
         source=TaskJobSource(task=task),
         agents=(AgentBinding(agent=AgentDefinition(name="agent", model="test/model")),),
@@ -770,13 +770,10 @@ async def test_verifiers_see_the_cost_the_trial_spent(tmp_path: Path) -> None:
 
     def check(episode: Episode) -> VerifierOutput:
         seen["cost"] = episode.usage.cost_usd
-        return VerifierOutput(score=1, evidence=("costed",))
+        return VerifierOutput(checks={"costed": True}, evidence=("costed",))
 
-    task = make_task("one", "docker").model_copy(
-        update={
-            "verifiers": (WeightedVerifier(verifier=DeterministicVerifier(name="c", check=check)),)
-        }
-    )
+    verifier = CodeVerifier(name="c", run=check, checks=(Check(name="costed", pass_fail=True),))
+    task = make_task("one", "docker").model_copy(update={"verifiers": (verifier,)})
     spec = JobSpec(
         source=TaskJobSource(task=task),
         agents=(AgentBinding(agent=AgentDefinition(name="agent", model="test/model")),),

@@ -8,8 +8,7 @@ import pytest
 
 from plural import App, Environment, Runtime, State, action
 from plural.environments.definition import Clock, EnvironmentDefinition
-from plural.metrics import MetricSpec
-from plural.verifiers import DeterministicVerifier, Step
+from plural.verifiers import Check, CodeVerifier, Step
 
 
 class Books(State):
@@ -66,13 +65,11 @@ def _environment(**fields: Any) -> Environment:
     )
 
 
-def _verifier() -> DeterministicVerifier:
-    return DeterministicVerifier(
-        name="books",
-        measure=_cash,
-        measure_every={"sim_time": 1},
-        metrics=[MetricSpec(name="cash", kind="running", aggregate="final")],
-    )
+CASH = (Check(name="cash", number=True, over_time="final"),)
+
+
+def _verifier() -> CodeVerifier:
+    return CodeVerifier(name="books", measure=_cash, measure_every={"sim_time": 1}, checks=CASH)
 
 
 def test_wait_runs_events_in_order_and_measures_each_day() -> None:
@@ -120,12 +117,7 @@ def test_agent_paced_actions_take_time() -> None:
 
 def test_measure_every_steps() -> None:
     environment = _environment()
-    verifier = DeterministicVerifier(
-        name="books",
-        measure=_cash,
-        measure_every={"steps": 2},
-        metrics=[MetricSpec(name="cash", kind="running", aggregate="final")],
-    )
+    verifier = CodeVerifier(name="books", measure=_cash, measure_every={"steps": 2}, checks=CASH)
     environment.reset(seed=1, verifiers=[verifier])
     for _ in range(4):
         environment.step("restock", units=1)

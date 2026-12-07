@@ -8,7 +8,7 @@ from plural import Episode, VerifierOutput
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Score 1 when both the answer and ``march-total.txt`` give the March total."""
+    """Whether the answer, and ``march-total.txt``, give the March total."""
     expected = episode.expected or {}
     total = str(expected.get("total_usd", ""))
     name = str(expected.get("file", "march-total.txt"))
@@ -17,8 +17,7 @@ def check(episode: Episode) -> VerifierOutput:
     found = episode.workspace.list(f"**/{name}") if episode.workspace.available else []
     written = any(episode.workspace.read(path).strip() == total for path in found)
     return VerifierOutput(
-        score=(float(answered) + float(written)) / 2,
-        metrics={"answer_correct": float(answered), "file_correct": float(written)},
+        checks={"answer_correct": answered, "file_correct": written},
         evidence=[f"answered {answer!r}", f"{name} found at {', '.join(found) or 'no path'}"],
         feedback=(
             f"answer {'gives' if answered else 'lacks'} {total}; "

@@ -404,30 +404,45 @@ class VerifierResult(FrozenModel):
 
     verifier_name: str
     verifier_digest: str
-    kind: Literal["deterministic", "agent", "human"]
+    type: Literal["code", "judge", "human"]
     status: Literal["succeeded", "failed", "awaiting_review"]
     score: float | None = None
-    scores: dict[str, float] = Field(default_factory=dict)
+    """What Plural computed from the checks: the mean of the applicable pass/fail
+    and scale checks, from 0 to 1."""
+    checks: dict[str, float | None] = Field(default_factory=dict)
+    """Each check's value; ``None`` where one does not apply. Pass/fail is 1 or 0."""
     evidence: tuple[str, ...] = ()
     feedback: str = ""
-    seats: dict[str, float] = Field(default_factory=dict)
+    seats: dict[str, dict[str, float | None]] = Field(default_factory=dict)
+    """A seat's own check values, where they differ from the episode's."""
+    seat_scores: dict[str, float] = Field(default_factory=dict)
     """Each seat's score, for a Task several Agents share."""
-    metrics: dict[str, float | None] = Field(default_factory=dict)
-    """The metrics its ``check`` returned; ``None`` where one does not apply."""
     started_at: datetime | None = None
     completed_at: datetime | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_shape(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            for old in ("kind", "scores", "metrics"):
+                if old in value:
+                    raise ValueError(
+                        f"VerifierResult {old} was removed; a result has type and checks. "
+                        "Job folders from before Plural 1.0 don't load; run the Job again."
+                    )
+        return value
 
     @model_validator(mode="after")
     def _finite(self) -> VerifierResult:
         values = [
-            *self.scores.values(),
-            *self.seats.values(),
-            *(item for item in self.metrics.values() if item is not None),
+            *(item for item in self.checks.values() if item is not None),
+            *(item for seat in self.seats.values() for item in seat.values() if item is not None),
+            *self.seat_scores.values(),
         ]
         if self.score is not None:
             values.append(self.score)
         if any(not math.isfinite(item) for item in values):
-            raise ValueError("verifier result contains a non-finite score")
+            raise ValueError("verifier result contains a non-finite value")
         if self.status == "succeeded" and self.score is None:
             raise ValueError("successful verifier result requires a score")
         return self
@@ -922,7 +937,7 @@ class JobSpec(FrozenModel):
                 attempt=attempt,
                 model=resolutions[agent.agent_id],
                 environment=task.environment.identity,
-                verifier_digests=tuple(item.verifier.content_hash for item in task.verifiers),
+                verifier_digests=tuple(item.content_hash for item in task.verifiers),
                 harness=agent.harness,
                 harness_grant=resolve_trial_harness_grant(task.environment, agent.agent),
                 mode=self.mode,
@@ -975,7 +990,7 @@ class JobSpec(FrozenModel):
             task_digests=tuple(task.content_hash for task in self.tasks),
             environment_digests=tuple(task.environment.content_hash for task in self.tasks),
             verifier_digests=tuple(
-                item.verifier.content_hash for task in self.tasks for item in task.verifiers
+                item.content_hash for task in self.tasks for item in task.verifiers
             ),
             agent_digests=tuple(agent.content_hash for agent in self.agents),
             harness_digests=tuple(
@@ -1671,9 +1686,9 @@ class Job:
             return current
         agents = getattr(self.spec, "agents", ())
         judged = any(
-            getattr(binding.verifier, "kind", None) == "agent"
+            verifier.type == "judge"
             for task in getattr(self.spec, "tasks", ())
-            for binding in task.verifiers
+            for verifier in task.verifiers
         )
         if agents and not judged and all(binding.auth == "none" for binding in agents):
             # Credential-free Jobs never call a live model endpoint, so no

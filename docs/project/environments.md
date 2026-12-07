@@ -150,7 +150,7 @@ observation, reward, terminated, truncated, info = environment.step("categorize"
 
 Only the observation ever reaches the model. `reward` is credit from the Task's
 Verifiers, and only a training Job computes it; see
-[Reward each step](verifiers.md#reward-each-step). An episode stops for one of three
+[Reward each step](verifiers.md#rewards-for-training). An episode stops for one of three
 reasons, recorded as the Trial's `stop_reason` (the full set is `plural.STOP_REASONS`):
 
 - **An App ends it.** `terminated()` returns true at a success or failure state, and

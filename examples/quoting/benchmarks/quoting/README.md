@@ -9,8 +9,10 @@ Eighty requests for quote to a steel mill, in four categories:
 | Ambiguous | 13 | A handoff: the grade or the quantity isn't settled. |
 | Out of stock | 13 | A handoff: too little on hand, or a grade the mill doesn't sell. |
 
-A Trial scores 1 when `quote-check` passes every check that applies and 0 otherwise. The
-checks are its sub-scores: `decision_correct` (quoted or handed off as the answer key
-says), and for a quote, `price_correct` (the right grade and tons at the last price
-looked up, with the total to the cent), `delivery_feasible`, and `above_cost`.
+Two Verifiers grade every Task. `quote-check` has four pass/fail gates:
+`decision_correct` (quoted or handed off as the answer key says), and for a quote,
+`price_correct` (the right grade and tons at the last price looked up, with the total
+to the cent), `delivery_feasible`, and `above_cost`. A Trial passes when every gate
+that applies passes. `tone` is a model judging what the customer received on a 1-to-5
+scale. The score is the mean of the applicable checks, with tone mapped to 0 to 1.
 `margin_usd` is reported beside them and never affects the score.

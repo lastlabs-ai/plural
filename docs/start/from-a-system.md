@@ -93,14 +93,15 @@ allows only if every action reads, until a `reset` hook on a sandbox makes it
 
 ## 5. Write a Verifier that queries the App
 
-A Verifier's `check` scores the finished episode, and that score is what Benchmarks
-rank on.
+A Verifier grades the finished episode on its checks, and Plural computes the score
+Benchmarks rank on from them.
 
 ```bash
-plural verifier init remembered
+plural verifier init remembered --type code
 ```
 
-Replace `verifiers/remembered/verify.py` with:
+In `verifiers/remembered/verifier.yaml`, rename the starter check `done` to
+`remembered`, and replace `verifiers/remembered/verify.py` with:
 
 ```python
 import json
@@ -109,12 +110,14 @@ from plural import Episode, VerifierOutput
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Score the finished episode by asking the memory server, not the Agent's reply."""
+    """Grade the finished episode by asking the memory server, not the Agent's reply."""
     found = episode.apps["memory"].query("search_nodes", query="Ada Lovelace")
     graph = found if isinstance(found, dict) else json.loads(found)
     stored = [item for item in graph.get("entities", []) if item["name"] == "Ada Lovelace"]
     notes = " ".join(" ".join(item.get("observations", [])) for item in stored).lower()
-    return VerifierOutput(score=float("mathematician" in notes), evidence=[json.dumps(stored)])
+    return VerifierOutput(
+        checks={"remembered": "mathematician" in notes}, evidence=[json.dumps(stored)]
+    )
 ```
 
 `query` calls one of the App's read-only tools while the Trial's Runtime is still

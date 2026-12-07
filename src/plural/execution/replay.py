@@ -29,7 +29,7 @@ from plural.rewards import (
     trial_from_artifacts,
 )
 from plural.verifiers import (
-    DeterministicVerifier,
+    CodeVerifier,
     Episode,
     Step,
     StepTask,
@@ -158,7 +158,7 @@ def _replayed_steps(
 
 
 def _step_rewards(
-    verifier: DeterministicVerifier,
+    verifier: CodeVerifier,
     events: Sequence[Mapping[str, Any]],
     states: Sequence[Mapping[str, Any]],
     task: StepTask,
@@ -216,7 +216,7 @@ def _step_rewards(
 
 
 def _step_metrics(
-    verifier: DeterministicVerifier,
+    verifier: CodeVerifier,
     events: Sequence[Mapping[str, Any]],
     states: Sequence[Mapping[str, Any]],
     task: StepTask,
@@ -236,7 +236,7 @@ def _step_metrics(
     """
     fn = verifier.measure_fn
     assert fn is not None
-    running = {spec.name for spec in verifier.metrics if spec.kind == "running"}
+    running = {spec.name for spec in verifier.metric_specs if spec.kind == "running"}
     clocks: dict[int, dict[str, Any]] = {}
     for line in (*recorded, *steps):
         number = line.get("step")
@@ -280,7 +280,7 @@ def _step_metrics(
 
 
 def replay_verifier(
-    verifier: DeterministicVerifier,
+    verifier: CodeVerifier,
     artifacts: Path,
     *,
     task: StepTask | None = None,
@@ -358,11 +358,11 @@ def replay_verifier(
                 result.rewards.extend(hook.apply(trial))
             except Exception as exc:  # noqa: BLE001 - report it and keep going
                 result.problems.append(f"hindsight failed: {type(exc).__name__}: {exc}")
-    if verifier.check is not None:
-        fn = verifier.check_fn
+    if verifier.run is not None:
+        fn = verifier.run_fn
         if fn is None:
             result.problems.append(
-                "check runs as a command or an unimported reference, so it only runs in a Trial."
+                "run is a command or an unimported reference, so it only runs in a Trial."
             )
         else:
             apps_file = artifacts / "apps.json"
@@ -397,9 +397,7 @@ def replay_verifier(
                 },
             )
             try:
-                result.output = coerce_verifier_output(
-                    fn(episode), verifier_name=verifier.name, metrics=verifier.metric_specs
-                )
+                result.output = coerce_verifier_output(fn(episode), verifier)
             except Exception as exc:  # noqa: BLE001 - report it and keep going
-                result.problems.append(f"check failed: {type(exc).__name__}: {exc}")
+                result.problems.append(f"run failed: {type(exc).__name__}: {exc}")
     return result

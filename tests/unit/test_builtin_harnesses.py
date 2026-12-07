@@ -22,7 +22,7 @@ from plural.harness.vendor_harnesses import (
 )
 from plural.project import Project, ProjectError, ResourceRef, Workspace
 from plural.project.resources import load_harness_directory
-from plural.verifiers import DeterministicVerifier
+from plural.verifiers import Check, CodeVerifier
 
 
 def _task() -> Task:
@@ -30,7 +30,11 @@ def _task() -> Task:
         name="case",
         instructions="Finish the case.",
         environment=Environment(name="world", runtime=Runtime.docker()),
-        verifiers=(DeterministicVerifier(name="done", check="python verify.py"),),
+        verifiers=(
+            CodeVerifier(
+                name="done", run="python verify.py", checks=(Check(name="done", pass_fail=True),)
+            ),
+        ),
     )
 
 

@@ -72,7 +72,7 @@ def test_resource_groups_share_one_verb_set_and_nothing_publishes() -> None:
         "benchmark": {"add", "remove"},
         "env": {"serve", "app"},
         "task": {"cases"},
-        "verifier": {"try", "apply"},
+        "verifier": {"try", "apply", "check"},
     }
     for name in RESOURCE_GROUPS:
         group = root.commands[name]

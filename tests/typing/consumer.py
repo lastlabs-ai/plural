@@ -7,8 +7,9 @@ from typing import Any
 from plural import (
     Agent,
     Benchmark,
+    Check,
     Client,
-    DeterministicVerifier,
+    CodeVerifier,
     Environment,
     Harness,
     Job,
@@ -48,7 +49,11 @@ def main() -> None:
     assert env.name == "x"
     assert len(ds) == 1
     harness = CustomHarness()
-    verifier = DeterministicVerifier(name="v", check=("python", "-c", "pass"))
+    verifier = CodeVerifier(
+        name="v",
+        run=("python", "-c", "pass"),
+        checks=(Check(name="done", pass_fail=True),),
+    )
     task = Task(
         name="1",
         instructions="Say hi.",
@@ -72,7 +77,7 @@ def main() -> None:
     assert plan.trial_count == 1
     runtime_provider: str = plan.trials[0].runtime_provider
     retry: RetryPolicy = RetryPolicy()
-    verifier_definition: DeterministicVerifier = verifier
+    verifier_definition: CodeVerifier = verifier
     _ = (
         Job,
         JobResult,

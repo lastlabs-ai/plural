@@ -36,6 +36,7 @@ from plural.sandbox import (
 )
 from plural.snapshots import SnapshotEntry
 from plural.tasks import TaskDefinition
+from plural.verifiers import score_of, scored_values
 
 WORKSPACE = "/workspace"
 SEATS_ROOT = f"{WORKSPACE}/seats"
@@ -287,31 +288,29 @@ def seat_steps(steps: Sequence[Mapping[str, Any]], seat: str) -> list[dict[str, 
 def seat_scores(
     task: TaskDefinition, seats: Sequence[str], results: Sequence[VerifierResult]
 ) -> dict[str, float | None]:
-    """Each seat's score, weighing the Verifiers as the Trial's score does.
+    """Each seat's score, computed from its check values as the Trial's score is.
 
-    A Verifier that scores no seats, such as one for a cooperative Task,
-    gives every seat its episode score.
+    A seat's own value of a check replaces the episode's; a Verifier that gives
+    no seat values, such as one for a cooperative Task, scores every seat alike.
 
     Returns:
-        Seat to score, ``None`` for a seat no Verifier scored.
+        Seat to score, ``None`` for a seat no Verifier graded.
     """
-    weights = {binding.verifier.content_hash: binding.weight for binding in task.verifiers}
+    verifiers = {verifier.content_hash: verifier for verifier in task.verifiers}
+    graded = [
+        item for item in results if item.verifier_digest in verifiers and item.status == "succeeded"
+    ]
     scores: dict[str, float | None] = {}
     for seat in seats:
-        weighted = [
-            (item.seats.get(seat, item.score), weights[item.verifier_digest])
-            for item in results
-            if item.verifier_digest in weights
-            and item.status == "succeeded"
-            and (seat in item.seats or item.score is not None)
+        shares = [
+            share
+            for item in graded
+            for share in scored_values(
+                verifiers[item.verifier_digest].checks,
+                {**item.checks, **item.seats.get(seat, {})},
+            )
         ]
-        total = math.fsum(weight for _, weight in weighted)
-        scores[seat] = (
-            math.fsum(float(value) * weight for value, weight in weighted if value is not None)
-            / total
-            if total
-            else None
-        )
+        scores[seat] = score_of(shares) if graded else None
     return scores
 
 

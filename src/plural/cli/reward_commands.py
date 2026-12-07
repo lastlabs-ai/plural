@@ -43,7 +43,7 @@ from plural.rewards import (
     training_export,
 )
 from plural.transcript import episode_to_messages
-from plural.verifiers import DeterministicVerifier, StepTask
+from plural.verifiers import CodeVerifier, StepTask
 
 NOT_TRAINING = (
     "{what} is from an evaluation Job, which has no rewards. Rewards exist only in "
@@ -98,7 +98,7 @@ def _trial_dirs(space: Workspace, trials: list[str], job: str | None) -> list[Pa
 
 
 def _publish(
-    space: Workspace, trial_dirs: list[Path], verifier: DeterministicVerifier
+    space: Workspace, trial_dirs: list[Path], verifier: CodeVerifier
 ) -> tuple[int, int, str | None]:
     """Add new ledger records and metric points to the hosted Trials of pushed Jobs.
 
@@ -166,13 +166,13 @@ def _step_task(space: Workspace, trial_dir: Path) -> StepTask:
 
 def _replays(
     name: str, trial: list[str], job: str | None
-) -> tuple[Workspace, DeterministicVerifier, list[tuple[Path, Path, Replay]]]:
+) -> tuple[Workspace, CodeVerifier, list[tuple[Path, Path, Replay]]]:
     space = workspace()
     verifier = space.get("verifier", name)
-    if not isinstance(verifier, DeterministicVerifier):
+    if not isinstance(verifier, CodeVerifier):
         raise ProjectError(
-            f"Verifier {name!r} is a {verifier.kind} Verifier. Only code Verifiers "
-            "(kind: deterministic) run on stored Trials."
+            f"Verifier {name!r} is a {verifier.type} Verifier. Only code Verifiers "
+            "(type: code) run on stored Trials."
         )
     replays = []
     for trial_dir in _trial_dirs(space, trial, job):
@@ -189,15 +189,15 @@ def _replays(
     return space, verifier, replays
 
 
-def _summary(replay: Replay) -> dict[str, Any]:
+def _summary(replay: Replay, verifier: CodeVerifier) -> dict[str, Any]:
     step = [item.value for item in replay.rewards if item.source == "step"]
     hindsight = [item.value for item in replay.rewards if item.source == "hindsight"]
     final: dict[str, float] = {}
     for point in replay.metrics:
         final.update({k: v for k, v in point["values"].items() if v is not None})
     return {
-        "score": replay.output.score if replay.output else None,
-        "metrics": dict(replay.output.metrics) if replay.output else {},
+        "score": verifier.score(replay.output.checks) if replay.output else None,
+        "checks": dict(replay.output.checks) if replay.output else {},
         "running_final": final,
         "metric_points": len(replay.metrics),
         "step_rewards": len(step),
@@ -229,7 +229,7 @@ def verifier_try(
         "trials": [
             {
                 "trial_id": trial_dir.name,
-                **_summary(replay),
+                **_summary(replay, verifier),
                 "rewards": [item.model_dump(mode="json") for item in replay.rewards],
                 "metric_series": replay.metrics,
             }
@@ -239,7 +239,7 @@ def verifier_try(
 
     def text() -> None:
         for trial_dir, _, replay in replays:
-            summary = _summary(replay)
+            summary = _summary(replay, verifier)
             parts = [] if summary["score"] is None else [f"score {summary['score']:g}"]
             if replay.rewards:
                 parts.append(
@@ -262,10 +262,10 @@ def verifier_try(
                     f"{key} (last of {summary['metric_points']} points)": value
                     for key, value in summary["running_final"].items()
                 },
-                **summary["metrics"],
+                **summary["checks"],
             }
             for key, value in values.items():
-                typer.echo(f"  metric {key}: {'n/a' if value is None else f'{value:g}'}")
+                typer.echo(f"  check {key}: {'n/a' if value is None else f'{value:g}'}")
             for problem in replay.problems:
                 note(problem)
 

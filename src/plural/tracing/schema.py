@@ -232,10 +232,10 @@ class TraceVerifierResult(BaseModel):
 
     name: str
     digest: str
-    kind: Literal["deterministic", "agent", "human"]
+    type: Literal["code", "judge", "human"]
     status: Literal["succeeded", "failed", "awaiting_review"]
-    reward: float | None = None
-    scores: dict[str, float] = Field(default_factory=dict)
+    score: float | None = None
+    checks: dict[str, float | None] = Field(default_factory=dict)
     feedback: str = ""
 
 

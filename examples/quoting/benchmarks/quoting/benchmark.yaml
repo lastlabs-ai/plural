@@ -5,6 +5,10 @@ description: Eighty requests for quote to a steel mill, across four kinds of req
 purpose: >-
   Checks that an Agent prices an order from the mill's live figures, promises only a
   delivery date the mill can meet, and hands off a request it can't quote safely.
+# Every Task is graded by both: quote-check's checks and gates, and the tone judge.
+verifiers:
+  - quote-check
+  - tone
 tasks:
   - quote-001
   - quote-002

@@ -1,10 +1,18 @@
 # Verifier: what counts as a good episode for the Tasks that list it.
-# check scores the finished episode; Tasks and Benchmarks rank on that score.
-# reward rewards each action. It runs only in training Jobs, and never
-# changes the score.
+# run grades the finished episode on the checks below, and Plural scores it as their
+# mean. reward credits each action. It runs only in training Jobs, and never
+# reaches the score.
 name: correct-category
-version: 0.1.0
-kind: deterministic
-check: verify.py:check
+version: 0.2.0
+type: code
+run: verify.py
 reward: verify.py:reward
-weight: 1
+checks:
+  - name: correct_category
+    pass_fail: true
+    gate: true
+    description: The ticket was resolved with the category the Task expects.
+  - name: response_drafted
+    pass_fail: true
+    gate: true
+    description: A reply to the customer was drafted.

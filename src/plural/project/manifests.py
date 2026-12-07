@@ -187,7 +187,8 @@ class TaskManifest(ManifestModel):
     version: str = "0.1.0"
     instructions: str = "instruction.md"
     environment: str = Field(min_length=1)
-    verifiers: list[str] = Field(min_length=1)
+    verifiers: list[str] = Field(default_factory=list)
+    """This Task's own Verifiers. Its Benchmark's ``verifiers`` grade it too."""
     resources: list[str] = Field(default_factory=lambda: ["resources"])
     goals: list[str] = Field(default_factory=list)
     info: Any = None
@@ -299,9 +300,11 @@ class BenchmarkManifest(BenchmarkRelease):
     version: str = "0.1.0"
     description: str = ""
     tasks: list[str] = Field(default_factory=list)
+    verifiers: list[str] = Field(default_factory=list)
+    """Verifiers that grade every Task, by name; a Task lists only its extras."""
     primary_metric: str = "score"
-    """What the leaderboard ranks on: ``score``, a built-in metric, or a metric a
-    Task's Verifier declares."""
+    """What the leaderboard ranks on: ``score``, a built-in metric, or a check a
+    Verifier grades."""
     heldout: list[str] = Field(default_factory=list)
     """Tasks kept back for confirmation. ``plural run --benchmark`` leaves them out,
     and every run that includes them is counted as a peek."""

@@ -190,7 +190,7 @@ Follow these steps in order. Validation in step 5 reports anything you missed.
    `runtime.provider` to what your old project used. Python behavior, such as an
    Environment class or a Verifier's `check` and `reward` functions, stays Python and is
    referenced from the manifest, for example
-   `python: environment.py:SupportQueue` or `check: verify.py:check`.
+   `python: environment.py:SupportQueue` or `run: verify.py:check`.
 4. Replace object references with names: a Task lists `environment: <name>` and
    `verifiers: [<name>]`, and a Benchmark lists `tasks: [<name>, ...]`.
 5. Check everything with `plural benchmark validate <name>`. It validates the

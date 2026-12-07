@@ -25,10 +25,11 @@ from plural.jobs import Job, JobResult, TrialResult
 from plural.tasks import Benchmark, Task
 from plural.types import Message, Tool
 from plural.verifiers import (
-    AgentVerifier,
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Episode,
     HumanVerifier,
+    JudgeVerifier,
     Verifier,
     VerifierOutput,
 )
@@ -122,7 +123,6 @@ _HOMES: dict[str, tuple[str, ...]] = {
         "STOP_REASONS",
         "EpisodeOutcome",
         "EpisodeUsage",
-        "RubricCriterion",
         "Step",
         "VerifierRuntime",
     ),
@@ -135,7 +135,10 @@ _RENAMED: dict[str, str] = {
     "Studio": "plural.Client",
     "TimeoutError": "plural.errors.PluralTimeoutError",
     "Trial": "plural.execution.engine.TrialRunner",
-    "total_reward": "a Verifier's own check; rewards never become a score",
+    "total_reward": "a Verifier's own run; rewards never become a score",
+    "DeterministicVerifier": "plural.CodeVerifier",
+    "AgentVerifier": "plural.JudgeVerifier",
+    "RubricCriterion": "plural.Check",
 }
 
 __getattr__ = module_getattr(
@@ -153,11 +156,11 @@ except PackageNotFoundError:
 
 __all__ = [
     "Agent",
-    "AgentVerifier",
     "App",
     "Benchmark",
+    "Check",
     "Client",
-    "DeterministicVerifier",
+    "CodeVerifier",
     "Environment",
     "Episode",
     "Harness",
@@ -168,6 +171,7 @@ __all__ = [
     "HumanVerifier",
     "Job",
     "JobResult",
+    "JudgeVerifier",
     "Message",
     "Runtime",
     "State",

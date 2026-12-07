@@ -276,7 +276,7 @@ from plural import Episode, VerifierOutput
 
 def ticket_closed(episode: Episode) -> VerifierOutput:
     ticket = episode.apps["crm"].query("get_ticket", id="T-7")
-    return VerifierOutput(score=float(ticket["status"] == "closed"))
+    return VerifierOutput(checks={"closed": ticket["status"] == "closed"})
 ```
 
 `query` refuses a tool that changes state, and returns the tool's structured content

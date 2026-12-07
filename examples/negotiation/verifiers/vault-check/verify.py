@@ -15,12 +15,11 @@ def measure(step: Step) -> dict[str, dict[str, float]]:
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """1 when the vault opened, fewer tries scoring no higher; both seats share it."""
+    """Whether the vault opened; both seats share it."""
     state = episode.apps["vault"].final
     opened = bool(state["opened"])
     return VerifierOutput(
-        score=1.0 if opened else 0.0,
-        metrics={"opened": float(opened)},
+        checks={"opened": opened},
         evidence=[
             f"{'opened' if opened else 'stayed shut'} after {state['tries']} tries and {state['moves']} moves"
         ],

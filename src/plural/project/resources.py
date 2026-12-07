@@ -66,13 +66,7 @@ from plural.project.manifests import (
 )
 from plural.sandbox.catalog import RuntimeSettingsError, runtime_from_settings, runtime_provider
 from plural.tasks import RELEASE_FIELDS, Benchmark, Task
-from plural.verifiers import (
-    AgentVerifier,
-    DeterministicVerifier,
-    HumanVerifier,
-    Verifier,
-    VerifierDefinition,
-)
+from plural.verifiers import CodeVerifier, Verifier, VerifierDefinition
 
 SCAFFOLD_MARKER = "PLURAL-TODO"
 _VERIFIER_ADAPTER: TypeAdapter[VerifierDefinition] = TypeAdapter(VerifierDefinition)
@@ -262,6 +256,11 @@ def declared_dependencies(kind: str, payload: Mapping[str, Any]) -> tuple[Resour
         refs.extend(
             ResourceRef(TASK.name, name)
             for name in payload.get("tasks") or ()
+            if isinstance(name, str)
+        )
+        refs.extend(
+            ResourceRef(VERIFIER.name, name)
+            for name in payload.get("verifiers") or ()
             if isinstance(name, str)
         )
         refs.extend(
@@ -498,7 +497,12 @@ def _build_verifier(
     payload: dict[str, Any], directory: Path, catalog: ModelCatalog, problems: list[str]
 ) -> Verifier | None:
     prepared = dict(payload)
-    prepared.setdefault("kind", "deterministic")
+    if "type" not in prepared and "kind" not in prepared:
+        problems.append("type: is required: code (a program grades), judge (a model), or human")
+        return None
+    run = prepared.get("run")
+    if isinstance(run, str) and run.endswith(".py") and " " not in run and ":" not in run:
+        prepared["run"] = f"{run}:check"
     bound = False
     measure = prepared.get("measure")
     if isinstance(measure, dict) and isinstance(measure.get("python"), str):
@@ -508,7 +512,7 @@ def _build_verifier(
                 return None
             prepared["measure_every"] = measure["every"]
         prepared["measure"] = measure["python"]
-    for hook in ("check", "reward", "hindsight", "measure"):
+    for hook in ("run", "reward", "hindsight", "measure"):
         reference = prepared.get(hook)
         if not (isinstance(reference, str) and _looks_like_reference(reference)):
             continue
@@ -525,7 +529,7 @@ def _build_verifier(
     except ValidationError as exc:
         problems.extend(validation_problems(exc))
         return None
-    if bound and isinstance(verifier, DeterministicVerifier):
+    if bound and isinstance(verifier, CodeVerifier):
         verifier.bind_source(source_digest(directory), directory)
     return verifier
 
@@ -659,7 +663,8 @@ def _load_task(workspace: Workspace, ref: ResourceRef, directory: Path) -> Local
                     },
                     context={"catalog": workspace.catalog},
                 )
-                task.definition()
+                if task.verifiers:
+                    task.definition()
             except ValidationError as exc:
                 problems.extend(validation_problems(exc))
             except (TypeError, ValueError) as exc:
@@ -671,9 +676,6 @@ _TASK_HINTS = {
     "environment": (
         "environment: is required. Name the one Environment this Task runs in, "
         "for example `environment: support-desk` (create one with `plural env init <name>`)"
-    ),
-    "verifiers": (
-        "verifiers: needs at least one Verifier name, for example `verifiers: [resolved]`"
     ),
 }
 
@@ -797,7 +799,12 @@ def _load_benchmark(workspace: Workspace, ref: ResourceRef, directory: Path) -> 
         tasks = [_dependency(workspace, ResourceRef(TASK.name, name)) for name in manifest.tasks]
         problems.extend(item for item in tasks if isinstance(item, str))
         loaded = [item for item in tasks if isinstance(item, LocalResource)]
-        problems.extend(_score_compatibility(manifest, loaded))
+        if len(set(manifest.verifiers)) != len(manifest.verifiers):
+            problems.append("verifiers: each Verifier may be listed once")
+        graders = [
+            _dependency(workspace, ResourceRef(VERIFIER.name, name)) for name in manifest.verifiers
+        ]
+        problems.extend(f"verifiers: {item}" for item in graders if isinstance(item, str))
         for item in manifest.opponents:
             name, _, version = item.partition("@")
             opponent = _dependency(workspace, ResourceRef(AGENT.name, name))
@@ -819,38 +826,15 @@ def _load_benchmark(workspace: Workspace, ref: ResourceRef, directory: Path) -> 
                         "primary_metric": manifest.primary_metric,
                         "heldout": tuple(manifest.heldout),
                         "tasks": tuple(item.value for item in loaded),
+                        "verifiers": tuple(
+                            item.value for item in graders if isinstance(item, LocalResource)
+                        ),
                         **{field: getattr(manifest, field) for field in RELEASE_FIELDS},
                     }
                 )
             except ValidationError as exc:
                 problems.extend(validation_problems(exc))
     return _finish(workspace, ref, directory, benchmark, dependencies, problems)
-
-
-def _score_compatibility(manifest: BenchmarkManifest, tasks: list[LocalResource]) -> list[str]:
-    """Check that every Task's Verifiers can score inside the Benchmark range.
-
-    A Benchmark ranks on the Verifier score. A rubric whose criteria can score
-    outside ``scoring.score_range`` would produce scores the ranking cannot
-    place, so it is rejected here rather than at result time.
-
-    Returns:
-        One problem per incompatible Verifier.
-    """
-    low, high = manifest.scoring.score_range
-    problems = []
-    for task in tasks:
-        for verifier in task.value.verifiers:
-            if not isinstance(verifier, (AgentVerifier, HumanVerifier)):
-                continue
-            for criterion in verifier.criteria:
-                if criterion.min_score < low or criterion.max_score > high:
-                    problems.append(
-                        f"task {task.ref.name!r}: Verifier {verifier.name!r} criterion "
-                        f"{criterion.name!r} scores {criterion.min_score}..{criterion.max_score}, "
-                        f"outside scoring.score_range {low}..{high}"
-                    )
-    return problems
 
 
 def _begin(

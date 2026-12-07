@@ -8,7 +8,7 @@ import pytest
 from fakes import FakeProvider, training
 from pydantic import ValidationError
 
-from plural import DeterministicVerifier, Episode
+from plural import CodeVerifier, Episode
 from plural.agents import AgentBinding, AgentDefinition
 from plural.execution import JobRunner, JobStore
 from plural.execution.replay import replay_verifier
@@ -28,7 +28,7 @@ from plural.rewards import (
     training_export,
 )
 from plural.sandbox import ExecRequest, ExecResult, SandboxHandle
-from plural.verifiers import Step, WeightedVerifier
+from plural.verifiers import Check, Step
 
 EPISODE: list[dict[str, Any]] = [
     {"sequence": 1, "event_id": "e1", "kind": "environment.reset", "turn": None},
@@ -296,12 +296,8 @@ async def test_a_job_writes_step_and_hindsight_rewards_to_the_trial_ledger(
         update={
             "verifiers": (
                 *task.verifiers,
-                WeightedVerifier(verifier=DeterministicVerifier(name="broken", hindsight=broken)),
-                WeightedVerifier(
-                    verifier=DeterministicVerifier(
-                        name="finished", version="0.2.0", hindsight=finished
-                    )
-                ),
+                CodeVerifier(name="broken", hindsight=broken),
+                CodeVerifier(name="finished", version="0.2.0", hindsight=finished),
             )
         }
     )
@@ -338,24 +334,23 @@ async def test_a_job_writes_step_and_hindsight_rewards_to_the_trial_ledger(
 
 
 def test_a_verifier_may_give_only_hindsight_credit() -> None:
-    verifier = DeterministicVerifier(name="efficiency", hindsight="verify.py:efficiency")
-    assert not verifier.scores
+    verifier = CodeVerifier(name="efficiency", hindsight="verify.py:efficiency")
+    assert not verifier.grades
     assert verifier.model_dump(mode="json")["hindsight"] == {"python": "verify.py:efficiency"}
-    with pytest.raises(ValueError, match="accepts one HindsightTrial"):
-        DeterministicVerifier(name="bad", hindsight=42)
-    assert "hindsight" not in DeterministicVerifier(name="plain", check=["true"])._hash_payload()
+    with pytest.raises(ValueError, match="hindsight must be a function"):
+        CodeVerifier(name="bad", hindsight=42)
+    plain = CodeVerifier(name="plain", run=["true"], checks=(Check(name="ok", pass_fail=True),))
+    assert "hindsight" not in plain._hash_payload()
 
 
 def _progress(step: Step) -> float:
     return 0.25
 
 
-@pytest.mark.parametrize("check", ["total_reward", {"builtin": "total_reward"}])
-def test_total_reward_is_refused_because_a_reward_never_becomes_a_score(check: Any) -> None:
-    with pytest.raises(ValueError, match="check: total_reward was removed; rewards never become"):
-        DeterministicVerifier.model_validate(
-            {"name": "return", "check": check, "reward": _progress}
-        )
+@pytest.mark.parametrize("run", ["total_reward", {"reward": "total"}])
+def test_total_reward_is_refused_because_a_reward_never_becomes_a_score(run: Any) -> None:
+    with pytest.raises(ValueError, match="run: total_reward was removed; rewards never become"):
+        CodeVerifier.model_validate({"name": "return", "run": run, "reward": _progress})
     with pytest.raises(AttributeError, match="Episode.rewards was removed"):
         _ = Episode().rewards
     with pytest.raises(AttributeError, match="EpisodeOutcome.total_reward was removed"):
@@ -363,10 +358,10 @@ def test_total_reward_is_refused_because_a_reward_never_becomes_a_score(check: A
 
 
 def test_a_verifier_needs_a_check_a_reward_or_both() -> None:
-    rewards_only = DeterministicVerifier(name="progress", reward=_progress)
-    assert not rewards_only.scores
-    with pytest.raises(ValueError, match="Give it check"):
-        DeterministicVerifier(name="empty")
+    rewards_only = CodeVerifier(name="progress", reward=_progress)
+    assert not rewards_only.grades
+    with pytest.raises(ValueError, match="Give it run"):
+        CodeVerifier(name="empty")
 
 
 def test_an_earlier_ledger_reads_its_rewarder_as_the_verifier() -> None:
@@ -387,7 +382,12 @@ def test_replaying_a_verifier_reports_what_a_stored_trial_cannot_support(tmp_pat
     (tmp_path / "episode.jsonl").write_text(
         json.dumps({"kind": "environment.step", "event_id": "e1", "action": "guess"}) + "\n"
     )
-    verifier = DeterministicVerifier(name="solved", check=["true"], reward=lambda step: 1.0)
+    verifier = CodeVerifier(
+        name="solved",
+        run=["true"],
+        reward=lambda step: 1.0,
+        checks=(Check(name="solved", pass_fail=True),),
+    )
     # On an evaluation Trial reward never runs, so it has nothing to report.
     assert replay_verifier(verifier, tmp_path).problems == [
         item
@@ -399,4 +399,4 @@ def test_replaying_a_verifier_reports_what_a_stored_trial_cannot_support(tmp_pat
     assert replay.rewards == []
     assert replay.output is None
     assert any("no recorded State per step" in item for item in replay.problems)
-    assert any("check runs as a command" in item for item in replay.problems)
+    assert any("run is a command" in item for item in replay.problems)

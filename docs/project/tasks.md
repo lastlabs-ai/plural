@@ -254,7 +254,7 @@ initial_state:
 
 with the invoice at `tasks/duplicate-charge/resources/invoice.csv`, the policy listed
 in `environments/ticket-triage/environment.yaml`, and the
-[DeterministicVerifier example](verifiers.md#deterministicverifier) as `correct-team`.
+[code Verifier example](verifiers.md#check-the-final-answer) as `correct-team`.
 Validate, preview, then run it with a Plural API key (see [Jobs](../running/jobs.md)):
 
 ```bash

@@ -122,8 +122,12 @@ config:
 ```yaml
 # verifiers/correct-category/verifier.yaml
 name: correct-category
-kind: deterministic
-check: verify.py:check
+type: code
+run: verify.py
+checks:
+  - name: correct_category
+    pass_fail: true
+    gate: true
 ```
 
 Plural hashes the whole resource folder, so helper modules and data files beside the

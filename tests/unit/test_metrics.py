@@ -10,16 +10,18 @@ import pytest
 from pydantic import ValidationError
 
 from plural import (
-    AgentVerifier,
     App,
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Environment,
     Episode,
+    JudgeVerifier,
     Runtime,
     State,
     VerifierOutput,
     action,
 )
+from plural.environments.definition import EnvironmentDefinition, EnvironmentRuntime
 from plural.execution.replay import replay_verifier
 from plural.execution.trial_metrics import trial_metrics
 from plural.integrity.checks import judge_probe
@@ -28,16 +30,27 @@ from plural.metrics import (
     MetricSpec,
     aggregate_metric,
     aggregate_series,
-    default_score,
     judge,
     metric_failures,
 )
 from plural.sandbox import DownloadedFile
-from plural.verifiers import RubricCriterion, Step, coerce_verifier_output, criterion_metrics
+from plural.tasks import TaskDefinition
+from plural.verifiers import Step, coerce_verifier_output, score_of, scored_values
 
 
 def _running(aggregate: str, **fields: Any) -> MetricSpec:
     return MetricSpec(name="cash", kind="running", aggregate=aggregate, **fields)
+
+
+def _task(name: str, *verifiers: CodeVerifier) -> TaskDefinition:
+    return TaskDefinition(
+        task_id=name,
+        instructions=f"Solve {name}",
+        environment=EnvironmentDefinition(
+            name=f"env-{name}", runtime=EnvironmentRuntime(provider="docker")
+        ),
+        verifiers=verifiers,
+    )
 
 
 def test_a_metric_declares_what_it_needs() -> None:
@@ -80,111 +93,109 @@ def test_none_is_not_applicable_and_left_out_of_aggregates() -> None:
     assert row.pass_hat_k == 0.5
     assert row.pass_at_k == 1.0
     assert row.k == 2
-    assert default_score([gate], {"price_correct": None}) == 1.0
+    price = Check(name="price_correct", pass_fail=True)
+    assert score_of(scored_values([price], {"price_correct": None})) == 1.0
 
 
-def test_a_verifier_with_only_number_metrics_needs_no_score() -> None:
+def test_a_verifier_with_only_number_checks_needs_no_score() -> None:
     def check(episode: Episode) -> dict[str, float]:
         return {"margin_usd": 12.5, "turns_taken": 3}
 
-    verifier = DeterministicVerifier(
+    verifier = CodeVerifier(
         name="books",
-        check=check,
+        run=check,
         evidence_required=False,
-        metrics=[
-            {"name": "margin_usd", "kind": "number", "unit": "USD"},
-            {"name": "turns_taken", "kind": "number", "direction": "lower"},
+        checks=[
+            {"name": "margin_usd", "number": "USD"},
+            {"name": "turns_taken", "number": True, "direction": "lower"},
         ],
     )
     output = verifier.invoke(Episode())
-    assert output.score == 1.0
-    assert output.metrics == {"margin_usd": 12.5, "turns_taken": 3.0}
+    assert output.checks == {"margin_usd": 12.5, "turns_taken": 3.0}
+    assert verifier.score(output.checks) == 1.0
 
 
-def test_declared_metrics_are_checked_and_scores_is_an_alias() -> None:
-    specs = (
-        MetricSpec(name="decision_correct", kind="binary"),
-        MetricSpec(name="price_correct", kind="binary"),
-        MetricSpec(name="margin_usd", kind="number"),
+def test_declared_checks_are_checked() -> None:
+    verifier = CodeVerifier(
+        name="quote-check",
+        run=["true"],
+        checks=(
+            Check(name="decision_correct", pass_fail=True),
+            Check(name="price_correct", pass_fail=True),
+            Check(name="margin_usd", number=True),
+        ),
     )
     output = coerce_verifier_output(
-        {"scores": {"decision_correct": 1, "extra": 0.5}, "metrics": {"price_correct": None}},
-        verifier_name="quote-check",
-        metrics=specs,
+        {"decision_correct": 1, "price_correct": None, "margin_usd": None}, verifier
     )
-    # The score is the mean of the applicable binary metrics: decision_correct only.
-    assert output.score == 1.0
-    assert output.metrics == {"price_correct": None, "decision_correct": 1.0}
-    assert output.scores == {"extra": 0.5}
-    with pytest.raises(ValueError, match="in both scores and metrics"):
+    # The score is the mean of the applicable pass/fail checks: decision_correct only.
+    assert verifier.score(output.checks) == 1.0
+    assert output.checks == {"decision_correct": 1.0, "price_correct": None, "margin_usd": None}
+    with pytest.raises(ValueError, match="returned no value for 'price_correct', 'margin_usd'"):
+        coerce_verifier_output({"decision_correct": 1}, verifier)
+    with pytest.raises(ValueError, match="'tone', which it does not grade"):
         coerce_verifier_output(
-            {"scores": {"margin_usd": 1}, "metrics": {"margin_usd": 2}},
-            verifier_name="q",
-            metrics=specs,
+            {
+                "checks": {
+                    "decision_correct": 1,
+                    "price_correct": 1,
+                    "margin_usd": 3,
+                    "tone": 3,
+                }
+            },
+            verifier,
         )
-    with pytest.raises(ValueError, match="does not declare"):
-        coerce_verifier_output({"metrics": {"tone": 3}}, verifier_name="q", metrics=specs)
     with pytest.raises(ValueError, match="must be 0 or 1"):
         coerce_verifier_output(
-            {"metrics": {"decision_correct": 0.5}}, verifier_name="q", metrics=specs
+            {"decision_correct": 0.5, "price_correct": 1, "margin_usd": 1}, verifier
         )
-    with pytest.raises(ValueError, match="declares none"):
-        coerce_verifier_output({"score": 1, "metrics": {"x": 1}}, verifier_name="q")
-    with pytest.raises(ValidationError, match="needs a score"):
-        VerifierOutput()
+    with pytest.raises(ValueError, match="score was removed"):
+        coerce_verifier_output({"score": 1, "checks": {"decision_correct": 1}}, verifier)
+    with pytest.raises(ValidationError, match="score was removed"):
+        VerifierOutput(score=1)  # type: ignore[call-arg]
 
 
-def test_existing_verifiers_and_tasks_keep_their_hashes() -> None:
-    plain = DeterministicVerifier(name="plain", check=["true"])
+def test_a_verifiers_checks_are_its_metrics_and_its_hash() -> None:
+    plain = CodeVerifier(name="plain", run=["true"], checks=(Check(name="ok", pass_fail=True),))
     payload = plain._hash_payload()
     assert "metrics" not in payload
     assert "measure" not in payload
-    judge = AgentVerifier(
+    grader = JudgeVerifier(
         name="tone",
         model="openai/gpt-5.6-luna",
         instructions="Judge the tone.",
-        criteria=[RubricCriterion(name="Tone", description="1-5", min_score=1, max_score=5)],
+        checks=[Check(name="tone", description="1-5", scale=(1, 5))],
     )
-    assert "metrics" not in judge._hash_payload()
-    # Its rubric still produces a rating metric, by the criterion's name.
-    assert [(item.name, item.kind, item.range) for item in judge.metric_specs] == [
+    assert [(item.name, item.kind, item.range) for item in grader.metric_specs] == [
         ("tone", "rating", (1.0, 5.0))
     ]
-    assert criterion_metrics(judge, {"Tone": 4}) == {"tone": 4.0}
-    declared = plain.model_copy(update={"metrics": (MetricSpec(name="ok", kind="binary"),)})
+    assert grader.score({"tone": 4}) == 0.75
+    declared = plain.model_copy(update={"checks": (Check(name="ok", pass_fail=True, gate=True),)})
     assert declared.content_hash != plain.content_hash
 
 
-def test_a_measure_hook_needs_a_running_metric() -> None:
-    with pytest.raises(ValidationError, match="declare at least one"):
-        DeterministicVerifier(name="books", measure=_measure)
-    verifier = DeterministicVerifier(
+def test_a_measure_hook_needs_a_check_measured_over_time() -> None:
+    with pytest.raises(ValidationError, match="at least one"):
+        CodeVerifier(name="books", measure=_measure)
+    with pytest.raises(ValidationError, match="Add measure"):
+        CodeVerifier(name="books", run=["true"], checks=RUNNING)
+    verifier = CodeVerifier(
         name="books",
         measure="verify.py:measure",
-        metrics=[{"name": "cash", "kind": "running", "aggregate": "final"}],
+        checks=[{"name": "cash", "number": True, "over_time": "final"}],
     )
     assert verifier.model_dump(mode="json")["measure"] == {"python": "verify.py:measure"}
     assert verifier.measure_ref == "verify.py:measure"
 
 
-def test_metric_names_are_unique_across_a_tasks_verifiers() -> None:
-    from test_package_execution import make_task
-
+def test_check_names_are_unique_across_a_tasks_verifiers() -> None:
     def check(episode: Episode) -> dict[str, float]:
         return {"ok": 1}
 
-    first = DeterministicVerifier(name="a", check=check, metrics=[{"name": "ok", "kind": "binary"}])
+    first = CodeVerifier(name="a", run=check, checks=[{"name": "ok", "pass_fail": True}])
     second = first.model_copy(update={"name": "b"})
-    task = make_task("one", "docker")
-    from plural.verifiers import WeightedVerifier
-
-    with pytest.raises(ValidationError, match="both produce metric 'ok'"):
-        task.model_validate(
-            {
-                **task.model_dump(),
-                "verifiers": (WeightedVerifier(verifier=first), WeightedVerifier(verifier=second)),
-            }
-        )
+    with pytest.raises(ValidationError, match="both grade check 'ok'"):
+        _task("one", first, second)
 
 
 class TillState(State):
@@ -227,17 +238,21 @@ def _check(episode: Episode) -> dict[str, float]:
 
 
 RUNNING = [
-    {"name": "cash", "kind": "running", "aggregate": "min"},
-    {"name": "solvent", "kind": "binary"},
+    {"name": "cash", "number": True, "over_time": "min"},
+    {"name": "solvent", "pass_fail": True},
 ]
 
 
+def _books() -> CodeVerifier:
+    return CodeVerifier(name="books", run=_check, measure=_measure, checks=RUNNING)
+
+
 def test_the_host_samples_running_metrics_after_each_action() -> None:
-    books = DeterministicVerifier(name="books", check=_check, measure=_measure, metrics=RUNNING)
-    broken = DeterministicVerifier(
+    books = _books()
+    broken = CodeVerifier(
         name="broken",
         measure=_broken,
-        metrics=[{"name": "other", "kind": "running", "aggregate": "final"}],
+        checks=[{"name": "other", "number": True, "over_time": "final"}],
     )
     environment = Environment(apps=[Till()], runtime=Runtime.local())
     environment.reset(verifiers=[books, broken])
@@ -279,14 +294,8 @@ def test_each_state_line_says_whether_the_agent_or_the_environment_changed_it(
 
 
 def test_a_trial_gets_its_metrics_from_checks_points_and_built_ins() -> None:
-    from test_package_execution import make_task
-
-    books = DeterministicVerifier(name="books", check=_check, measure=_measure, metrics=RUNNING)
-    from plural.verifiers import WeightedVerifier
-
-    task = make_task("one", "docker").model_copy(
-        update={"verifiers": (WeightedVerifier(verifier=books),)}
-    )
+    books = _books()
+    task = _task("one", books)
     points = [
         {"step": 1, "verifier": "books", "values": {"cash": 15.0}},
         {"step": 2, "verifier": "books", "values": {"cash": -4.0}},
@@ -299,10 +308,10 @@ def test_a_trial_gets_its_metrics_from_checks_points_and_built_ins() -> None:
     result = VerifierResult(
         verifier_name="books",
         verifier_digest=books.content_hash,
-        kind="deterministic",
+        type="code",
         status="succeeded",
         score=0.0,
-        metrics={"solvent": 0.0},
+        checks={"solvent": 0.0},
     )
     values = trial_metrics(
         task,
@@ -337,7 +346,7 @@ def test_a_trial_gets_its_metrics_from_checks_points_and_built_ins() -> None:
 
 def test_a_task_check_reports_a_failing_binary_metric() -> None:
     result = VerifierResult.model_construct(
-        verifier_name="quote-check", score=0.0, scores={}, metrics={"price_correct": 0.0}
+        verifier_name="quote-check", score=0.0, checks={"price_correct": 0.0}
     )
     trial = TrialResult.model_construct(
         status="succeeded", score=0.0, verifier_results=(result,), receipt=None
@@ -357,35 +366,25 @@ def test_replaying_a_verifier_replays_measure(tmp_path: Path) -> None:
     ]
     (tmp_path / "states.jsonl").write_text("".join(json.dumps(s) + "\n" for s in states))
     (tmp_path / "steps.jsonl").write_text("".join(json.dumps(s) + "\n" for s in steps))
-    books = DeterministicVerifier(name="books", check=_check, measure=_measure, metrics=RUNNING)
-    replay = replay_verifier(books, tmp_path)
+    replay = replay_verifier(_books(), tmp_path)
     assert replay.problems == []
     assert [(p["step"], p["values"]) for p in replay.metrics] == [
         (1, {"cash": 15.0}),
         (2, {"cash": 2.0}),
     ]
     assert replay.output is not None
-    assert replay.output.metrics == {"solvent": 1.0}
+    assert replay.output.checks == {"solvent": 1.0}
 
 
 def test_the_leaderboard_ranks_on_the_benchmarks_primary_metric() -> None:
     from types import SimpleNamespace
 
-    from test_package_execution import make_task
-
     from plural.agents import AgentBinding, AgentDefinition
     from plural.execution.engine import _agent_aggregates
     from plural.jobs import BenchmarkJobSource, JobSpec
     from plural.tasks import BenchmarkDefinition
-    from plural.verifiers import WeightedVerifier
 
-    books = DeterministicVerifier(name="books", check=_check, measure=_measure, metrics=RUNNING)
-    tasks = tuple(
-        make_task(name, "docker").model_copy(
-            update={"verifiers": (WeightedVerifier(verifier=books),)}
-        )
-        for name in ("one", "two")
-    )
+    tasks = tuple(_task(name, _books()) for name in ("one", "two"))
     with pytest.raises(ValidationError, match="primary_metric 'profit'"):
         BenchmarkDefinition(name="shop", tasks=tasks, primary_metric="profit")
     benchmark = BenchmarkDefinition(name="shop", tasks=tasks, primary_metric="cash")
@@ -463,17 +462,13 @@ def test_a_trial_passes_when_every_applicable_gate_passes() -> None:
     )
 
 
-def test_rating_metrics_from_colliding_criterion_names_stay_apart() -> None:
-    grader = AgentVerifier(
-        name="reply",
-        model="openai/gpt-5.6-luna",
-        instructions="Judge the reply.",
-        criteria=[
-            RubricCriterion(name="Tone", description="1-5", min_score=1, max_score=5),
-            RubricCriterion(name="tone!", description="1-5", min_score=1, max_score=5),
-            RubricCriterion(name="TONE", description="1-5", min_score=1, max_score=5),
-        ],
-    )
-    assert [item.name for item in grader.metric_specs] == ["tone", "tone_2", "tone_3"]
-    rated = criterion_metrics(grader, {"Tone": 2.0, "tone!": 5.0, "TONE": 4.0})
-    assert rated == {"tone": 2.0, "tone_2": 5.0, "tone_3": 4.0}
+def test_a_check_is_named_as_its_metric_and_named_once() -> None:
+    with pytest.raises(ValidationError, match="lowercase"):
+        Check(name="Tone", scale=(1, 5))
+    with pytest.raises(ValidationError, match="lists check tone more than once"):
+        JudgeVerifier(
+            name="reply",
+            model="openai/gpt-5.6-luna",
+            instructions="Judge the reply.",
+            checks=[Check(name="tone", scale=(1, 5)), Check(name="tone", pass_fail=True)],
+        )

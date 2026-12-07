@@ -47,7 +47,7 @@ from plural.sandbox import (
     SandboxProvider,
 )
 from plural.tasks import TaskDefinition
-from plural.verifiers import DeterministicVerifier
+from plural.verifiers import CodeVerifier
 
 WORKSPACE = "/workspace/environment"
 HOST_COMMAND = ("python", "-m", "plural.apps.daemon")
@@ -220,9 +220,8 @@ def reward_hook_files(
     """
     entries: list[dict[str, Any]] = []
     uploads: list[FileUpload] = []
-    for index, binding in enumerate(task.verifiers):
-        verifier = binding.verifier
-        if not isinstance(verifier, DeterministicVerifier):
+    for index, verifier in enumerate(task.verifiers):
+        if not isinstance(verifier, CodeVerifier):
             continue
         hooks = [
             (kind, function, reference)
@@ -269,7 +268,7 @@ def reward_hook_files(
             if kind == "measure":
                 entry["hook"] = "measure"
                 entry["metrics"] = [
-                    spec.name for spec in verifier.metrics if spec.kind == "running"
+                    spec.name for spec in verifier.metric_specs if spec.kind == "running"
                 ]
                 if verifier.measure_every is not None:
                     entry["every"] = verifier.measure_every.model_dump(exclude_none=True)
@@ -287,15 +286,14 @@ def verifier_sources(task: TaskDefinition) -> list[Path]:
         The resolved paths.
     """
     paths: list[Path] = []
-    for binding in task.verifiers:
-        verifier = binding.verifier
-        if not isinstance(verifier, DeterministicVerifier):
+    for verifier in task.verifiers:
+        if not isinstance(verifier, CodeVerifier):
             continue
         if verifier.source_dir is not None:
             paths.append(verifier.source_dir.resolve())
             continue
         for hook in (
-            verifier.check_fn,
+            verifier.run_fn,
             verifier.reward_fn,
             verifier.hindsight_fn,
             verifier.measure_fn,

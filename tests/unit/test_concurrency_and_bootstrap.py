@@ -37,7 +37,7 @@ from plural.sandbox.models import (
     SandboxRequirements,
 )
 from plural.tasks import BenchmarkDefinition, TaskDefinition
-from plural.verifiers import DeterministicVerifier, VerifierRuntime, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier, VerifierRuntime
 
 
 def _task(
@@ -66,12 +66,11 @@ def _task(
             apps=apps,
         ),
         verifiers=(
-            WeightedVerifier(
-                verifier=DeterministicVerifier(
-                    name="exact",
-                    check=("python", "verify.py"),
-                    runtime=VerifierRuntime(provider=provider),
-                )
+            CodeVerifier(
+                name="exact",
+                run=("python", "verify.py"),
+                checks=(Check(name="correct", pass_fail=True),),
+                runtime=VerifierRuntime(provider=provider),
             ),
         ),
     )

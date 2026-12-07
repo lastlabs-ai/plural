@@ -46,7 +46,15 @@ from plural.project import (
     check_name,
 )
 from plural.project.cases import read_cases, write_cases
-from plural.project.layout import AGENT, BENCHMARK, ENVIRONMENT, HARNESS, TASK, split_version
+from plural.project.layout import (
+    AGENT,
+    BENCHMARK,
+    ENVIRONMENT,
+    HARNESS,
+    TASK,
+    VERIFIER,
+    split_version,
+)
 from plural.project.membership import add_tasks, remove_tasks
 from plural.project.runs import DEFAULT_HARNESS
 from plural.project.sync import (
@@ -1030,6 +1038,46 @@ def _init_command(app: typer.Typer, kind: ResourceKind) -> None:
             """
             create_environment(name, python=python, bare=bare)
 
+    elif kind is VERIFIER:
+
+        @app.command("init")
+        @handled
+        def init_verifier(
+            name: str = typer.Argument(help="Verifier name."),
+            verifier_type: str | None = typer.Option(
+                None,
+                "--type",
+                help="code, judge, or human. Asked for when omitted in a terminal.",
+            ),
+            model: str | None = typer.Option(
+                None, "--model", "-m", help=f"A judge's model. Default {STARTER_MODEL}."
+            ),
+        ) -> None:
+            """Create a Verifier: a program, a model, or a person grades each episode.
+
+            Without --type it asks one question: can a program check the result
+            exactly? Yes makes a code Verifier; no makes a judge.
+            """
+            if verifier_type is None:
+                if not sys.stdin.isatty():
+                    raise ProjectError(
+                        "Choose how it grades with --type code (a program checks the result "
+                        "exactly), judge (a model grades it), or human."
+                    )
+                exact = typer.confirm("Can a program check the result exactly?", default=True)
+                verifier_type = "code" if exact else "judge"
+            if verifier_type not in {"code", "judge", "human"}:
+                raise ProjectError(f"--type {verifier_type!r}: choose code, judge, or human.")
+            if model and verifier_type != "judge":
+                raise ProjectError("--model is for a judge; drop it or use --type judge.")
+            create(name, verifier_type=verifier_type, model=model)
+            if verifier_type == "judge":
+                typer.echo(
+                    "A judge starts uncalibrated. Grade Trials yourself with "
+                    f"`plural trial review`, then `plural verifier check {name}` reports how "
+                    "often it agrees with you."
+                )
+
     else:
 
         @app.command("init")
@@ -1398,3 +1446,46 @@ def _print_local(payload: dict[str, Any]) -> None:
         typer.echo(f"  Description:  {payload['description']}")
     typer.echo(f"  Depends on:   {', '.join(payload['depends_on']) or '-'}")
     typer.echo(f"  Hosted:       {payload['hosted']}")
+
+
+@handled
+def verifier_check(
+    name: str = typer.Argument(help="The Verifier, by name."),
+    probes: bool = typer.Option(
+        True,
+        "--probes/--no-probes",
+        help="Run the reference and probe Agents on the Tasks it grades. --no-probes "
+        "only looks for mistakes.",
+    ),
+    rerun: bool = typer.Option(
+        False, "--rerun", help="Run the probes again, even for unchanged Tasks."
+    ),
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Check a Verifier for the common mistakes, and prove the Tasks it grades are fair.
+
+    It warns on a vague judge check or one that asks two things, a scale without
+    levels, a check that reads only the answer when the Task changes the world,
+    free text compared by exact match, a judge from the same model family as an
+    Agent, no gate, and a last run where every Trial passed or every one failed.
+    Then each Task it grades runs its reference policy, which must pass, and the
+    do-nothing and echo probes, which must fail. Problems exit 1.
+    """
+    from plural.project.checks import verifier_report
+
+    space = workspace()
+    space.load(ResourceRef(VERIFIER.name, name))
+
+    def progress(line: str) -> None:
+        if not as_json:
+            typer.echo(muted(line), err=True)
+
+    report, ran = verifier_report(space, name, probes=probes, rerun=rerun, progress=progress)
+    _share_checks(ran)
+    emit(
+        report.model_dump(mode="json"),
+        as_json=as_json,
+        text=lambda: _print_report(report),
+    )
+    if report.problems:
+        raise typer.Exit(1)

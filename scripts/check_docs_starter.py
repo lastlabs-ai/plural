@@ -153,29 +153,27 @@ try:
         assert len(trials) == 6 and all(t["score"] == 1 for t in trials), suites
         ModelFixture.wrong = True
         failed_quality = json.loads(_run("run", "-t", "ticket-1", "-a", "careful", "--json"))
-        assert failed_quality["trials"][0]["score"] == 0, failed_quality
+        wrong = failed_quality["trials"][0]
+        assert wrong["passed"] is False and wrong["score"] < 1, failed_quality
         ModelFixture.wrong = False
 
         jobs = root / ".plural/jobs"
         assert not list(jobs.rglob("rewards.jsonl")), "an evaluation Job keeps no rewards"
 
-        _run("verifier", "init", "triage-review")
-        (root / "verifiers/triage-review/verify.py").unlink()
+        _run("verifier", "init", "triage-review", "--type", "human")
         (root / "verifiers/triage-review/verifier.yaml").write_text(
             yaml.safe_dump(
                 {
                     "name": "triage-review",
                     "version": "0.1.0",
-                    "kind": "human",
-                    "criteria": [
+                    "type": "human",
+                    "checks": [
                         {
                             "name": "fit",
-                            "description": "The category matches the ticket.",
-                            "min_score": 0,
-                            "max_score": 2,
+                            "description": "Does the category match the ticket?",
+                            "pass_fail": True,
                         }
                     ],
-                    "weight": 0.5,
                 },
                 sort_keys=False,
             )
@@ -198,8 +196,8 @@ try:
             trial_id,
             "--verifier",
             "triage-review",
-            "--score",
-            "2",
+            "--check",
+            "fit=pass",
             "--feedback",
             "Verified fixture.",
         )

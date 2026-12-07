@@ -40,7 +40,7 @@ from plural.sandbox import (
 from plural.sandbox.base import KILL_USER_PROCESSES
 from plural.sandbox.daytona import _CHECK_ARTIFACT
 from plural.tasks import TaskDefinition
-from plural.verifiers import DeterministicVerifier, Episode, Step, VerifierOutput, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier, Episode, Step, VerifierOutput
 
 SECRET = "admin-secret-value"
 
@@ -49,11 +49,14 @@ def _progress(step: Step) -> float:
     return 1.0
 
 
+OK = (Check(name="ok", pass_fail=True),)
+
+
 def _scored(episode: Episode) -> VerifierOutput:
-    return VerifierOutput(score=1, evidence=("ok",))
+    return VerifierOutput(checks={"ok": True}, evidence=("ok",))
 
 
-def _task(verifier: DeterministicVerifier) -> TaskDefinition:
+def _task(verifier: CodeVerifier) -> TaskDefinition:
     game = AppDefinition(
         name="game",
         kind="python",
@@ -67,7 +70,7 @@ def _task(verifier: DeterministicVerifier) -> TaskDefinition:
         environment=EnvironmentDefinition(
             name="desk", apps=(game,), runtime=EnvironmentRuntime(provider="docker")
         ),
-        verifiers=(WeightedVerifier(verifier=verifier),),
+        verifiers=(verifier,),
     )
 
 
@@ -198,7 +201,7 @@ class _Ordered(FakeProvider):
 async def test_the_job_kills_harness_processes_before_reading_files_or_finishing(
     tmp_path: Path,
 ) -> None:
-    spec = _spec(_task(DeterministicVerifier(name="progress", check=_scored, reward=_progress)))
+    spec = _spec(_task(CodeVerifier(name="progress", run=_scored, reward=_progress, checks=OK)))
     provider = _Ordered("docker")
 
     result = await JobRunner(
@@ -433,7 +436,7 @@ async def test_a_timeout_is_retried_only_when_the_host_ran_no_step(
     tmp_path: Path, steps: int, runs: int
 ) -> None:
     spec = _spec(
-        _task(DeterministicVerifier(name="progress", check=_scored, reward=_progress)),
+        _task(CodeVerifier(name="progress", run=_scored, reward=_progress, checks=OK)),
         retry=RetryPolicy(max_retries=1, initial_backoff_seconds=0, max_backoff_seconds=0),
     )
     provider = _TimesOut("docker")
@@ -509,10 +512,10 @@ async def test_with_apps_the_harness_files_never_stand_in_for_the_host(tmp_path:
     def check(episode: Episode) -> VerifierOutput:
         seen["observation"] = episode.observation
         seen["terminated"] = episode.outcome.terminated
-        return VerifierOutput(score=1, evidence=("ok",))
+        return VerifierOutput(checks={"ok": True}, evidence=("ok",))
 
     spec = _spec(
-        _task(DeterministicVerifier(name="progress", check=check, reward=_progress)),
+        _task(CodeVerifier(name="progress", run=check, reward=_progress, checks=OK)),
         _planting_agent(),
     )
     provider = _Planted("docker")
@@ -565,10 +568,11 @@ async def test_the_job_masks_secrets_in_host_steps_and_verifier_errors(tmp_path:
     def check(episode: Episode) -> VerifierOutput:
         raise ValueError("judge key judge-key-value was rejected")
 
-    verifier = DeterministicVerifier(
+    verifier = CodeVerifier(
         name="progress",
-        check=check,
+        run=check,
         reward=_progress,
+        checks=OK,
         secrets=(SecretReference(name="JUDGE_KEY"),),
     )
     spec = _spec(_task(verifier))

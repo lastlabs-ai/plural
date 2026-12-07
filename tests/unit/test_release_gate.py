@@ -40,13 +40,13 @@ def test_packaged_schemas_are_valid_json_schemas() -> None:
     paths = sorted((ROOT / "src" / "plural" / "schemas" / "packages").glob("*.json"))
     assert {path.name for path in paths} == {
         "Agent.schema.json",
-        "AgentVerifier.schema.json",
         "Benchmark.schema.json",
-        "DeterministicVerifier.schema.json",
+        "CodeVerifier.schema.json",
         "Environment.schema.json",
         "HumanVerifier.schema.json",
         "Harness.schema.json",
         "Job.schema.json",
+        "JudgeVerifier.schema.json",
         "Task.schema.json",
     }
     for path in paths:

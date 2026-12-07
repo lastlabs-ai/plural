@@ -44,13 +44,19 @@ def test_a_bare_environment_gets_plural_and_an_app_host_on_a_remote_runtime(
     from plural import Environment, Runtime, Task
     from plural.execution.bootstrap import needs_plural
     from plural.execution.engine import TrialRunner
-    from plural.verifiers import DeterministicVerifier, VerifierOutput
+    from plural.verifiers import Check, CodeVerifier, VerifierOutput
 
     task = Task(
         name="bare",
         instructions="Write a file.",
         environment=Environment(name="files", runtime=Runtime(provider=provider)),
-        verifiers=[DeterministicVerifier(name="ok", check=lambda _: VerifierOutput(score=1.0))],
+        verifiers=[
+            CodeVerifier(
+                name="ok",
+                run=lambda _: VerifierOutput(checks={"ok": True}),
+                checks=[Check(name="ok", pass_fail=True)],
+            )
+        ],
     ).definition()
     package = native_workspace_v1()
     # The native loop is a copied script, not Plural code, so Plural is installed only
@@ -100,7 +106,7 @@ class _Model(BaseHTTPRequestHandler):
 
     def _judge(self, body: dict[str, Any]) -> None:
         JUDGED.append(json.loads(body["messages"][0]["content"]))
-        verdict = {"scores": {"file": 1}, "evidence": ["march-total.txt"], "feedback": ""}
+        verdict = {"checks": {"file": True}, "evidence": ["march-total.txt"], "feedback": ""}
         self._reply({"choices": [{"message": {"content": json.dumps(verdict)}}]})
 
     def _reply(self, body: dict[str, Any]) -> None:
@@ -268,7 +274,10 @@ episode = Episode.from_input()
 found = episode.workspace.list("**/march-total.txt")
 text = episode.workspace.read(found[0]).strip() if found else ""
 json.dump(
-    {"score": float(text == episode.expected["total_usd"]), "evidence": [f"read {text!r}"]},
+    {
+        "checks": {"file_read": text == episode.expected["total_usd"]},
+        "evidence": [f"read {text!r}"],
+    },
     open("verifier-result.json", "w"),
 )
 """
@@ -283,8 +292,9 @@ def test_command_and_judge_verifiers_read_the_same_workspace(tmp_path: Path, mod
             {
                 "name": "file-command",
                 "version": "1.0.0",
-                "kind": "deterministic",
-                "check": [sys.executable, "-c", _COMMAND_CHECK],
+                "type": "code",
+                "run": [sys.executable, "-c", _COMMAND_CHECK],
+                "checks": [{"name": "file_read", "pass_fail": True}],
             }
         ),
         encoding="utf-8",
@@ -296,10 +306,12 @@ def test_command_and_judge_verifiers_read_the_same_workspace(tmp_path: Path, mod
             {
                 "name": "file-judge",
                 "version": "1.0.0",
-                "kind": "agent",
+                "type": "judge",
                 "model": "openai/gpt-5.6-luna",
                 "instructions": "Judge the file the Agent wrote.",
-                "criteria": [{"name": "file", "description": "The file holds the total."}],
+                "checks": [
+                    {"name": "file", "pass_fail": True, "description": "The file holds the total."}
+                ],
             }
         ),
         encoding="utf-8",
@@ -311,7 +323,7 @@ def test_command_and_judge_verifiers_read_the_same_workspace(tmp_path: Path, mod
         ),
         encoding="utf-8",
     )
-    env["PLURAL_GATEWAY_URL"] = f"{model}/v1"
+    env.update(PLURAL_GATEWAY_URL=f"{model}/v1", PLURAL_API_KEY="pk_test_judge")
     trial = _run(project, env)
     stored = next((project / ".plural/jobs").glob(f"*/trials/{trial['trial_id']}/result.json"))
     verdicts = json.loads(stored.read_text())["verifier_results"]

@@ -16,7 +16,8 @@ from typer.testing import CliRunner
 
 from plural import (
     Agent,
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Environment,
     Episode,
     Job,
@@ -39,7 +40,13 @@ from plural.local_models import (
 
 def answered_paid(episode: Episode) -> VerifierOutput:
     paid = "PAID" in json.dumps(episode.trajectory)
-    return VerifierOutput(score=float(paid), evidence=(f"PAID in the trajectory: {paid}",))
+    return VerifierOutput(checks={"paid": paid}, evidence=(f"PAID in the trajectory: {paid}",))
+
+
+def paid_verifier() -> CodeVerifier:
+    return CodeVerifier(
+        name="paid", run=answered_paid, checks=(Check(name="paid", pass_fail=True),)
+    )
 
 
 def _reply(model: str | None = None, **extra: Any) -> dict[str, Any]:
@@ -309,7 +316,7 @@ def _task() -> Task:
         name="refund-01",
         instructions="Say PAID.",
         environment=Environment(name="support", runtime=Runtime.local()),
-        verifiers=[DeterministicVerifier(name="paid", check=answered_paid)],
+        verifiers=[paid_verifier()],
     )
 
 

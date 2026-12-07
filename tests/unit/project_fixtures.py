@@ -73,9 +73,14 @@ FILES = {
     "verifiers/resolved/verifier.yaml": """
         name: resolved
         version: 0.1.0
-        kind: deterministic
-        check: verify.py:check
+        type: code
+        run: verify.py
         reward: verify.py:reward
+        checks:
+          - name: correct
+            pass_fail: true
+            gate: true
+            description: The answer follows the refund policy.
     """,
     "verifiers/resolved/verify.py": """
         from plural import Episode, VerifierOutput
@@ -85,7 +90,7 @@ FILES = {
         def check(episode: Episode) -> VerifierOutput:
             expected = "refunded" if episode.state.get("refundable") else "denied"
             correct = episode.state.get("answer") == expected
-            return VerifierOutput(score=float(correct), evidence=[f"expected={expected}"])
+            return VerifierOutput(checks={"correct": correct}, evidence=[f"expected={expected}"])
 
 
         def reward(step: Step) -> float:

@@ -157,7 +157,7 @@ read-only action on the still-running system, so a Verifier checks the real thin
 instead of trusting the Agent; see
 [Check the work in a Verifier](../guides/connect-mcp-server.md#6-check-the-work-in-a-verifier).
 Apps hold facts and never judge them; in a training Job, per-step rewards come from a
-Verifier's [`reward` function](../project/verifiers.md#reward-each-step).
+Verifier's [`reward` function](../project/verifiers.md#rewards-for-training).
 
 Draw random numbers from `self.rng`, not `random`. Its seed, `self.seed`, depends
 only on the Task and the attempt, so every Agent on attempt 2 faces the same shuffle.

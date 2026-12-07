@@ -28,7 +28,7 @@ from plural.benchmarks.publication import (
 from plural.benchmarks.results import MeasuredMean
 from plural.environments import ExecutionLimits
 from plural.identity import revision_hash
-from plural.verifiers import DeterministicVerifier, RubricCriterion
+from plural.verifiers import Check, CodeVerifier
 
 
 def task(name: str, *, max_turns: int = 8) -> Task:
@@ -42,10 +42,10 @@ def task(name: str, *, max_turns: int = 8) -> Task:
             limits=ExecutionLimits(max_turns=max_turns),
         ),
         verifiers=(
-            DeterministicVerifier(
+            CodeVerifier(
                 name="solved",
-                check="python verifier.py",
-                criteria=(RubricCriterion(name="correct", description="Correct."),),
+                run="python verifier.py",
+                checks=(Check(name="correct", description="Correct.", pass_fail=True),),
             ),
         ),
     )

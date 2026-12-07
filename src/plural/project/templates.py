@@ -144,6 +144,7 @@ def resource_scaffold(
     harness: str | None = None,
     external: str | None = None,
     python: bool = False,
+    verifier_type: str = "code",
 ) -> Scaffold:
     """Files for ``plural <kind> init <name>``.
 
@@ -183,8 +184,8 @@ def resource_scaffold(
         verifier_lines = (
             "verifiers:\n" + "".join(f"  - {item}\n" for item in verifiers)
             if verifiers
-            else "# PLURAL-TODO: name at least one Verifier that scores this Task.\n"
-            "# verifiers:\n#   - <verifier-name>\n"
+            else "# PLURAL-TODO: name the Verifiers that grade this Task, unless its\n"
+            "# Benchmark's verifiers: grade it.\n# verifiers:\n#   - <verifier-name>\n"
         )
         return Scaffold(
             files={
@@ -195,10 +196,18 @@ def resource_scaffold(
             },
             directories=("resources",),
         )
+    if kind is VERIFIER and verifier_type == "judge":
+        return Scaffold(
+            files={VERIFIER.manifest: _JUDGE_YAML.format(name=name, model=model or STARTER_MODEL)}
+        )
+    if kind is VERIFIER and verifier_type == "human":
+        return Scaffold(files={VERIFIER.manifest: _HUMAN_YAML.format(name=name)})
     if kind is VERIFIER:
         return Scaffold(
             files={
-                VERIFIER.manifest: _VERIFIER_YAML.format(name=name),
+                VERIFIER.manifest: _VERIFIER_YAML.format(
+                    name=name, check="done", description="The episode did what the Task asked."
+                ),
                 "verify.py": _VERIFIER_PY,
             }
         )
@@ -283,7 +292,11 @@ def starter_scaffolds(environment: str) -> list[tuple[ResourceKind, str, Scaffol
             verifier,
             Scaffold(
                 files={
-                    VERIFIER.manifest: _VERIFIER_YAML.format(name=verifier),
+                    VERIFIER.manifest: _VERIFIER_YAML.format(
+                        name=verifier,
+                        check="correct",
+                        description="The submitted answer is the one the Task expects.",
+                    ),
                     "verify.py": _STARTER_VERIFIER_PY,
                 }
             ),
@@ -604,63 +617,109 @@ _TASK_INSTRUCTION = """\
 """
 
 _VERIFIER_YAML = """\
-# Verifier: what counts as a good episode for the Tasks that list it.
-# check scores the finished episode; Tasks and Benchmarks rank on that score.
-# reward rewards each action and hindsight credits steps once the episode is
-# over. Both run only in training Jobs, and never change the score.
-# Try changes on stored Trials with `plural verifier try {name} --job JOB_ID`.
+# Verifier: a program that grades each episode on the checks below.
+# Plural scores a Trial as the mean of its pass_fail and scale checks; a gate
+# is a check the Trial must pass. Try changes on stored Trials with
+# `plural verifier try {name} --job JOB_ID`, and review it with
+# `plural verifier check {name}`.
 name: {name}
-kind: deterministic
-check: verify.py:check
+type: code
+run: verify.py
+checks:
+  - name: {check}
+    pass_fail: true
+    gate: true
+    description: {description}
+# reward credits each action in training Jobs only, and never reaches the score.
 # reward: verify.py:reward
-# hindsight: verify.py:hindsight
-weight: 1
+"""
+
+_JUDGE_YAML = """\
+# Verifier: a model grades each episode on the checks below. It sees only what
+# looks_at names, and the Task's expected answer only when you list expected.
+# A judge starts uncalibrated: grade Trials yourself with `plural trial review`,
+# and `plural verifier check {name}` reports how often it agrees with you.
+name: {name}
+type: judge
+model: {model}
+instructions: >-
+  Grade the Agent's final answer to the Task. Judge only what the evidence shows.
+looks_at: [task, answer]
+checks:
+  # PLURAL-TODO: ask one specific question per check.
+  - name: answers_the_question
+    pass_fail: true
+    gate: true
+    description: Does the answer address what the Task asked, without inventing facts?
+  - name: tone
+    scale: [1, 5]
+    levels:
+      1: Rude or dismissive.
+      3: Neutral and correct.
+      5: Warm, clear, and specific to the customer.
+"""
+
+_HUMAN_YAML = """\
+# Verifier: a person grades each episode on the checks below with
+# `plural trial review submit TRIAL --check NAME=VALUE`. Until they do, the
+# Trial waits for review and has no score.
+name: {name}
+type: human
+instructions: Read the Agent's answer and the Task, then grade each check.
+checks:
+  # PLURAL-TODO: ask one specific question per check.
+  - name: acceptable
+    pass_fail: true
+    gate: true
+    description: Would you send this answer to the customer as it is?
 """
 
 _VERIFIER_PY = '''\
-"""Verify an episode: score the finished episode with check, and reward each action with reward."""
+"""Grade a finished episode: return a value for each check in verifier.yaml."""
 
 from plural import Episode, VerifierOutput
 from plural.verifiers import Step
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Return a score from 0 to 1 with evidence a reviewer can check."""
+    """Return each check's value, with evidence a reviewer can check."""
     # PLURAL-TODO: compare episode.state with what the Task asked for.
     done = bool(episode.state.get("done"))
-    return VerifierOutput(score=float(done), evidence=[f"done={done}"])
+    return VerifierOutput(checks={"done": done}, evidence=[f"done={done}"])
 
 
 def reward(step: Step) -> float | None:
-    """Reward one action, or return None to give none. Turn it on in verifier.yaml.
+    """Reward one action in a training Job, or return None to give none.
 
-    It can read step.observation, step.current_state, or step.apps["name"].
+    Turn it on in verifier.yaml. It reads step.observation, step.current_state,
+    or step.apps["name"], and never reaches the score.
     """
     return -0.1 if step.error else None
 '''
 
 _STARTER_VERIFIER_PY = '''\
-"""Verify an episode: score the finished episode with check, and reward each action with reward."""
+"""Grade a finished episode: return a value for each check in verifier.yaml."""
 
 from plural import Episode, VerifierOutput
 from plural.verifiers import Step
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Return a score from 0 to 1 with evidence a reviewer can check."""
+    """Return each check's value, with evidence a reviewer can check."""
     # PLURAL-TODO: replace this example: compare episode.state with what the Task asked for.
     answer = str(episode.state.get("answer", "")).strip().lower()
     expected = str(episode.state.get("expected", "")).strip().lower()
     correct = bool(answer) and answer == expected
     return VerifierOutput(
-        score=float(correct), evidence=[f"answer={answer!r}", f"expected={expected!r}"]
+        checks={"correct": correct}, evidence=[f"answer={answer!r}", f"expected={expected!r}"]
     )
 
 
 def reward(step: Step) -> float | None:
-    """Reward one action, or return None to give none. Turn it on in verifier.yaml.
+    """Reward one action in a training Job, or return None to give none.
 
-    It can read step.observation, step.current_state, or step.apps["name"].
+    Turn it on in verifier.yaml. It reads step.observation, step.current_state,
+    or step.apps["name"], and never reaches the score.
     """
     return -0.1 if step.error else None
 '''

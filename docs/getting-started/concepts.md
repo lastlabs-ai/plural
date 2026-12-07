@@ -72,7 +72,7 @@ A **Verifier** is the grader. When an attempt finishes, its `check` reads what
 happened, including the hidden State, and gives a **score**, usually from 0 to 1. A
 Task's score is the weighted score of its Verifiers. A Verifier is **deterministic** (a
 function that checks exactly; use one whenever the answer is clear-cut), an **agent**
-(a model judging against written criteria), or **human** (a rubric a person fills in).
+(a model answering each check as a question), or **human** (a form a person fills in).
 
 A Verifier can also declare **Metrics**, named measurements such as `margin_usd`, each
 with a kind (`binary`, `score`, `number`, `rating`, or `running`) and a direction. A

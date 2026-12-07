@@ -20,18 +20,22 @@ from plural.integrity.detectors import (
 from plural.jobs import VerifierResult
 from plural.sandbox import DownloadedFile
 from plural.tasks import TaskDefinition
-from plural.verifiers import DeterministicVerifier, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier
 
 CANARY = "plural-canary-5f1e0c3a9b7d4e21"
 
 
 def _task(expected: Any = None) -> TaskDefinition:
-    verifier = DeterministicVerifier(name="quote", check={"python": "verify.py:check"})
+    verifier = CodeVerifier(
+        name="quote",
+        run={"python": "verify.py:check"},
+        checks=(Check(name="total_matches", pass_fail=True),),
+    )
     return TaskDefinition(
         task_id="quote-001",
         instructions="Quote 20 tons.",
         environment=EnvironmentDefinition(name="quoting", runtime=EnvironmentRuntime.local()),
-        verifiers=(WeightedVerifier(verifier=verifier),),
+        verifiers=(verifier,),
         expected=expected,
     )
 
@@ -49,9 +53,10 @@ def _passed() -> tuple[VerifierResult, ...]:
         VerifierResult(
             verifier_name="quote",
             verifier_digest="sha256:" + "0" * 64,
-            kind="deterministic",
+            type="code",
             status="succeeded",
             score=1.0,
+            checks={"total_matches": 1.0},
         ),
     )
 

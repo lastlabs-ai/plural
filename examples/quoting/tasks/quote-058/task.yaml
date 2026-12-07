@@ -3,7 +3,5 @@ name: quote-058
 version: 1.0.0
 instructions: instruction.md
 environment: quoting
-verifiers:
-  - quote-check
 expected:
   decision: handoff

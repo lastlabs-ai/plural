@@ -14,7 +14,7 @@ from plural.errors import ConfigurationError
 from plural.hosted.api import UPLOAD_TIMEOUT, api_root_for
 from plural.jobs import BenchmarkJobSource, JobSpec
 from plural.tasks import BenchmarkDefinition, TaskDefinition
-from plural.verifiers import DeterministicVerifier, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier
 
 BASE = "https://api.example.com/api/v1"
 
@@ -173,7 +173,13 @@ def test_push_task_and_agent_revision_references(tmp_path: Path) -> None:
         name="case-1",
         instructions="Solve it.",
         environment=Environment(name="World", runtime=Runtime.docker()),
-        verifiers=[DeterministicVerifier(name="correct", check="python verify.py")],
+        verifiers=[
+            CodeVerifier(
+                name="correct",
+                run="python verify.py",
+                checks=(Check(name="correct", pass_fail=True),),
+            )
+        ],
     )
     for collection, slug, parent_id in (
         ("tasks", "case-1", "task_1"),
@@ -217,8 +223,10 @@ def test_submit_job_and_transition_cancel(tmp_path: Path) -> None:
         instructions="Solve it.",
         environment=EnvironmentDefinition(name="World"),
         verifiers=(
-            WeightedVerifier(
-                verifier=DeterministicVerifier(name="correct", check=("python", "verify.py"))
+            CodeVerifier(
+                name="correct",
+                run=("python", "verify.py"),
+                checks=(Check(name="correct", pass_fail=True),),
             ),
         ),
     )
@@ -276,10 +284,10 @@ def test_watch_events_and_submit_human_review(tmp_path: Path) -> None:
     assert [event["sequence"] for event in client.jobs.watch("job_1")] == [1, 2]
     client.reviews.submit(
         "review_1",
-        scores={"correct": 1},
+        checks={"correct": 1},
         feedback="approved",
         idempotency_key="review-submit-1",
     )
     payload = json.loads(submission.calls.last.request.content)
-    assert payload["scores"] == {"correct": 1.0}
+    assert payload["checks"] == {"correct": 1}
     assert payload["idempotency_key"] == "review-submit-1"

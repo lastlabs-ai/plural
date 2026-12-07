@@ -36,7 +36,7 @@ the vendors never see the answer. An App holds the count the agent submits, and 
 Verifier compares it with the true count:
 
 ```python
-from plural import App, DeterministicVerifier, Environment, Runtime, State, Task
+from plural import App, Check, CodeVerifier, Environment, Runtime, State, Task
 from plural import VerifierOutput, action
 from plural.environments import Resource
 
@@ -57,7 +57,7 @@ class Takeoff(App[Count]):
 
 
 def doors(episode) -> VerifierOutput:
-    return VerifierOutput(score=float(episode.state.get("doors") == 12))
+    return VerifierOutput(checks={"right_count": episode.state.get("doors") == 12})
 
 
 task = Task(
@@ -65,7 +65,9 @@ task = Task(
     instructions="Count the doors on drawing A-201 and submit the number.",
     environment=Environment(name="drawings", apps=[Takeoff()], runtime=Runtime.local()),
     resources=[Resource.from_file("drawings/A-201.pdf")],
-    verifiers=[DeterministicVerifier(name="doors", check=doors)],
+    verifiers=[
+        CodeVerifier(name="doors", run=doors, checks=[Check(name="right_count", pass_fail=True)])
+    ],
 )
 ```
 

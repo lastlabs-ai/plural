@@ -342,8 +342,8 @@ class _Loaded:
     def metrics(self) -> dict[str, MetricSpec]:
         specs: dict[str, MetricSpec] = {}
         for task in self.spec.tasks:
-            for binding in task.verifiers:
-                for metric in getattr(binding.verifier, "metrics", ()) or ():
+            for verifier in task.verifiers:
+                for metric in verifier.metric_specs:
                     specs.setdefault(metric.name, metric)
         return specs
 

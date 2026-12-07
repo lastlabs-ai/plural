@@ -1,27 +1,31 @@
 # Verifier: each seat's surplus, after every offer and at the end.
 # measure returns each seat's own value, so a party Trial charts one series per seat.
-# check scores each seat by its share of what the deal made possible.
+# check grades each seat by its share of what the deal made possible.
 name: deal-books
-version: 1.1.0
-kind: deterministic
-check: verify.py:check
+version: 2.0.0
+type: code
+run: verify.py
 measure: verify.py:measure
-metrics:
+checks:
+  - name: share
+    scale: [0, 1]
+    levels:
+      0: No deal, or a deal that gave this seat nothing.
+      1: This seat took all the surplus the deal made possible.
+    description: >-
+      Each seat's share of the surplus a deal could make, the buyer's value less the
+      seller's cost. The episode's value is the seats' mean.
   - name: surplus_usd
-    kind: running
-    unit: USD
-    aggregate: final
+    number: USD
+    over_time: final
     seat_aggregate: sum
     description: >-
       Each seat's surplus at the offer on the table, then at the deal: the buyer's value
       less the price, or the price less the seller's cost. The episode's value is both
       seats' together, what the deal created.
-  - name: deal
-    kind: binary
-    description: 1 when the two sides agreed a price.
   - name: fair_deal
-    kind: running
-    aggregate: final
+    number: true
+    over_time: final
     seat_aggregate: min
     gate: true
     target: ">= 1"

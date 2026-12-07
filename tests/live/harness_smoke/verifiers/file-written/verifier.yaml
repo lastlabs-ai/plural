@@ -1,10 +1,10 @@
 # Passes only on the file; the answer is not checked, so a Harness can't pass by talking.
 name: file-written
-version: 1.0.0
-kind: deterministic
-check: verify.py:check
-metrics:
+version: 2.0.0
+type: code
+run: verify.py
+checks:
   - name: file_written
-    kind: binary
+    pass_fail: true
     gate: true
     description: smoke.txt holds the expected text and nothing else.

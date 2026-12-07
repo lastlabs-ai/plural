@@ -1261,21 +1261,30 @@ def review_list(
 @handled
 def review_submit(
     target: str = typer.Argument(help="Trial id, or a review assignment id with --hosted."),
-    score: list[str] = typer.Option(
-        ..., "--score", help="`criterion=value`, or a bare value for a one-criterion rubric."
+    check: list[str] = typer.Option(
+        [],
+        "--check",
+        help="`check=value`: pass or fail for a pass_fail check, a number for a scale "
+        "or number, n/a when it does not apply. Repeatable.",
     ),
+    score: list[str] = typer.Option([], "--score", hidden=True),
     verifier: str | None = typer.Option(None, "--verifier", help="Human Verifier (local)."),
     feedback: str = typer.Option("", "--feedback", help="Notes for the record."),
     hosted: bool = typer.Option(False, "--hosted", help="Submit a hosted assignment."),
 ) -> None:
-    """Record a human score. Submissions are append-only."""
+    """Record a person's grades for a human Verifier's checks. Submissions are append-only."""
+    if score:
+        raise ProjectError("--score was removed. Grade each check with --check name=value.")
+    if not check:
+        raise ProjectError("Grade each check with --check name=value.")
+    values = _check_values(check)
     space = workspace()
     if hosted:
         client = _hosted_client(space, required=True)
         assert client is not None
         client.reviews.submit(
             target,
-            scores=_scores(score, None),
+            checks=values,
             idempotency_key=uuid.uuid4().hex,
             feedback=feedback,
         )
@@ -1288,10 +1297,10 @@ def review_submit(
     store = JobStore(space.project.jobs_dir)
     spec = store.load_spec(job_id)
     humans = [
-        item.verifier
+        item
         for task in spec.tasks
         for item in task.verifiers
-        if item.verifier.kind == "human" and (verifier is None or item.verifier.name == verifier)
+        if item.type == "human" and (verifier is None or item.name == verifier)
     ]
     names = sorted({item.name for item in humans})
     if len(names) != 1:
@@ -1301,27 +1310,32 @@ def review_submit(
             else f"Trial {target} has no human Verifier"
             + (f" named {verifier!r}." if verifier else ".")
         )
-    human = next(item for item in humans if item.name == names[0])
-    criteria = [criterion.name for criterion in getattr(human, "rubric", ())]
-    JobRunner(spec, store=store).submit_review(
-        target, names[0], _scores(score, criteria), feedback=feedback
-    )
+    JobRunner(spec, store=store).submit_review(target, names[0], values, feedback=feedback)
     typer.echo(f"Recorded review of trial {target} for verifier {names[0]}.")
 
 
-def _scores(values: list[str], criteria: list[str] | None) -> dict[str, float]:
-    scores: dict[str, float] = {}
+_CHECK_WORDS = {"pass": 1.0, "true": 1.0, "yes": 1.0, "fail": 0.0, "false": 0.0, "no": 0.0}
+
+
+def _check_values(values: list[str]) -> dict[str, float | None]:
+    checks: dict[str, float | None] = {}
     for item in values:
         name, separator, raw = item.partition("=")
-        if not separator:
-            if not criteria or len(criteria) != 1 or len(values) != 1:
-                raise ProjectError("Use --score criterion=value for each rubric criterion.")
-            name, raw = criteria[0], item
-        try:
-            scores[name.strip()] = float(raw)
-        except ValueError:
-            raise ProjectError(f"--score {item!r}: expected a number.") from None
-    return scores
+        if not separator or not name.strip():
+            raise ProjectError(f"--check {item!r}: give it as name=value.")
+        word = raw.strip().lower()
+        if word in {"n/a", "na", "none"}:
+            checks[name.strip()] = None
+        elif word in _CHECK_WORDS:
+            checks[name.strip()] = _CHECK_WORDS[word]
+        else:
+            try:
+                checks[name.strip()] = float(raw)
+            except ValueError:
+                raise ProjectError(
+                    f"--check {item!r}: expected pass, fail, a number, or n/a."
+                ) from None
+    return checks
 
 
 def _where(item: dict[str, Any]) -> str:
@@ -1484,8 +1498,8 @@ def _needed_secrets(spec: JobSpec) -> list[str]:
     names: set[str] = set()
     for task in spec.tasks:
         names.update(item.name for item in task.environment.secrets)
-        for binding in task.verifiers:
-            names.update(item.name for item in binding.verifier.secrets)
+        for verifier in task.verifiers:
+            names.update(item.name for item in verifier.secrets)
     for agent in spec.agents:
         if agent.agent.endpoint_key:
             names.add(agent.agent.endpoint_key)

@@ -17,7 +17,7 @@ from plural.harness.builtins import list_builtin_harnesses
 from plural.project import Project, ProjectError, ResourceRef, Workspace
 from plural.project.manifests import HarnessManifest
 from plural.project.resources import load_harness_directory
-from plural.verifiers import DeterministicVerifier
+from plural.verifiers import Check, CodeVerifier
 
 ROOT = Path(__file__).resolve().parents[2]
 BANNED = re.compile(
@@ -58,7 +58,11 @@ def _job(harness: Harness) -> Job:
         name="case",
         instructions="Complete the case.",
         environment=Environment(name="world", runtime=Runtime.docker()),
-        verifiers=(DeterministicVerifier(name="done", check="python verify.py"),),
+        verifiers=(
+            CodeVerifier(
+                name="done", run="python verify.py", checks=(Check(name="done", pass_fail=True),)
+            ),
+        ),
     )
     return Job(
         task,

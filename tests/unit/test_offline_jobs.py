@@ -16,7 +16,7 @@ from plural.harness.retrieval import archive_bytes, validate_archive
 from plural.project import Project, ResourceRef, Workspace
 from plural.project.resources import load_harness_directory
 from plural.sandbox import NetworkMode
-from plural.verifiers import DeterministicVerifier, VerifierRuntime
+from plural.verifiers import Check, CodeVerifier, VerifierRuntime
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "tests" / "fixtures" / "minimal_harness"
@@ -26,7 +26,7 @@ VERIFY = (
     "rows=[json.loads(l) for l in lines if l.strip()]; "
     "assert rows, 'missing harness trajectory'; "
     "pathlib.Path('verifier-result.json').write_text("
-    "json.dumps({'score':1.0,'scores':{'present':1.0},"
+    "json.dumps({'checks':{'present':True},"
     "'evidence':[f'{len(rows)} trajectory rows']})+'\\n')"
 )
 
@@ -39,9 +39,10 @@ def _job(*, provider: str = "local", attempts: int = 1, store: JobStore | None =
         "daytona": lambda: Runtime.daytona(network=NetworkMode.NO_NETWORK),
     }[provider]()
     environment = Environment(name="offline", version="1.0.0", runtime=runtime)
-    verifier = DeterministicVerifier(
+    verifier = CodeVerifier(
         name="evidence-present",
-        check=("python", "-c", VERIFY),
+        run=("python", "-c", VERIFY),
+        checks=(Check(name="present", pass_fail=True),),
         runtime=VerifierRuntime(
             provider=provider,
             image="python:3.12-slim" if isolated else None,
@@ -95,7 +96,9 @@ def test_attempts_are_independent_trials() -> None:
 
 
 def test_a_benchmark_spans_environments_and_agents() -> None:
-    verifier = DeterministicVerifier(name="correct", check=("python", "verify.py"))
+    verifier = CodeVerifier(
+        name="correct", run=("python", "verify.py"), checks=(Check(name="correct", pass_fail=True),)
+    )
     tasks = tuple(
         Task(
             name=name,
@@ -127,8 +130,12 @@ def test_scaffolds_are_incomplete_and_validation_says_what_to_fill_in(
     runner = CliRunner()
     assert runner.invoke(app, ["init", "demo"]).exit_code == 0
     monkeypatch.chdir(tmp_path / "demo")
-    for kind, name in (("env", "queue"), ("verifier", "resolved"), ("task", "refund")):
-        assert runner.invoke(app, [kind, "init", name]).exit_code == 0
+    for command in (
+        ["env", "init", "queue"],
+        ["verifier", "init", "resolved", "--type", "code"],
+        ["task", "init", "refund"],
+    ):
+        assert runner.invoke(app, command).exit_code == 0
     assert "refund" in runner.invoke(app, ["task", "list", "--local"]).output
     assert runner.invoke(app, ["task", "validate", "refund"]).exit_code != 0
 

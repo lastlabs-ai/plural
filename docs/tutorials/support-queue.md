@@ -115,32 +115,39 @@ The model sees `instruction.md` and what its actions return, and nothing else.
 
 ### The Verifier
 
-`check` judges the finished attempt from the final State, not from the AI's own claim.
-`verify.py` reads the private `expected` category and returns a score of 1 or 0 with
-evidence:
+`verifier.yaml` declares two pass/fail checks, both gates, and `verify.py` grades them
+from the final State, not from the AI's own claim, reading the private `expected`
+category:
+
+```yaml
+type: code
+run: verify.py
+checks:
+  - name: correct_category
+    pass_fail: true
+    gate: true
+  - name: response_drafted
+    pass_fail: true
+    gate: true
+```
 
 ```python
 from plural import Episode, VerifierOutput
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Score 1 when the ticket was resolved with the expected category and a reply."""
+    """Whether the ticket was resolved with the expected category, and a reply drafted."""
     state = episode.state
     drafted = bool(str(state.get("draft_reply") or "").strip())
-    correct = bool(state.get("done") and state.get("category") == state.get("expected") and drafted)
-    score = float(correct)
+    correct = bool(state.get("done") and state.get("category") == state.get("expected"))
     return VerifierOutput(
-        score=score,
-        scores={"correct_category": score, "response_drafted": float(drafted)},
-        evidence=[
-            f"status={state.get('status')}",
-            f"category={state.get('category')}",
-            f"correct={correct}",
-        ],
+        checks={"correct_category": correct, "response_drafted": drafted},
+        evidence=[f"category={state.get('category')}", f"drafted={drafted}"],
     )
 ```
 
-The file also returns human-readable `feedback`. `verifier.yaml` names a second
+Plural scores the attempt as the mean of the two checks, and it passes only when both
+do. The file also returns human-readable `feedback`. `verifier.yaml` names a second
 function, `reward`, which only a [training Job](../running/training.md) runs; the
 evaluation runs here never call it.
 
@@ -303,17 +310,17 @@ You should see four Trials. `validate` does not run the Environment, so a missin
 them from a list with
 [`plural task cases`](../project/tasks.md#write-many-tasks-from-a-list-of-cases).
 
-To judge how *good* the reply is, add an
-[AgentVerifier](../project/verifiers.md#agentverifier) with a rubric, or a
-[HumanVerifier](../project/verifiers.md#humanverifier). A Trial with a HumanVerifier
-waits as `awaiting_review` until a person scores it:
+To judge how *good* the reply is, add a
+[judge Verifier](../project/verifiers.md#judge) or a
+[human Verifier](../project/verifiers.md#human). A Trial with a human Verifier
+waits as `awaiting_review` until a person grades its checks:
 
 ```bash
 plural trial review list
-plural trial review submit <trial-id> --verifier <name> --score <value>
+plural trial review submit <trial-id> --verifier <name> --check <check>=<value>
 ```
 
-See [Reviews](../running/reviews.md) for how the human score is combined.
+See [Reviews](../running/reviews.md) for how the reviewed checks join the score.
 
 ### Build it from empty templates
 
@@ -323,7 +330,7 @@ You can also build the same project yourself, offline, one template per piece:
 plural init support-queue
 cd support-queue
 plural env init support-queue --python --bare
-plural verifier init correct-category
+plural verifier init correct-category --type code
 plural task init ticket-1 --environment support-queue --verifier correct-category
 plural benchmark init support-triage
 plural benchmark add ticket-1 --benchmark support-triage

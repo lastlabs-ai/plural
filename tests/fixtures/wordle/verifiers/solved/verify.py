@@ -6,12 +6,11 @@ from plural.verifiers import Step
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Score 1 when the secret was found and 0 otherwise. Report the guesses used."""
+    """Whether the secret was found, and the guesses used."""
     guesses = len(episode.state["guesses"])
     solved = episode.state["solved"]
     return VerifierOutput(
-        score=float(solved),
-        scores={"guesses": float(guesses)},
+        checks={"solved": solved, "guesses": guesses},
         evidence=[f"solved in {guesses}" if solved else f"unsolved after {guesses}"],
     )
 

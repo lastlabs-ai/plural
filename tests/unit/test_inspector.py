@@ -194,7 +194,7 @@ def test_record_finding_checks_its_cause_evidence_and_forks(failed_job: dict[str
         )
     assert not app.terminated()
     with pytest.raises(ValueError, match="didn't fail"):
-        app.record_finding(cause="model", summary="s", evidence=["e"], gates=["solved"])
+        app.record_finding(cause="model", summary="s", evidence=["e"], gates=["guesses"])
     app.record_finding(
         cause="instructions",
         summary="It never guessed nymph.",
@@ -209,6 +209,7 @@ def test_record_finding_checks_its_cause_evidence_and_forks(failed_job: dict[str
         cause="grader",
         summary="The answer key wanted a word not in the list.",
         evidence=["expected nymph"],
+        gates=["solved"],
     )
     assert [item["status"] for item in app.state.findings] == ["inferred", "inferred"]
     assert app.terminated()
@@ -270,6 +271,7 @@ def test_a_remedy_that_names_the_tasks_own_entities_is_refused(
             evidence=["six guesses"],
             critical_step=6,
             instructions="Play Wordle. If the word ends in -ymph, guess NYMPH.",
+            gates=["solved"],
         )
     with pytest.raises(ValueError, match="names 'nymph'"):
         app.record_finding(
@@ -278,6 +280,7 @@ def test_a_remedy_that_names_the_tasks_own_entities_is_refused(
             evidence=["e"],
             critical_step=6,
             note="Tell it the answer is nymph.",
+            gates=["solved"],
         )
     assert not app.state.findings
 
@@ -293,6 +296,7 @@ def test_a_remedy_that_names_the_tasks_own_entities_is_refused(
         evidence=["six guesses"],
         critical_step=6,
         instructions="Play Wordle. Each guess must keep every letter marked present.",
+        gates=["solved"],
     )
     assert app.state.findings[0]["remedy"]["instructions"].startswith("Play Wordle.")
 
@@ -323,15 +327,19 @@ def test_a_model_finding_needs_a_stronger_model_that_beat_the_controls(
     fork("X3", instructions="Use each clue.")
     for tests in ([], ["X1"], ["X2"], ["X3"]):
         with pytest.raises(ValueError, match="stronger model beat the controls"):
-            app.record_finding(cause="model", summary="s", evidence=["e"], tests=tests)
+            app.record_finding(
+                cause="model", summary="s", evidence=["e"], tests=tests, gates=["solved"]
+            )
     fork("X4", model="openai/gpt-5.6-luna" if own != "openai/gpt-5.6-luna" else "x/y")
     app.state.tests[-1]["verdict"] = "no_clear_effect"
     with pytest.raises(ValueError, match="keep looking"):
-        app.record_finding(cause="model", summary="s", evidence=["e"], tests=["X4"])
+        app.record_finding(
+            cause="model", summary="s", evidence=["e"], tests=["X4"], gates=["solved"]
+        )
     app.state.tests[-1]["verdict"] = "likely_matters"
-    assert app.record_finding(cause="model", summary="s", evidence=["e"], tests=["X4"]) == (
-        "Recorded: model, confirmed."
-    )
+    assert app.record_finding(
+        cause="model", summary="s", evidence=["e"], tests=["X4"], gates=["solved"]
+    ) == ("Recorded: model, confirmed.")
 
 
 def test_a_confirmed_finding_ships_the_remedy_its_fork_tested(
@@ -367,9 +375,15 @@ def test_a_confirmed_finding_ships_the_remedy_its_fork_tested(
             evidence=["step 3"],
             tests=["X1"],
             instructions="Remember every clue.",
+            gates=["solved"],
         )
     assert app.record_finding(
-        cause="context", summary="s", evidence=["e"], tests=["X1"], note="Keep the clues."
+        cause="context",
+        summary="s",
+        evidence=["e"],
+        tests=["X1"],
+        note="Keep the clues.",
+        gates=["solved"],
     ) == ("Recorded: context, confirmed.")
     recorded = app.state.findings[0]["remedy"]
     assert recorded["harness_config"]["context"]["summary_instructions"] == "Keep it."
@@ -377,7 +391,12 @@ def test_a_confirmed_finding_ships_the_remedy_its_fork_tested(
 
     again = inspector()
     again.record_finding(
-        cause="context", summary="s", evidence=["e"], tests=["X1"], context=context
+        cause="context",
+        summary="s",
+        evidence=["e"],
+        tests=["X1"],
+        context=context,
+        gates=["solved"],
     )
     assert again.state.findings[0]["remedy"]["harness_config"] == recorded["harness_config"]
 
@@ -455,6 +474,10 @@ def test_finding_check_grades_against_the_answer_key() -> None:
     import importlib.util
 
     from plural import Episode
+    from plural.verifiers import score_of
+
+    def score(output: Any) -> float:
+        return score_of([float(value) for value in output.checks.values() if value is not None])
 
     path = ROOT / "src/plural/inspector/project/verifiers/finding-check/verify.py"
     spec = importlib.util.spec_from_file_location("finding_check", path)
@@ -472,14 +495,14 @@ def test_finding_check_grades_against_the_answer_key() -> None:
     other = {**finding, "cause": "model"}
     episode = Episode(state={"mode": "inspect", "findings": [other, finding]}, expected=expected)
     right = module.check(episode)
-    assert right.score == 1.0 and right.evidence
+    assert score(right) == 1.0 and right.evidence
     wrong = module.check(Episode(state={"mode": "inspect", "findings": [other]}, expected=expected))
-    assert wrong.score == 0.0 and wrong.metrics["cause_correct"] == 0.0
-    assert module.check(Episode(state={"mode": "inspect"}, expected=expected)).score == 0.0
+    assert wrong.checks["cause_correct"] is False and score(wrong) == 0.75
+    assert score(module.check(Episode(state={"mode": "inspect"}, expected=expected))) == 0.0
     task = {**finding, "cause": "task", "critical_step": None}
     keyed = {"cause": "task", "critical_steps": [1], "terms": ["schedule"]}
     unstepped = module.check(Episode(state={"mode": "inspect", "findings": [task]}, expected=keyed))
-    assert unstepped.score == 1.0 and unstepped.metrics["step_correct"] is None
+    assert score(unstepped) == 1.0 and unstepped.checks["step_correct"] is None
 
 
 def _save(job: dict[str, Any], **finding: Any) -> None:
@@ -636,13 +659,13 @@ def test_the_report_computes_every_number_with_its_trials(failed_job: dict[str, 
     report = build_report(space, failed_job["job_id"], compare=failed_job["job_id"], findings=True)
     facts = {item.fact_id: item for item in report.facts}
     row = report.performance[0]
-    assert row.pass_rate is None, "Wordle's Verifier has no gates, so no Trial is judged"
+    assert facts[row.pass_rate or ""].display == "50% (1 of 2)"
     assert facts[row.success_rate or ""].display == "50% (1 of 2)"
     assert set(facts[row.success_rate or ""].trial_ids) == set(failed_job["trials"].values())
     assert report.failures and report.failures.findings[0].cause == "instructions"
     assert report.changes is not None
     dev = report.changes.splits["dev"]
-    assert "pass_rate" not in dev and dev["success_rate"].verdict == "not_enough_data"
+    assert dev["pass_rate"].verdict == dev["success_rate"].verdict == "not_enough_data"
     assert all(item.trial_ids for item in report.facts if item.label.startswith("scripted"))
     text = render_markdown(report)
     for heading in ("performs", "Why it fails", "What changed", "trusted", "Facts"):

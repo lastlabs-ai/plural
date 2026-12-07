@@ -67,13 +67,12 @@ measure:
   python: verify.py:measure
   every:
     sim_time: 1
-metrics:
+checks:
   - name: net_worth_usd
-    kind: running
-    direction: higher
-    unit: USD
-    aggregate: final
-  # ...and two gates: profitable_by_day_60, and stockout_days with target "<= 10"
+    number: USD
+    over_time: final
+  # ...and the profit_vs_target scale, which is the score, and two gates:
+  # profitable_by_day_60, and stockout_days with target "<= 10"
 ```
 
 A year is then 365 points, charted against the day on the Trial page. A Trial passes

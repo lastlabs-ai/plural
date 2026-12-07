@@ -5,9 +5,13 @@ from __future__ import annotations
 import fnmatch
 import re
 from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from plural.project.layout import BENCHMARK, TASK, Project, ProjectError, ResourceRef
 from plural.project.manifests import read_yaml_mapping
+
+if TYPE_CHECKING:
+    from plural.project.resources import Workspace
 
 _TOP_LEVEL_KEY = re.compile(r"^[A-Za-z_][\w-]*\s*:")
 
@@ -116,4 +120,34 @@ def _write_tasks(project: Project, benchmark: str, tasks: list[str]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-__all__ = ["add_tasks", "benchmark_tasks", "remove_tasks"]
+def benchmark_graders(workspace: Workspace, task: str) -> tuple[Any, ...]:
+    """The Verifiers a Task's Benchmarks grade it with, beside its own.
+
+    A Task run on its own takes them from the Benchmarks that list it, which
+    must agree.
+
+    Returns:
+        The Verifiers, or ``()`` when no Benchmark that lists the Task has any.
+
+    Raises:
+        ProjectError: When two Benchmarks list the Task with different Verifiers.
+    """
+    found: dict[tuple[str, ...], tuple[str, tuple[Any, ...]]] = {}
+    for name in workspace.project.names(BENCHMARK):
+        payload = read_yaml_mapping(
+            workspace.project.manifest_path(ResourceRef(BENCHMARK.name, name))
+        )
+        if task not in (payload.get("tasks") or ()) or not payload.get("verifiers"):
+            continue
+        verifiers = tuple(workspace.load(ResourceRef(BENCHMARK.name, name)).value.verifiers)
+        found.setdefault(tuple(item.content_hash for item in verifiers), (name, verifiers))
+    if len(found) > 1:
+        names = ", ".join(sorted(name for name, _ in found.values()))
+        raise ProjectError(
+            f"Task {task!r} is in Benchmarks {names}, which grade it with different "
+            "Verifiers. Run the Benchmark you mean with --benchmark."
+        )
+    return next(iter(found.values()))[1] if found else ()
+
+
+__all__ = ["add_tasks", "benchmark_graders", "benchmark_tasks", "remove_tasks"]

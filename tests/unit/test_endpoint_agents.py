@@ -11,7 +11,8 @@ from pydantic import ValidationError
 
 from plural import (
     Agent,
-    DeterministicVerifier,
+    Check,
+    CodeVerifier,
     Environment,
     Episode,
     Harness,
@@ -72,7 +73,13 @@ class AskTheEndpoint(Harness):
 
 def answered_paid(episode: Episode) -> VerifierOutput:
     paid = "PAID" in json.dumps(episode.trajectory)
-    return VerifierOutput(score=float(paid), evidence=(f"PAID in the trajectory: {paid}",))
+    return VerifierOutput(checks={"paid": paid}, evidence=(f"PAID in the trajectory: {paid}",))
+
+
+def paid_verifier() -> CodeVerifier:
+    return CodeVerifier(
+        name="paid", run=answered_paid, checks=(Check(name="paid", pass_fail=True),)
+    )
 
 
 def test_an_endpoint_agent_needs_no_catalog_model() -> None:
@@ -165,7 +172,7 @@ def test_a_job_runs_an_endpoint_agent_without_a_plural_key(
         name="refund-01",
         instructions="Say PAID.",
         environment=Environment(name="support", runtime=Runtime.local()),
-        verifiers=[DeterministicVerifier(name="paid", check=answered_paid)],
+        verifiers=[paid_verifier()],
     )
     agent = Agent(model="acme/agent", endpoint=agent_server, endpoint_key="ACME_KEY")
 
@@ -188,7 +195,7 @@ def test_a_custom_harness_reaches_the_endpoint_through_complete(
         name="refund-01",
         instructions="Say PAID.",
         environment=Environment(name="support", runtime=Runtime.local()),
-        verifiers=[DeterministicVerifier(name="paid", check=answered_paid)],
+        verifiers=[paid_verifier()],
     )
     agent = Agent(
         model="acme/agent",
@@ -225,7 +232,7 @@ def test_a_local_runtime_names_the_packages_it_lacks(
         name="refund-01",
         instructions="Say PAID.",
         environment=Environment(name="support", runtime=runtime),
-        verifiers=[DeterministicVerifier(name="paid", check=answered_paid)],
+        verifiers=[paid_verifier()],
     )
     agent = Agent(model="acme/agent", endpoint=agent_server, endpoint_key="ACME_KEY")
 

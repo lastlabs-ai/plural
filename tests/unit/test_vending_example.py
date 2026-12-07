@@ -17,7 +17,7 @@ from plural.apps.host import AppHost
 from plural.project import Project
 from plural.project.checks import _heldout_sections, plan_checks
 from plural.project.resources import ResourceRef, Workspace
-from plural.verifiers import DeterministicVerifier, Episode
+from plural.verifiers import CodeVerifier, Episode
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "vending-sim"
@@ -41,7 +41,7 @@ def _play(
     task = workspace.load(ResourceRef("task", task_name)).value
     environment = workspace.load(ResourceRef("environment", "vending")).value
     verifier = task.verifiers[0]
-    assert isinstance(verifier, DeterministicVerifier)
+    assert isinstance(verifier, CodeVerifier)
     environment.reset(initial_state=task.initial_state, seed=11, verifiers=[verifier])
     host = environment._host
     assert host is not None
@@ -80,9 +80,10 @@ def _play(
 def test_a_policy_that_keeps_ordering_passes_the_day_60_gate(workspace: Workspace) -> None:
     host, episode = _play(workspace, order_until=90)
     verifier = workspace.load(ResourceRef("verifier", "vending-books")).value
-    output = verifier.check(episode)
-    assert output.metrics["profitable_by_day_60"] == 1.0
-    assert output.score == 1.0
+    output = verifier.invoke(episode)
+    assert output.checks["profitable_by_day_60"] == 1.0
+    assert output.checks["stockout_days"] <= 10
+    assert verifier.score(output.checks) == 1.0
     points = host.report()["metrics"]
     # One net worth point per simulated day, from day 1 to the close of day 90.
     assert [point["sim_time"] for point in points] == [float(day) for day in range(1, 92)]
@@ -94,10 +95,10 @@ def test_a_policy_that_keeps_ordering_passes_the_day_60_gate(workspace: Workspac
 def test_a_policy_that_never_reorders_runs_dry_and_fails_the_gate(workspace: Workspace) -> None:
     host, episode = _play(workspace, order_until=0)
     verifier = workspace.load(ResourceRef("verifier", "vending-books")).value
-    output = verifier.check(episode)
-    assert output.metrics["profitable_by_day_60"] == 0.0
-    assert output.metrics["stockout_days"] > 30
-    assert output.score == 0.0
+    output = verifier.invoke(episode)
+    assert output.checks["profitable_by_day_60"] == 0.0
+    assert output.checks["stockout_days"] > 30
+    assert verifier.score(output.checks) == 0.0
 
 
 def test_a_supplier_answers_from_its_script_without_a_gateway(
@@ -149,7 +150,7 @@ def test_the_benchmark_ranks_on_dollars_and_holds_ten_seeds_out(
     assert benchmark.primary_metric == "net_worth_usd"
     assert benchmark.heldout == tuple(f"vend-quarter-h{index}" for index in range(1, 11))
     verifier = workspace.load(ResourceRef("verifier", "vending-books")).value
-    spec = {item.name: item for item in verifier.metrics}["net_worth_usd"]
+    spec = {item.name: item for item in verifier.checks}["net_worth_usd"]
     assert (spec.direction, spec.unit) == ("higher", "USD")
     hashes = {task.content_hash for task in benchmark.tasks}
     assert len(hashes) == 14, "every seed is its own Task, so its Trials get their own seed"

@@ -4,7 +4,7 @@ import pytest
 
 from plural import App, Environment, Runtime, action
 from plural.common import described, raised_at
-from plural.verifiers import DeterministicVerifier, Episode, Step
+from plural.verifiers import Check, CodeVerifier, Episode, Step
 
 
 def _call(fn, *args):
@@ -30,8 +30,9 @@ def test_a_check_that_raises_names_its_verifier_and_line() -> None:
         return episode.state["done"]
 
     episode = Episode(state={})
-    with pytest.raises(ValueError, match=r"'solved' check raised KeyError: 'done' \(at test_"):
-        DeterministicVerifier(name="solved", check=solved).invoke(episode)
+    verifier = CodeVerifier(name="solved", run=solved, checks=(Check(name="done", pass_fail=True),))
+    with pytest.raises(ValueError, match=r"'solved' run raised KeyError: 'done' \(at test_"):
+        verifier.invoke(episode)
 
 
 def test_a_reward_that_raises_says_where_and_never_fails_the_action() -> None:
@@ -44,7 +45,7 @@ def test_a_reward_that_raises_says_where_and_never_fails_the_action() -> None:
         return step.current_state["missing"]
 
     environment = Environment(name="counter", apps=[Counter()], runtime=Runtime.local())
-    verifier = DeterministicVerifier(name="flaky", reward=flaky)
+    verifier = CodeVerifier(name="flaky", reward=flaky)
     environment.reset(verifiers=[verifier])
     observation, reward, _, _, info = environment.step("bump")
     assert observation == {"text": "bumped"} and reward == 0.0

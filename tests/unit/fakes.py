@@ -192,8 +192,7 @@ class FakeProvider(SandboxProvider):
         if request.stdin is None:
             self.files[handle.sandbox_id]["verifier-result.json"] = json.dumps(
                 {
-                    "score": 1,
-                    "scores": {"correct": 1},
+                    "checks": {"correct": 1},
                     "evidence": ["result.json"],
                 }
             ).encode()

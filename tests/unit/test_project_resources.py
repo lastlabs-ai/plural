@@ -111,7 +111,7 @@ def test_a_python_job_with_a_deterministic_verifier_resumes_its_own_store(
 
     config = store.job_path(first.job_id) / "config.json"
     stored = json.loads(config.read_text())
-    stored["source"]["task"]["verifiers"][0]["verifier"]["check"]["digest"] = "sha256:" + "0" * 64
+    stored["source"]["task"]["verifiers"][0]["run"]["digest"] = "sha256:" + "0" * 64
     config.write_text(json.dumps(stored))
     with pytest.raises(ValueError, match="lock_incompatible"):
         job().run()
@@ -127,9 +127,10 @@ def test_task_needs_instructions_one_environment_and_a_verifier(project: Project
     message = problems(project, "task", "refund")
     assert "environment" in message and "plural env init" in message
 
+    # A Task may leave its Verifiers to the Benchmarks that list it.
     edit(task / "task.yaml", "verifiers:\n  - resolved\n", "verifiers: []\n")
     (task / "task.yaml").write_text((task / "task.yaml").read_text() + "environment: queue\n")
-    assert "verifier" in problems(project, "task", "refund").lower()
+    load(project, "task", "refund")
 
     edit(task / "task.yaml", "verifiers: []\n", "verifiers:\n  - missing\n")
     message = problems(project, "task", "refund")
@@ -226,17 +227,22 @@ def test_an_unset_title_leaves_serialized_resources_as_before(project: Project) 
         assert "title" not in load(project, kind, name).value.model_dump()
 
 
-def test_benchmark_rejects_verifiers_that_score_outside_its_range(project: Project) -> None:
+def test_a_verifier_in_the_old_shape_names_the_new_one(project: Project) -> None:
     verifier = project.root / "verifiers/reviewer"
     verifier.mkdir()
     (verifier / "verifier.yaml").write_text(
         "name: reviewer\nversion: 0.1.0\nkind: human\n"
         "rubric:\n  - name: tone\n    description: Polite.\n    max_score: 5\n"
     )
-    edit(project.root / "tasks/refund/task.yaml", "  - resolved\n", "  - resolved\n  - reviewer\n")
-    load(project, "task", "refund")
-    message = problems(project, "benchmark", "basics")
-    assert "outside scoring.score_range" in message
+    message = problems(project, "verifier", "reviewer")
+    assert "type" in message and "kind" in message
+
+    (verifier / "verifier.yaml").write_text(
+        "name: reviewer\nversion: 0.1.0\ntype: human\nweight: 2\n"
+        "checks:\n  - name: tone\n    scale: [1, 5]\n    description: Is the reply polite?\n"
+        "    levels: {1: Rude., 5: Gracious.}\n"
+    )
+    assert "weight was removed" in problems(project, "verifier", "reviewer")
 
 
 def test_benchmark_membership_edits_keep_comments(project: Project) -> None:

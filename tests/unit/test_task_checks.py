@@ -17,16 +17,16 @@ from plural.stats import score_summary
 from plural.tasks import TaskDefinition
 
 
-def _trial(score: float | None, status: str = "succeeded", **scores: float) -> TrialResult:
+def _trial(score: float | None, status: str = "succeeded", **checks: float) -> TrialResult:
     results = (
         VerifierResult.model_construct(
-            verifier="quote-check", score=score or 0.0, scores=scores, feedback=""
+            verifier="quote-check", score=score or 0.0, checks=checks, feedback=""
         ),
     )
     return TrialResult.model_construct(
         status=status,
         score=score,
-        verifier_results=results if scores else (),
+        verifier_results=results if checks else (),
         receipt=None,
         error_message="sandbox gone" if status != "succeeded" else None,
     )

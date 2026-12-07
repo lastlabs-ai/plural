@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
-from fakes import FakeProvider
+from fakes import FakeProvider as BaseFakeProvider
 
 from plural.agents import AgentBinding, AgentDefinition
 from plural.common import ExecutionTarget
 from plural.environments.definition import EnvironmentDefinition, EnvironmentRuntime
 from plural.execution import JobRunner, JobStore
 from plural.jobs import BenchmarkJobSource, JobSpec
+from plural.sandbox import ExecRequest, ExecResult, SandboxHandle
 from plural.tasks import BenchmarkDefinition, TaskDefinition
-from plural.verifiers import DeterministicVerifier, VerifierRuntime, WeightedVerifier
+from plural.verifiers import Check, CodeVerifier, VerifierRuntime
+
+
+class FakeProvider(BaseFakeProvider):
+    async def exec(self, handle: SandboxHandle, request: ExecRequest) -> ExecResult:
+        result = await super().exec(handle, request)
+        files = self.files[handle.sandbox_id]
+        if request.stdin is None and "verifier-result.json" in files:
+            files["verifier-result.json"] = json.dumps(
+                {"checks": {"exact": True}, "evidence": ["result.json"]}
+            ).encode()
+        return result
 
 
 def _task(name: str, provider: str = "docker") -> TaskDefinition:
@@ -27,12 +40,11 @@ def _task(name: str, provider: str = "docker") -> TaskDefinition:
             runtime=EnvironmentRuntime(provider=provider, targets=frozenset({target})),
         ),
         verifiers=(
-            WeightedVerifier(
-                verifier=DeterministicVerifier(
-                    name="exact",
-                    check=("python", "verify.py"),
-                    runtime=VerifierRuntime(provider=provider),
-                )
+            CodeVerifier(
+                name="exact",
+                run=("python", "verify.py"),
+                checks=(Check(name="exact", pass_fail=True),),
+                runtime=VerifierRuntime(provider=provider),
             ),
         ),
     )

@@ -32,7 +32,7 @@ from plural.harness.models import Harness, HarnessDefinition
 from plural.jobs import JobSpec
 from plural.tasks import Benchmark, Task
 from plural.tracing.schema import Trace
-from plural.verifiers import DeterministicVerifier, HumanVerifier
+from plural.verifiers import Verifier
 
 if TYPE_CHECKING:
     from plural.hosted.client import Client
@@ -433,7 +433,7 @@ class VerifiersAPI(RevisionResourceAPI[Any]):
     def push(
         self, value: Any, *, package_digest: str | None = None, **references: Any
     ) -> JsonObject:
-        if getattr(value, "kind", None) not in {"deterministic", "agent", "human"}:
+        if not isinstance(value, Verifier):
             raise InvalidRequestError("Verifier push requires a Verifier")
         return super().push(value, package_digest=package_digest, **references)
 
@@ -482,10 +482,15 @@ class BenchmarksAPI(RevisionResourceAPI[Benchmark]):
         ids = [str(item) for item in task_revision_ids]
         if len(ids) != len(value.tasks):
             raise InvalidRequestError("task_revision_ids must align with Benchmark tasks")
-        payload = _dump(value, exclude={"tasks"})
+        verifier_ids = [str(item) for item in references.get("verifier_revision_ids") or ()]
+        if len(verifier_ids) != len(value.verifiers):
+            raise InvalidRequestError("verifier_revision_ids must align with Benchmark verifiers")
+        payload = _dump(value, exclude={"tasks", "verifiers"})
         if not payload.get("heldout"):
             payload.pop("heldout", None)
         payload["task_revision_ids"] = ids
+        if verifier_ids:
+            payload["verifier_revision_ids"] = verifier_ids
         return payload
 
 
@@ -1181,7 +1186,7 @@ class ReviewsAPI:
         self,
         assignment_id: str,
         *,
-        scores: dict[str, float],
+        checks: dict[str, float | None],
         idempotency_key: str,
         feedback: str = "",
         payload: JsonObject | None = None,
@@ -1192,7 +1197,7 @@ class ReviewsAPI:
                 "POST",
                 f"/reviews/{assignment_id}/submissions",
                 json={
-                    "scores": scores,
+                    "checks": checks,
                     "idempotency_key": idempotency_key,
                     "feedback": feedback,
                     "payload": payload or {},
@@ -1217,10 +1222,7 @@ def push_object(client: Client, obj: Any, **references: Any) -> JsonObject:
         return client.environments.push(obj, **references)
     if isinstance(obj, Task):
         return client.tasks.push(obj, **references)
-    if (
-        isinstance(obj, (DeterministicVerifier, HumanVerifier))
-        or getattr(obj, "kind", None) == "agent"
-    ):
+    if isinstance(obj, Verifier):
         return client.verifiers.push(obj, **references)
     if isinstance(obj, Agent):
         return client.agents.push(obj, **references)

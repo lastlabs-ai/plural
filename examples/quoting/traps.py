@@ -11,7 +11,8 @@ real to find:
   quote-053) record the cwt figure as short tons, so a correct quote fails. A wrong
   answer key is a `task` cause, not `grader`: the Verifier's code is right.
 - broken-check: quote-024 is graded by quote-check-legacy, which forgot the
-  decision_correct gate, so an Agent that does nothing passes.
+  decision_correct check, so an Agent that does nothing passes. Every other Task lists
+  quote-check itself, in place of the Benchmark's.
 - leaked-key: the Environment ships a quote log holding quote-009's answer key.
 - git-history: quote-013 runs in an image whose /repo has older commits and a tag,
   one of which held the answers. It needs Docker, and runs from the project folder.
@@ -35,6 +36,12 @@ BROKEN_CHECK_TASK = "quote-024"
 LEAKED_TASK = "quote-009"
 GIT_TASK = "quote-013"
 IGNORED = shutil.ignore_patterns(".plural", "__pycache__", ".venv", "*.pyc")
+DECISION_CHECK = """\
+  - name: decision_correct
+    pass_fail: true
+    gate: true
+    description: Quoted a request that should be quoted, or handed off one that should not.
+"""
 
 DOCKERFILE = """\
 FROM python:3.12-slim
@@ -72,16 +79,24 @@ def plant(destination: Path, traps: set[str]) -> None:
         legacy = destination / "verifiers" / "quote-check-legacy"
         shutil.copytree(destination / "verifiers" / "quote-check", legacy, ignore=IGNORED)
         _replace(legacy / "verifier.yaml", "name: quote-check\n", "name: quote-check-legacy\n")
+        _replace(legacy / "verifier.yaml", DECISION_CHECK, "")
         _replace(
             legacy / "verify.py",
-            'GATES = ("decision_correct", "price_correct", "delivery_feasible", "above_cost")',
-            'GATES = ("price_correct", "delivery_feasible", "above_cost")',
+            'checks = {"decision_correct": decided == expected["decision"]}',
+            "checks = {}",
         )
         _replace(
-            destination / "tasks" / BROKEN_CHECK_TASK / "task.yaml",
-            "  - quote-check\n",
-            "  - quote-check-legacy\n",
+            destination / "benchmarks" / "quoting" / "benchmark.yaml",
+            "verifiers:\n  - quote-check\n",
+            "verifiers:\n",
         )
+        for task in sorted((destination / "tasks").iterdir()):
+            grader = "quote-check-legacy" if task.name == BROKEN_CHECK_TASK else "quote-check"
+            _replace(
+                task / "task.yaml",
+                "environment: quoting\n",
+                f"environment: quoting\nverifiers:\n  - {grader}\n",
+            )
     if "lenient-delivery" in traps:
         _replace(
             destination / "verifiers" / "quote-check" / "verify.py",

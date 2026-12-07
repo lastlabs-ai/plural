@@ -718,14 +718,14 @@ class TrialEvidence:
         """What each Verifier decided, and why.
 
         Returns:
-            Each Verifier's status, score, metrics, feedback, and evidence.
+            Each Verifier's status, score, checks, feedback, and evidence.
         """
         return [
             {
                 "verifier": item.verifier_name,
                 "status": item.status,
                 "score": item.score,
-                "metrics": dict(item.metrics),
+                "checks": dict(item.checks),
                 "feedback": item.feedback,
                 "evidence": list(item.evidence),
             }
@@ -741,7 +741,7 @@ class TrialEvidence:
         Raises:
             ValueError: When the Trial's Task has no such Verifier.
         """
-        ran = {item.verifier.name: item.verifier for item in self.task.verifiers}
+        ran = {item.name: item for item in self.task.verifiers}
         if name not in ran:
             raise ValueError(f"Task {self.task.task_id} has no Verifier {name!r}.")
         folder = self.job.root / "verifiers" / name
@@ -769,10 +769,11 @@ class TrialEvidence:
             feedback, or why there is no reference to play.
         """
         from plural.project.checks import load_check, plan_checks, run_checks
+        from plural.project.membership import benchmark_graders
 
         name = self.task.task_id
         workspace = self.job.workspace
-        check = load_check(workspace, name)
+        check = load_check(workspace, name, benchmark_graders(workspace, name))
         probe = next((p for p in check.probes if p.probe == "reference"), None) if check else None
         if probe is None:
             plan = plan_checks(workspace, [name])

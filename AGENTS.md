@@ -39,8 +39,9 @@ examples.
 
 The core vocabulary (Task, Verifier, score, reward, App, Environment, Harness, Agent,
 Benchmark, Job, Trial) is defined in `docs/reference/glossary.md`. Two distinctions are
-load-bearing everywhere: a **score** is what a Verifier's `check` produces and the only
-thing a Benchmark ranks on, and a **reward** is credit on one step of a trajectory,
+load-bearing everywhere: a **score** is what Plural computes from the Verifiers' checks,
+the mean of the applicable pass/fail and scale checks, and what a Benchmark ranks on by
+default; and a **reward** is credit on one step of a trajectory,
 recorded in a training Job's reward ledger, which never reaches a score.
 Nothing a Verifier computes, and no State or answer key, may reach the Agent or its
 Harness.
@@ -54,19 +55,20 @@ built on Plural. No new resource kinds and no new top-level command groups. Use 
 words, and only these, for the things they name. Keep the glossary's "Evaluating and
 improving an Agent" section in step.
 
-- A **Metric** is a named measurement a Verifier declares. It has a **kind** (`binary`,
-  `score`, `number`, `rating`, `running`), a **direction**, an optional **unit**, and
-  optionally `gate: true` and a `target`. A Verifier's `check` produces metric values at
-  the end of the episode, and its `measure` hook produces values for a **running
-  metric** after each step. `None` means not applicable. Metrics are measurements, not
-  credit: they never enter the reward ledger.
-- A **gate** is a metric with `gate: true`. A Trial **passes** when every applicable
+- A **Metric** is a named measurement on a Trial: each of its Verifiers' checks, and the
+  built-in `cost_usd`, `latency_seconds`, `turns`, `total_tokens`, and `succeeded`. A
+  check is `pass_fail`, a `scale` with described `levels`, or a `number` with a unit;
+  its values come from a code Verifier's `run`, a judge, or a review. A **running
+  metric** is a `number` check with `over_time`, filled by `measure` after each step and
+  never scored. `None` means not applicable. Metrics are measurements, not credit: they
+  never enter the reward ledger.
+- A **gate** is a check with `gate: true`. A Trial **passes** when every applicable
   gate passes; with none applicable it is **not judged** (`passed` is `None`).
 - **Success rate** is the share of Trials whose score reached the success threshold.
   **Pass rate** is the share of judged Trials that passed every gate. Never use one
   word for the other.
-- **Score** keeps its meaning: the weighted Verifier score on a Trial (`Trial.score`).
-  `primary_metric` may name any declared metric instead of `score`.
+- **Score** keeps its meaning: the mean of the applicable pass/fail and scale checks on
+  a Trial (`Trial.score`). `primary_metric` may name any declared metric instead.
 - **Reward** keeps its meaning: credit for one action, in `rewards.jsonl`. A reward is
   never a metric, and a metric is never a reward.
 - A Benchmark's **held-out** Tasks (`heldout:`) are kept back for confirmation.
@@ -90,5 +92,5 @@ improving an Agent" section in step.
   task, integrity, or one a project adds), the cause, the evidence, the Forks that
   tested it, and a status (`confirmed`, `inferred`, `refuted`, `inconclusive`).
 
-In code: `MetricSpec`, `Checkpoint`, `ForkSpec`, and `Finding`. A fix is a new Agent
+In code: `Check` (each compiles to a `MetricSpec`), `Checkpoint`, `ForkSpec`, and `Finding`. A fix is a new Agent
 revision, never a resource of its own.

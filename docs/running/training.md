@@ -83,10 +83,10 @@ value, and its target: a step, a model call, or a span of text or tokens within 
 There are two ways to produce them:
 
 - **While the episode runs**, a Verifier's `reward` function runs after each action and
-  can read every App. See [Reward each step](../project/verifiers.md#reward-each-step).
+  can read every App. See [Reward each step](../project/verifiers.md#rewards-for-training).
 - **In hindsight**, a Verifier's `hindsight` function reads the whole finished Trial
   and credits whichever moves deserve it. See
-  [Credit in hindsight](../project/verifiers.md#credit-in-hindsight).
+  [Credit in hindsight](../project/verifiers.md#rewards-for-training).
 
 ### Label stored Trials
 

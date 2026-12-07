@@ -4,7 +4,7 @@ from typing import Any
 
 from plural.environments.definition import EnvironmentDefinition, EnvironmentRuntime
 from plural.tasks import Task
-from plural.verifiers import DeterministicVerifier
+from plural.verifiers import Check, CodeVerifier
 
 
 class _FakeRevisionAPI:
@@ -48,7 +48,11 @@ def _task() -> Task:
     environment = EnvironmentDefinition(
         name="World", overview="World", runtime=EnvironmentRuntime()
     )
-    verifier = DeterministicVerifier(name="correct", check=("python", "verify.py"))
+    verifier = CodeVerifier(
+        name="correct",
+        run=("python", "verify.py"),
+        checks=(Check(name="correct", pass_fail=True),),
+    )
     return Task(
         name="demo-task",
         instructions="Do the thing.",

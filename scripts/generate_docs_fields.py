@@ -7,15 +7,15 @@ from pathlib import Path
 from plural import Agent, Benchmark, Harness, Task
 from plural.environments.definition import EnvironmentDefinition
 from plural.project import public_schema
-from plural.verifiers import AgentVerifier, DeterministicVerifier, HumanVerifier
+from plural.verifiers import CodeVerifier, HumanVerifier, JudgeVerifier
 
 root = Path(__file__).resolve().parents[1] / "docs"
 models = [
     ("Environment", EnvironmentDefinition),
     ("Harness", Harness),
     ("Task", Task),
-    ("DeterministicVerifier", DeterministicVerifier),
-    ("AgentVerifier", AgentVerifier),
+    ("CodeVerifier", CodeVerifier),
+    ("JudgeVerifier", JudgeVerifier),
     ("HumanVerifier", HumanVerifier),
     ("Agent", Agent),
     ("Benchmark", Benchmark),
