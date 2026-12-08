@@ -186,7 +186,13 @@ model's prompt: the Agent sees only what `reset` and the actions return. A custo
 Harness with filesystem access may read every staged file, so keep case-specific files
 out of the Environment.
 
-A Task file can be any type, up to 16 MiB each and 256 MiB together. Text up to 1 MiB is
+A Task file can be any type, up to 16 MiB each and 256 MiB together. A file of a kind
+a model reads (PDF, Word, Excel, PowerPoint, CSV or TSV, text, an image, audio, or
+video) must also be within the model gateway's caps, such as 8 MiB for a CSV or 100
+pages for a PDF, or no model could be shown it: `plural task validate` refuses a Task
+with one over a cap, and a Trial of it fails as the Task's error (`task_error`) before
+the Agent runs, never as an Agent failure. Any other kind, such as a database or an
+archive, is data for code and has no such cap. Text up to 1 MiB is
 saved inside the Task; any other file is saved by the SHA-256 of its bytes, so changing
 a file changes the Task's hash. `plural task push` uploads each file the hosted project
 lacks. The files MCP server (`server: plural.mcp.files:server`) returns text by lines,

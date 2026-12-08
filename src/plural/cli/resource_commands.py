@@ -204,6 +204,16 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
         space = workspace()
         ref = _ref(space, kind, name)
         resource = space.load(ref)
+        if kind in (TASK, BENCHMARK):
+            from plural.project.checks import refused_task_files
+
+            refused = refused_task_files(space, ref)
+            if refused:
+                raise ProjectError(
+                    f"{ref} has files over the model gateway's caps, which it refuses for "
+                    "every model. Make each one smaller, or split it:",
+                    refused,
+                )
         payload = _local_payload(space, resource)
         apps = _app_summary(resource.value) if kind is ENVIRONMENT else None
         tools = _agent_tools(resource.value) if kind is ENVIRONMENT else []
@@ -330,8 +340,10 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
             own Runtime. Everything the Agent can read is scanned for the answer
             key, git history, solution files, Verifier code, and the Benchmark's
             canary, and each default Runtime is checked for how far its results
-            can be trusted. A Task's probes are kept until the Task changes.
-            Problems exit 1.
+            can be trusted. A Task with a file a model reads (PDF, Office, CSV,
+            text, image, audio, video) over the model gateway's size, page, sheet
+            or slide cap is refused. A Task's probes are kept until the Task
+            changes. Problems exit 1.
             """
 
             def checks(space: Any, ref: ResourceRef) -> Any:

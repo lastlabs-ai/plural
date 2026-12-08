@@ -714,8 +714,10 @@ This section is generated from the Typer application. Run `uv run python scripts
  own Runtime. Everything the Agent can read is scanned for the answer
  key, git history, solution files, Verifier code, and the Benchmark's
  canary, and each default Runtime is checked for how far its results
- can be trusted. A Task's probes are kept until the Task changes.
- Problems exit 1.
+ can be trusted. A Task with a file a model reads (PDF, Office, CSV,
+ text, image, audio, video) over the model gateway's size, page, sheet
+ or slide cap is refused. A Task's probes are kept until the Task
+ changes. Problems exit 1.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │   name      <str>  Resource name. Defaults to the resource directory you are in.                 │
@@ -2458,8 +2460,10 @@ This section is generated from the Typer application. Run `uv run python scripts
  own Runtime. Everything the Agent can read is scanned for the answer
  key, git history, solution files, Verifier code, and the Benchmark's
  canary, and each default Runtime is checked for how far its results
- can be trusted. A Task's probes are kept until the Task changes.
- Problems exit 1.
+ can be trusted. A Task with a file a model reads (PDF, Office, CSV,
+ text, image, audio, video) over the model gateway's size, page, sheet
+ or slide cap is refused. A Task's probes are kept until the Task
+ changes. Problems exit 1.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │   name      <str>  Resource name. Defaults to the resource directory you are in.                 │

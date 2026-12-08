@@ -41,6 +41,7 @@ from plural.execution.seats import (
     restore_workspace,
     seat_environment,
 )
+from plural.files import refusal
 from plural.harness.retrieval import (
     materialize_package,
     reference_files,
@@ -49,6 +50,7 @@ from plural.harness.retrieval import (
 )
 from plural.harness.runner import HarnessRunner
 from plural.jobs import JobMode
+from plural.mcp import TASK_RESOURCES
 from plural.sandbox import (
     CapabilityError,
     FileUpload,
@@ -250,6 +252,7 @@ async def _stage_environment(
         root,
         self.resource_resolvers,
     )
+    await asyncio.to_thread(_refuse_task_files, uploads)
     await provider.upload_files(handle, uploads, root="/workspace/resources")
     if self.task.state:
         validate_task_state(
@@ -258,6 +261,25 @@ async def _stage_environment(
             state=self.task.state,
         )
     return uploads
+
+
+def _refuse_task_files(uploads: Sequence[FileUpload]) -> None:
+    """Fail the Trial as the Task's error when the model gateway refuses one of its files.
+
+    Raises:
+        ExecutionFailure: ``task_error``, before the Agent runs, so the
+            refusal never counts against it.
+    """
+    for upload in uploads:
+        if not upload.path.startswith(f"{TASK_RESOURCES}/"):
+            continue
+        refused = refusal(upload.path.removeprefix(f"{TASK_RESOURCES}/"), upload.data)
+        if refused is not None:
+            raise ExecutionFailure(
+                ErrorCode.TASK_ERROR,
+                f"The model gateway refuses this Task's {refused}. This is the Task's error, "
+                "not the Agent's; `plural task validate` finds it before a run.",
+            )
 
 
 def _environment_uploads(self: TrialRunner, root: Path) -> list[FileUpload]:

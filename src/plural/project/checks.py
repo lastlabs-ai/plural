@@ -25,6 +25,7 @@ from typing import Any, Literal
 from plural.blobs import read_blob
 from plural.calibration import Calibration
 from plural.common import FrozenModel, content_hash
+from plural.files import refusal as file_refusal
 from plural.harness.probes import PROBE_KINDS, SCAN_KEY, ProbeKind, probe_package
 from plural.integrity.checks import ProbeResult, TaskCheck, judge_probe
 from plural.integrity.leaks import AgentFile, LeakFinding, scan_task
@@ -238,6 +239,33 @@ def agent_files(workspace: Workspace, task: str) -> list[AgentFile]:
     seen = {item.data for item in files}
     files.extend(item for item in environment_source(workspace, task) if item.data not in seen)
     return files
+
+
+def refused_task_files(workspace: Workspace, ref: ResourceRef) -> list[str]:
+    """The files of a Task, or of a Benchmark's Tasks, the model gateway refuses.
+
+    A Task's files may be any kind. A file of a kind a model reads (PDF,
+    Office, CSV or TSV, text, image, audio, video) over the gateway's size,
+    page, sheet or slide cap is refused for every model, and a refused Task
+    file is the Task's error, never the Agent's.
+
+    Returns:
+        One line per refused file, naming its Task.
+    """
+    if ref.kind == BENCHMARK.name:
+        names = [task.name for task in workspace.load(ref).value.tasks]
+    else:
+        names = [ref.name]
+    refused: list[str] = []
+    for name in names:
+        value = workspace.load(ResourceRef(TASK.name, name)).value
+        root = workspace.project.resource_dir(ResourceRef(TASK.name, name))
+        for resource in value.resources:
+            for path, data in _resource_files(resource, root):
+                refusal = file_refusal(path, data, resource.content_type or None)
+                if refusal is not None:
+                    refused.append(f"Task {name}: {refusal}")
+    return refused
 
 
 def environment_source(workspace: Workspace, task: str) -> list[AgentFile]:
@@ -1134,6 +1162,7 @@ __all__ = [
     "plan_checks",
     "run_checks",
     "save_check",
+    "refused_task_files",
     "saved_checks",
     "task_reference",
     "verifier_report",
