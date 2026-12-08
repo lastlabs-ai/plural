@@ -371,8 +371,8 @@ def refusal(name: str, data: bytes, media_type: str | None = None) -> FileRefuse
     image, audio or video file: its kind's size cap, the page, sheet and slide
     caps, and the converted text's length. A file of a kind no model reads,
     such as a database or an archive, is data for code and refused here for
-    nothing; nor is a file whose converter crashes or needs an optional
-    dependency.
+    nothing; nor is a file that is not over a cap, such as one that cannot be
+    read, or whose converter crashes or needs an optional dependency.
 
     Args:
         name: The file's name, which implies its type when ``media_type`` does not.
@@ -390,7 +390,7 @@ def refusal(name: str, data: bytes, media_type: str | None = None) -> FileRefuse
     try:
         _fit_part(part, _SOME_HOST)
     except FileRefused as exc:
-        return exc
+        return exc if exc.status_code == 413 else None
     except (ConversionFailed, ConfigurationError):
         return None
     return None
