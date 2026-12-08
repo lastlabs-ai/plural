@@ -211,9 +211,11 @@ Finding for each check it gets right, is not the headline. The fault injector is
 development tool, `python -m plural.inspector.faults build|run`, not a command.
 Measured on November 19, 2026, with the Inspector and quote-bot on
 `openai/gpt-5.6-luna`, standard depth, and a $0.25 fork budget per case; the full
-result is `examples/quoting/inspector-bench.json`.
+result is `examples/quoting/inspector-bench.json`. The baseline is pending: this run
+kept no per-case check results, so its pass rate couldn't be recomputed, and it is
+re-recorded before 1.0.
 
-| Fault | Cause | Right |
+| Fault | Cause | Passed |
 | --- | --- | --- |
 | A tool hidden | tools | 3 of 4 |
 | A tool described as optional | tools | 2 of 3 |
