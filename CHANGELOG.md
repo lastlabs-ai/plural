@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A score is never 1 by default.** A Task with pass/fail or scale checks, none of which applied in a Trial, is *not judged*: its score is `None`, it shows as "not judged", and means, success rates and probes leave it out.
 - **Pass and fail come only from gates.** A Trial with no applicable gate is measured, not passed or failed; `plural verifier check`'s probes and last-run summary read gate verdicts first.
 - A Task, or a Benchmark with its Tasks, whose Verifiers both grade a check of the same name is refused: "both grade check 'x'".
+- inspector-bench's headline is the pass rate (`pass_rate`, was `accuracy`): a Finding counts as right only when every gated check passes. Each result names the metric it reports.
 - `run: {builtin: total_reward}` is refused with the same message as `check: total_reward`.
 - The vending-sim example grades numbers only (`profit_usd`, `gain_by_day_60_usd`, `net_worth_usd`, `stockout_days`, with two gates); its Benchmark ranks on `net_worth_usd` and needs no `score_range`.
 
