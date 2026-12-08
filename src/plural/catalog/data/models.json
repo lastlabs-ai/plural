@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-09-28T15:27:32Z",
+  "updated_at": "2026-12-08T02:43:25Z",
   "models": [
     {
       "id": "anthropic/claude-fable-5",
@@ -520,8 +520,8 @@
       "context_length": 1000000,
       "max_output_tokens": 384000,
       "pricing": {
-        "prompt": "0.00000174",
-        "completion": "0.00000348"
+        "prompt": "0.00000191",
+        "completion": "0.00000383"
       },
       "architecture": {
         "modality": "text->text",
@@ -994,13 +994,13 @@
       "name": "OpenAI: GPT-5.6",
       "context_length": 1050000,
       "pricing": {
-        "prompt": "0.000004",
-        "completion": "0.00002",
+        "prompt": "0.000005",
+        "completion": "0.00003",
         "tiers": [
           {
             "min_prompt_tokens": 272000,
-            "prompt": "0.000008",
-            "completion": "0.00003"
+            "prompt": "0.00001",
+            "completion": "0.000045"
           }
         ]
       },
@@ -1030,13 +1030,13 @@
           "region": "us",
           "upstream_id": "gpt-5.6",
           "pricing": {
-            "prompt": "0.000004",
-            "completion": "0.00002",
+            "prompt": "0.000005",
+            "completion": "0.00003",
             "tiers": [
               {
                 "min_prompt_tokens": 272000,
-                "prompt": "0.000008",
-                "completion": "0.00003"
+                "prompt": "0.00001",
+                "completion": "0.000045"
               }
             ]
           }
@@ -1214,13 +1214,13 @@
       "context_length": 1050000,
       "max_output_tokens": 128000,
       "pricing": {
-        "prompt": "0.000004",
-        "completion": "0.00002",
+        "prompt": "0.000005",
+        "completion": "0.00003",
         "tiers": [
           {
             "min_prompt_tokens": 272000,
-            "prompt": "0.000008",
-            "completion": "0.00003"
+            "prompt": "0.00001",
+            "completion": "0.000045"
           }
         ],
         "cache_read": "0.0000004",
@@ -1252,13 +1252,13 @@
           "region": "us",
           "upstream_id": "gpt-5.6-sol",
           "pricing": {
-            "prompt": "0.000004",
-            "completion": "0.00002",
+            "prompt": "0.000005",
+            "completion": "0.00003",
             "tiers": [
               {
                 "min_prompt_tokens": 272000,
-                "prompt": "0.000008",
-                "completion": "0.00003"
+                "prompt": "0.00001",
+                "completion": "0.000045"
               }
             ],
             "cache_read": "0.0000004",
