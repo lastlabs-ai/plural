@@ -35,6 +35,7 @@ from plural.project.layout import (
     AGENT,
     BENCHMARK,
     ENVIRONMENT,
+    HARNESS,
     TASK,
     VERIFIER,
     ProjectError,
@@ -266,6 +267,61 @@ def refused_task_files(workspace: Workspace, ref: ResourceRef) -> list[str]:
                 if refusal is not None:
                     refused.append(f"Task {name}: {refusal}")
     return refused
+
+
+def unattached_task_files(workspace: Workspace, ref: ResourceRef) -> list[str]:
+    """The files of a Task, or of a Benchmark's Tasks, that ``files: attach`` would leave out.
+
+    Only when some Agent or Harness in the project attaches the Task's files to
+    the first message: a file of a kind no model reads never reaches the model.
+
+    Returns:
+        One line per such file, naming its Task and who attaches it.
+    """
+    from plural.harness.attach import unreadable
+
+    attaching = _attaching(workspace)
+    if not attaching:
+        return []
+    if ref.kind == BENCHMARK.name:
+        names = [task.name for task in workspace.load(ref).value.tasks]
+    else:
+        names = [ref.name]
+    who = ", ".join(attaching)
+    lines: list[str] = []
+    for name in names:
+        value = workspace.load(ResourceRef(TASK.name, name)).value
+        root = workspace.project.resource_dir(ResourceRef(TASK.name, name))
+        files = {
+            path: data
+            for resource in value.resources
+            for path, data in _resource_files(resource, root)
+        }
+        lines += [
+            f"Task {name}: {path} is a kind no model reads, so {who} won't send it"
+            for path in unreadable(files)
+        ]
+    return lines
+
+
+def _attaching(workspace: Workspace) -> list[str]:
+    """The project's Agents and Harnesses with ``files: attach``.
+
+    Returns:
+        Their references, such as ``agent/reader``.
+    """
+    found = []
+    for kind in (AGENT, HARNESS):
+        for name in workspace.project.names(kind):
+            ref = ResourceRef(kind.name, name)
+            try:
+                payload = read_yaml_mapping(workspace.project.manifest_path(ref))
+            except (OSError, ValueError):
+                continue
+            options = payload.get("harness_config") if kind is AGENT else payload
+            if isinstance(options, Mapping) and options.get("files") == "attach":
+                found.append(str(ref))
+    return found
 
 
 def environment_source(workspace: Workspace, task: str) -> list[AgentFile]:

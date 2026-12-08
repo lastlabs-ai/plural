@@ -244,23 +244,44 @@ class TaskManifest(ManifestModel):
 
 
 class HarnessManifest(ManifestModel):
-    """``harness.yaml``: identity and configuration for one Harness subclass.
+    """``harness.yaml``: identity and configuration for one Harness.
 
-    The class holds the interaction loop. Its identity comes from this file, so
-    the class does not repeat ``name`` or ``version``.
+    Either ``python`` names a Harness subclass, which holds the interaction loop,
+    or ``loop`` names a built-in loop with its options. Identity comes from this
+    file, so the class does not repeat ``name`` or ``version``.
     """
 
     name: str = Field(min_length=1, description="The folder name under harnesses/.")
     version: str = Field(default="0.1.0", description="A semantic version, such as 1.2.0.")
     description: str = Field(default="", description="One line on what the loop is for.")
-    python: str = Field(
+    python: str | None = Field(
+        default=None,
         min_length=1,
         description="The Harness subclass, as file.py:ClassName, relative to this folder.",
     )
+    loop: Literal["native", "claude-code", "codex"] | None = Field(
+        default=None,
+        description="A built-in loop in place of python: native, claude-code or codex. "
+        "Each Agent that names this Harness runs that loop with these options.",
+    )
     config: dict[str, Any] = Field(
         default_factory=dict,
-        description="Settings the class reads as self.config. Any JSON-compatible values.",
+        description="Settings the class reads as self.config, or, with loop, the built-in "
+        "loop's own options. Any JSON-compatible values.",
     )
+    toolkits: list[Literal["pdf_viewer"]] = Field(
+        default_factory=list,
+        description="With loop, tool kits the loop carries, such as pdf_viewer.",
+    )
+    files: Literal["workspace", "attach"] | None = Field(
+        default=None,
+        description="With loop: native, attach puts the Task's files in the first message.",
+    )
+    pdf_as: Literal["file", "images"] | None = Field(
+        default=None,
+        description="With files: attach, images sends each PDF page as an image.",
+    )
+    dpi: int | None = Field(default=None, description="With pdf_as: images, the resolution.")
     readme: str | None = Field(
         default="README.md",
         description="A Markdown file in this folder shown as the Harness overview. Left "
@@ -282,6 +303,32 @@ class HarnessManifest(ManifestModel):
         "in harness_config.context: window, summarize, none. Overrides the class's "
         "context_strategies().",
     )
+
+    @model_validator(mode="after")
+    def _python_or_loop(self) -> HarnessManifest:
+        if (self.python is None) == (self.loop is None):
+            raise ValueError("set python: to a Harness subclass, or loop: to a built-in loop")
+        given = [
+            key
+            for key in ("toolkits", "files", "pdf_as", "dpi")
+            if getattr(self, key) not in (None, [])
+        ]
+        if self.python is not None and given:
+            raise ValueError(f"{', '.join(given)} apply to a Harness with loop:")
+        return self
+
+    def loop_options(self) -> dict[str, Any]:
+        """The ``harness_config`` an Agent that names this ``loop:`` Harness runs with.
+
+        Returns:
+            ``config`` with the tool kits and file options this file sets.
+        """
+        options = dict(self.config)
+        for key in ("toolkits", "files", "pdf_as", "dpi"):
+            value = getattr(self, key)
+            if value not in (None, []):
+                options[key] = value
+        return options
 
 
 class BenchmarkManifest(BenchmarkRelease):

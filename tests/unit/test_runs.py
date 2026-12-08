@@ -43,17 +43,17 @@ def plan(project: Project, **fields: Any) -> Any:
 @pytest.mark.parametrize(
     ("fields", "message"),
     [
-        ({"model": "openai/gpt-5.6-luna"}, "exactly one of --task or --benchmark"),
+        ({"models": ("openai/gpt-5.6-luna",)}, "exactly one of --task or --benchmark"),
         (
-            {"task": "refund", "benchmark": "basics", "model": "openai/gpt-5.6-luna"},
+            {"task": "refund", "benchmark": "basics", "models": ("openai/gpt-5.6-luna",)},
             "exactly one of --task or --benchmark",
         ),
         ({"task": "refund"}, "--model"),
         (
-            {"task": "refund", "agent": "baseline", "model": "openai/gpt-5.6-luna"},
+            {"task": "refund", "agent": "baseline", "models": ("openai/gpt-5.6-luna",)},
             "Use --agent alone",
         ),
-        ({"task": "refund", "agent": "baseline", "harness": "native"}, "Use --agent alone"),
+        ({"task": "refund", "agent": "baseline", "harnesses": ("native",)}, "Use --agent alone"),
     ],
 )
 def test_run_sources_and_agents_are_validated(
@@ -76,13 +76,13 @@ def test_an_environment_party_reaches_the_task_and_plural_run_names_the_way_to_r
     task = Workspace(project).load(ResourceRef("task", "refund")).value
     assert task._environment_definition().party == Party(min=2, max=8)
     with pytest.raises(ProjectError, match="party of Agents.*Job"):
-        plan(project, task="refund", model="openai/gpt-5.6-luna")
+        plan(project, task="refund", models=("openai/gpt-5.6-luna",))
 
 
 def test_model_runs_default_to_the_documented_harness_and_respect_the_policy(
     project: Project,
 ) -> None:
-    default = plan(project, task="refund", model="openai/gpt-5.6-luna")
+    default = plan(project, task="refund", models=("openai/gpt-5.6-luna",))
     assert default.harness == DEFAULT_HARNESS == "native"
 
     manifest = project.root / "environments/queue/environment.yaml"
@@ -92,8 +92,8 @@ def test_model_runs_default_to_the_documented_harness_and_respect_the_policy(
         )
     )
     with pytest.raises(ProjectError, match="does not allow Harness 'native'.*--harness"):
-        plan(project, task="refund", model="openai/gpt-5.6-luna")
-    chosen = plan(project, task="refund", model="openai/gpt-5.6-luna", harness="scripted")
+        plan(project, task="refund", models=("openai/gpt-5.6-luna",))
+    chosen = plan(project, task="refund", models=("openai/gpt-5.6-luna",), harnesses=("scripted",))
     assert chosen.harness == "scripted"
 
 

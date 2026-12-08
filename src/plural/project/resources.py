@@ -41,6 +41,7 @@ from plural.environments.definition import (
     EnvironmentRuntime,
     RuntimeVariable,
 )
+from plural.harness.builtins import LoopHarness
 from plural.harness.models import Harness
 from plural.harness.retrieval import source_digest
 from plural.project.layout import (
@@ -189,7 +190,25 @@ class Workspace:
             payload = read_yaml_mapping(path)
         except ValueError as exc:
             raise ProjectError(str(exc)) from None
-        return declared_dependencies(ref.kind, payload)
+        return tuple(
+            item for item in declared_dependencies(ref.kind, payload) if not self.folded(item)
+        )
+
+    def folded(self, ref: ResourceRef) -> bool:
+        """Whether a resource is a ``loop:`` Harness, folded into each Agent that names it.
+
+        Such a Harness is never pushed and is no Agent's dependency.
+
+        Returns:
+            True for a ``loop:`` Harness.
+        """
+        if ref.kind != HARNESS.name:
+            return False
+        path = self.project.manifest_path(ref)
+        try:
+            return path.is_file() and read_yaml_mapping(path).get("loop") is not None
+        except ValueError:
+            return False
 
     def dependency_order(self, roots: Iterable[ResourceRef]) -> list[ResourceRef]:
         """Return ``roots`` and everything they depend on, dependencies first.
@@ -220,7 +239,8 @@ class Workspace:
             for dependency in self.dependencies(ref):
                 visit(dependency, (*path, ref), ref)
             done.add(ref)
-            ordered.append(ref)
+            if not self.folded(ref):
+                ordered.append(ref)
 
         for root in roots:
             visit(root, (), None)
@@ -282,7 +302,9 @@ def load_harness_directory(root: Path, *, name: str | None = None) -> Harness:
     """
     problems: list[str] = []
     harness = _build_harness(root, problems, expected_name=name)
-    if harness is None or problems:
+    if isinstance(harness, LoopHarness):
+        problems.append("a Harness package holds code; loop: is for a project's harnesses/")
+    if not isinstance(harness, Harness) or problems:
         raise ProjectError(f"Harness package {root} is not valid", problems)
     return harness
 
@@ -547,13 +569,35 @@ def _load_harness(workspace: Workspace, ref: ResourceRef, directory: Path) -> Lo
     return _finish(workspace, ref, directory, harness, (), problems)
 
 
+def _loop_harness(manifest: HarnessManifest, problems: list[str]) -> LoopHarness | None:
+    """A ``loop:`` Harness, its options checked as an Agent would check them.
+
+    Returns:
+        The Harness, or ``None`` with its problems added.
+    """
+    assert manifest.loop is not None
+    harness = LoopHarness(
+        name=manifest.name,
+        version=manifest.version,
+        description=manifest.description,
+        loop=manifest.loop,
+        options=manifest.loop_options(),
+    )
+    try:
+        harness.check()
+    except ValueError as exc:
+        problems.append(str(exc))
+        return None
+    return harness
+
+
 def _build_harness(
     directory: Path,
     problems: list[str],
     *,
     expected_name: str | None,
     payload: dict[str, Any] | None = None,
-) -> Harness | None:
+) -> Harness | LoopHarness | None:
     if payload is None:
         try:
             payload = read_yaml_mapping(directory / HARNESS.manifest)
@@ -565,6 +609,9 @@ def _build_harness(
         return None
     if expected_name is not None and manifest.name != expected_name:
         problems.append(f"name: {manifest.name!r} must match its directory name {expected_name!r}")
+    if manifest.loop is not None:
+        return _loop_harness(manifest, problems)
+    assert manifest.python is not None
     cls = _import_reference(directory, manifest.python, "python", problems)
     if cls is None:
         return None
@@ -756,6 +803,10 @@ def _load_agent(workspace: Workspace, ref: ResourceRef, directory: Path) -> Loca
             loaded = _dependency(workspace, dependencies[0])
             if isinstance(loaded, str):
                 problems.append(loaded)
+            elif isinstance(loaded.value, LoopHarness):
+                # Folded into the Agent, which then depends on nothing.
+                prepared.update(loaded.value.agent_fields(prepared.get("harness_config")))
+                dependencies = ()
             else:
                 prepared["harness"] = loaded.value
         elif harness is not None and not isinstance(harness, str):
