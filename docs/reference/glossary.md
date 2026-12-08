@@ -25,7 +25,8 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 - **Action:** a move an App offers, such as an MCP tool or a Python method marked
   `@action`. Only a name two Apps share is prefixed with the App's, such as
   `crm__search`.
-- **Observation:** what an action returns, and the only part of a step the model sees.
+- **Observation:** what an action returns, and the only part of a step the model sees:
+  text, and any images and files beside it, which traces keep by hash.
 - **State:** an App's full truth, including fields the Agent must not see, such as the
   correct answer. A Verifier reads its snapshots.
 - **Control level:** how far Plural can trust an App to start each attempt fresh:
@@ -52,6 +53,10 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 - **Harness:** the loop around the model that shows it what it can see, asks what to
   do, and carries out the move. `Harness` is the base class you subclass;
   `HarnessDefinition` is the flattened public schema.
+- **Tool kit:** tools Plural ships for a built-in Harness to carry, such as
+  `pdf_viewer`, named in `toolkits`. Claude Code and Codex get them over MCP.
+- **Grid:** one Agent per model and Harness, from `plural run` with several `--model`
+  and `--harness` flags; `plural job report` pairs each row and column.
 - **Harness grant:** the capabilities a Harness keeps in an Environment after its policy
   is applied.
 - **Benchmark:** the exam: a versioned collection of Tasks for comparing Agents, ranked

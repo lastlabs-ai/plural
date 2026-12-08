@@ -1614,7 +1614,8 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --benchmark         -b      <str>                 Benchmark to run: NAME[@REF], where REF is a   │
 │                                                   revision number (@3), a release version        │
 │                                                   (@1.0.0), or a content hash.                   │
-│ --model             -m      <str>                 Catalog model id.                              │
+│ --model             -m      <str>                 Catalog model id. Repeat it, or --harness, to  │
+│                                                   run one Agent per pair (a grid).               │
 │ --harness                   <str>                 Harness for --model. Default: native (Plural's │
 │                                                   built-in tool loop).                           │
 │ --agent             -a      <str>                 Saved Agent to run: NAME[@REF], where REF is a │
