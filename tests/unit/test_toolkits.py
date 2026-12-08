@@ -192,11 +192,95 @@ def test_a_grid_is_one_agent_per_model_and_harness(drawings: Workspace) -> None:
     assert plan.agents[1].metadata == {"grid": {"model": models[0], "harness": "viewer"}}
     assert plan.agents[1].harness_config == {"toolkits": ["pdf_viewer"]}
     assert len(plan.job.plan.trials) == 4 and plan.harness == "pages, viewer"
-    # One model and one Harness is the Agent a run always made.
+    # A loop: Harness names its Agent in a run of one pair too: the same Agent as in the grid.
     (single,) = plan_run(
         drawings, RunRequest(benchmark="drawings", models=models[:1], harnesses=("viewer",))
     ).agents
-    assert (single.name, single.metadata) == ("gpt-5.6-luna", {})
+    assert (single.name, single.content_hash) == (plan.agents[1].name, plan.agents[1].content_hash)
+    (plain,) = plan_run(drawings, RunRequest(benchmark="drawings", models=models[:1])).agents
+    assert (plain.name, plain.metadata) == ("gpt-5.6-luna", {})
+
+
+def _grid(workspace: Workspace) -> Any:
+    return plan_run(
+        workspace,
+        RunRequest(
+            benchmark="drawings",
+            models=("openai/gpt-5.6-luna", "anthropic/claude-haiku-4-5"),
+            harnesses=("pages", "viewer"),
+            run_id="fixed",
+        ),
+        environ={},
+    )
+
+
+def test_a_loop_harness_s_options_are_its_agents_version(drawings: Workspace) -> None:
+    before = {agent.name: agent.content_hash for agent in _grid(drawings).agents}
+    path = drawings.project.root / "harnesses/pages/harness.yaml"
+    path.write_text(path.read_text().replace("dpi: 100", "dpi: 150"))
+    after = {agent.name: agent.content_hash for agent in _grid(Workspace(drawings.project)).agents}
+    changed = sorted(name for name in before if before[name] != after[name])
+    assert changed == ["claude-haiku-4-5-pages", "gpt-5.6-luna-pages"]
+
+
+def test_a_detached_grid_plans_the_same_job_from_its_package(
+    drawings: Workspace, tmp_path: Path
+) -> None:
+    import io
+    import tarfile
+
+    from plural.project.detach import project_archive
+    from plural.project.runs import planned_job_id
+
+    there = tmp_path / "sandbox" / "plural-project"
+    there.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(project_archive(drawings.project.root))) as archive:
+        archive.extractall(there, filter="data")
+    assert (there / "harnesses/viewer/harness.yaml").is_file()
+    unpacked = Workspace(Project.at(there))
+    here, away = _grid(drawings), _grid(unpacked)
+    assert [a.content_hash for a in here.agents] == [a.content_hash for a in away.agents]
+    assert planned_job_id(drawings, here) == planned_job_id(unpacked, away)
+
+
+def test_a_hosted_job_records_every_agent_of_a_grid_as_it_ran(drawings: Workspace) -> None:
+    from plural.project.runs import _submit
+    from plural.project.sync import HostedRevision
+
+    plan = _grid(drawings)
+    pushed: list[Any] = []
+
+    class Agents:
+        def push(self, agent: Any, **_: Any) -> dict[str, str]:
+            pushed.append(agent)
+            return {"id": f"rev_{len(pushed)}"}
+
+    class Jobs:
+        def submit(self, spec: Any, **fields: Any) -> dict[str, Any]:
+            self.fields = fields
+            return {"id": "job_hosted"}
+
+    client: Any = type("Client", (), {"agents": Agents(), "jobs": Jobs()})()
+    source = ResourceRef("benchmark", "drawings")
+    revision = HostedRevision("res_1", "rev_src", "1.0.0", "sha256:x", None)
+    job = _submit(
+        drawings,
+        client,
+        plan.spec,
+        source=source,
+        agent_ref=None,
+        harness_ref=None,
+        resolved={source: revision},
+        idempotency_key="local:x",
+        client_job_id="x",
+    )
+    names = [agent.name for agent in plan.agents]
+    assert [agent.name for agent in pushed] == names
+    assert client.jobs.fields["agent_revision_ids"] == ["rev_1", "rev_2", "rev_3", "rev_4"]
+    for binding, agent in zip(plan.spec.agents, pushed, strict=True):
+        assert agent.content_hash == binding.agent.content_hash
+        assert job.agents[binding.content_hash] == (binding.name, binding.agent.content_hash)
+    assert pushed[1].harness_config == {"toolkits": ["pdf_viewer"]}
 
 
 def test_task_validate_warns_about_files_attach_would_leave_out(drawings: Workspace) -> None:

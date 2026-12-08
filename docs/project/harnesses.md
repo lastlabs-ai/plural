@@ -141,7 +141,13 @@ toolkits: [pdf_viewer]
 
 `loop` is `native`, `claude-code` or `codex`; `config` holds the loop's other options,
 and an Agent's own `harness_config` wins over both. `files`, `pdf_as` and `dpi` are
-the native loop's.
+the native loop's; a `claude-code` or `codex` loop that sets them is refused, since
+those CLIs read the Task's files from the workspace.
+
+`plural run --model openai/gpt-5.6-luna --harness viewer` names its Agent
+`gpt-5.6-luna-viewer`, as a grid does. The name means the same Agent in every run: a
+detached run plans it from the same project files, and the hosted Job records it
+under that name with its options.
 
 ### Compare models and Harnesses in one run
 

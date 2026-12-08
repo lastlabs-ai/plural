@@ -759,9 +759,9 @@ def submit_client_job(
         else None
     )
     return _submit(
+        workspace,
         client,
         spec,
-        agent=None if agent_ref else _agent_value(workspace, spec.agents[0].agent),
         source=source,
         agent_ref=agent_ref,
         harness_ref=harness_ref,
@@ -1061,10 +1061,10 @@ def _agent_value(workspace: Workspace, definition: AgentDefinition) -> Agent:
 
 
 def _submit(
+    workspace: Workspace,
     client: Client,
     spec: JobSpec,
     *,
-    agent: Agent | None,
     source: ResourceRef,
     agent_ref: ResourceRef | None,
     harness_ref: ResourceRef | None,
@@ -1074,24 +1074,23 @@ def _submit(
     evaluation_track: str | None = None,
 ) -> ClientJob:
     binding = spec.agents[0]
+    agents: dict[str, tuple[str, str]] = {}
+    agent_revision_ids: list[str] = []
     if agent_ref is not None:
-        hosted = (binding.name, binding.agent.content_hash)
-        agent_revision_id = resolved[agent_ref].revision_id
+        agents[binding.content_hash] = (binding.name, binding.agent.content_hash)
+        agent_revision_ids.append(resolved[agent_ref].revision_id)
     else:
-        assert agent is not None, "a run without a saved Agent needs its Agent value"
-        name = slugify(
-            agent.model.replace("/", "-")
-            + (f"-{_harness_name(agent)}" if agent.harness is not None else "")
-        )
-        renamed = agent.model_copy(update={"name": name})
-        pushed = client.agents.push(
-            renamed,
-            harness_revision_id=resolved[harness_ref].revision_id if harness_ref else None,
-        )
-        hosted = (renamed.name, renamed.content_hash)
-        agent_revision_id = str(pushed["id"])
+        for ranked in spec.agents[: len(spec.agents) - len(spec.opponents)]:
+            agent = _agent_value(workspace, ranked.agent)
+            renamed = agent.model_copy(update={"name": _hosted_name(agent)})
+            pushed = client.agents.push(
+                renamed,
+                harness_revision_id=resolved[harness_ref].revision_id if harness_ref else None,
+            )
+            agents[ranked.content_hash] = (renamed.name, renamed.content_hash)
+            agent_revision_ids.append(str(pushed["id"]))
+    names = [name for name, _ in agents.values()]
     _stamp_harness(client, spec, resolved)
-    agents = {binding.content_hash: hosted}
     opponent_ids = []
     for opponent in spec.agents[len(spec.agents) - len(spec.opponents) :]:
         ref = ResourceRef(AGENT.name, opponent.name)
@@ -1102,14 +1101,31 @@ def _submit(
     record = client.jobs.submit(
         spec,
         source_revision_id=resolved[source].revision_id,
-        agent_revision_ids=[agent_revision_id],
+        agent_revision_ids=agent_revision_ids,
         opponent_revision_ids=opponent_ids,
         idempotency_key=idempotency_key,
-        name=f"{source.name} · {binding.name}",
+        name=f"{source.name} · {', '.join(names)}",
         client_job_id=client_job_id,
         evaluation_track=evaluation_track,
     )
     return ClientJob(record=record, agents=agents)
+
+
+def _hosted_name(agent: Agent) -> str:
+    """The hosted name of an Agent a ``--model`` run made.
+
+    One labelled with its model and Harness keeps its name, which says both;
+    any other is named for its full model id and built-in Harness.
+
+    Returns:
+        The name.
+    """
+    if isinstance(agent.metadata.get("grid"), Mapping):
+        return agent.name
+    return slugify(
+        agent.model.replace("/", "-")
+        + (f"-{_harness_name(agent)}" if agent.harness is not None else "")
+    )
 
 
 def refuse_used_heldout(workspace: Workspace, benchmark: str, heldout: Sequence[str]) -> None:
@@ -1484,8 +1500,9 @@ def _agents(
 ) -> tuple[tuple[Agent, ...], ResourceRef | None, list[ResourceRef]]:
     """The run's Agents: a saved one, or one per ``--model`` and ``--harness`` pair.
 
-    In a grid each Agent is named for its model and Harness, and its version is
-    its content: the same pair with the same Harness is the same Agent.
+    In a grid, or with a project ``loop:`` Harness, each Agent is named for its
+    model and Harness, and its version is its content: the same pair with the
+    same Harness is the same Agent.
 
     Returns:
         The Agents, the saved Agent's reference, and the project Harnesses named.
@@ -1521,9 +1538,7 @@ def _agent(
 ) -> tuple[Agent, ResourceRef | None]:
     short = model.rsplit("/", 1)[-1]
     fields: dict[str, Any] = {"model": model, "name": short}
-    if grid:
-        fields["name"] = f"{short}-{harness_name}"
-        fields["metadata"] = {"grid": {"model": model, "harness": harness_name}}
+    labelled = grid
     harness_ref = None
     if harness_name != DEFAULT_HARNESS:
         from plural.harness.builtins import BUILTIN_HARNESS_NAMES, LoopHarness
@@ -1533,10 +1548,16 @@ def _agent(
         else:
             loaded = workspace.load(ResourceRef(HARNESS.name, harness_name)).value
             if isinstance(loaded, LoopHarness):
+                # Its options alone don't name it, so the Agent's name and label do,
+                # the same in every run, local or hosted.
                 fields.update(loaded.agent_fields())
+                labelled = True
             else:
                 harness_ref = ResourceRef(HARNESS.name, harness_name)
                 fields["harness"] = loaded
+    if labelled:
+        fields["name"] = f"{short}-{harness_name}"
+        fields["metadata"] = {"grid": {"model": model, "harness": harness_name}}
     try:
         agent = Agent.model_validate(
             fields, context={"catalog": workspace.catalog, "root": workspace.project.root}
