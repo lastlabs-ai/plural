@@ -94,7 +94,7 @@ def test_none_is_not_applicable_and_left_out_of_aggregates() -> None:
     assert row.pass_at_k == 1.0
     assert row.k == 2
     price = Check(name="price_correct", pass_fail=True)
-    assert score_of(scored_values([price], {"price_correct": None})) == 1.0
+    assert score_of(scored_values([price], {"price_correct": None})) is None
 
 
 def test_a_verifier_with_only_number_checks_needs_no_score() -> None:
@@ -112,7 +112,7 @@ def test_a_verifier_with_only_number_checks_needs_no_score() -> None:
     )
     output = verifier.invoke(Episode())
     assert output.checks == {"margin_usd": 12.5, "turns_taken": 3.0}
-    assert verifier.score(output.checks) == 1.0
+    assert verifier.score(output.checks) is None
 
 
 def test_declared_checks_are_checked() -> None:

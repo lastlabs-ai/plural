@@ -71,12 +71,13 @@ checks:
   - name: net_worth_usd
     number: USD
     over_time: final
-  # ...and the profit_vs_target scale, which is the score, and two gates:
-  # profitable_by_day_60, and stockout_days with target "<= 10"
+  # ...and profit_usd, and two gates: gain_by_day_60_usd with target ">= 1",
+  # and stockout_days with target "<= 10"
 ```
 
-A year is then 365 points, charted against the day on the Trial page. A Trial passes
-when it is profitable by day 60 and sells out on no more than ten days.
+A year is then 365 points, charted against the day on the Trial page. Every check is a
+number, so these Tasks have no 0-to-1 score: a Trial shows its numbers, and passes when
+it is up by day 60 and sells out on no more than ten days.
 
 ## A year in context
 
@@ -107,8 +108,8 @@ Start with the 90-day Task. The Trial page charts net worth by day and marks eac
 plural run -t vend-quarter -a vending-luna --budget-usd 2
 ```
 
-A score says whether the quarter hit its profit target, not that one Agent made twice
-the money, so the `vending-quarter` Benchmark ranks on dollars and holds ten seeds back:
+With no score to rank on, the `vending-quarter` Benchmark ranks on dollars, so an Agent
+that makes twice the money ranks higher. It holds ten seeds back:
 
 ```yaml
 primary_metric: net_worth_usd
@@ -168,7 +169,7 @@ compaction with a policy that keeps them, against control Forks that change noth
 If the changed Forks pass more often, the Finding is `confirmed`.
 
 `plural agent revise` applies the fix as a new Agent revision. Rerun the dev seeds and
-compare the Jobs Task by Task, in pass rate, success rate, and net worth:
+compare the Jobs Task by Task, in pass rate and net worth:
 
 ```bash
 plural run --benchmark vending-quarter -a vending-luna --budget-usd 4

@@ -441,6 +441,7 @@ class JobRunner:
         now = datetime.now(timezone.utc)
         result = TrialResult(
             status="cancelled",
+            scored=task.scored,
             receipt=TrialReceipt(
                 trial_id=trial.trial_id,
                 job_id=trial.job_id,

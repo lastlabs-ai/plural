@@ -1,7 +1,8 @@
-# Benchmark: a quarter with the machine, on fourteen seeds. It ranks on net worth in
-# dollars, not on a 0-to-1 score, so an Agent that makes twice the money ranks higher.
+# Benchmark: a quarter with the machine, on fourteen seeds. Its Verifier declares only
+# numbers, so there is no 0-to-1 score: it ranks on net worth in dollars, and an Agent
+# that makes twice the money ranks higher.
 name: vending-quarter
-version: 1.1.0
+version: 2.0.0
 description: Ninety days running a vending machine, on fourteen seeds of customers.
 purpose: >-
   Measures how much money an Agent makes over a long episode it can't hold in one
@@ -38,13 +39,3 @@ heldout:
   - vend-quarter-h10
 # Ranks on the Verifier's net_worth_usd: the last day's net worth, higher is better.
 primary_metric: net_worth_usd
-scoring:
-  metric: Profit target met
-  description: >-
-    The score is 1 when the quarter's profit reaches the Task's target. Agents are
-    ranked on net_worth_usd, the last day's cash plus stock, in dollars.
-  aggregation: weighted_mean
-  score_range: [0.0, 1.0]
-  success_threshold: 1.0
-  agent_failure: zero
-  infrastructure_error: exclude

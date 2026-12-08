@@ -81,9 +81,11 @@ def test_a_policy_that_keeps_ordering_passes_the_day_60_gate(workspace: Workspac
     host, episode = _play(workspace, order_until=90)
     verifier = workspace.load(ResourceRef("verifier", "vending-books")).value
     output = verifier.invoke(episode)
-    assert output.checks["profitable_by_day_60"] == 1.0
+    assert output.checks["gain_by_day_60_usd"] >= 1
     assert output.checks["stockout_days"] <= 10
-    assert verifier.score(output.checks) == 1.0
+    assert output.checks["profit_usd"] > 0
+    # Every check is a number, so the Verifier has no score.
+    assert verifier.score(output.checks) is None
     points = host.report()["metrics"]
     # One net worth point per simulated day, from day 1 to the close of day 90.
     assert [point["sim_time"] for point in points] == [float(day) for day in range(1, 92)]
@@ -96,9 +98,9 @@ def test_a_policy_that_never_reorders_runs_dry_and_fails_the_gate(workspace: Wor
     host, episode = _play(workspace, order_until=0)
     verifier = workspace.load(ResourceRef("verifier", "vending-books")).value
     output = verifier.invoke(episode)
-    assert output.checks["profitable_by_day_60"] == 0.0
+    assert output.checks["gain_by_day_60_usd"] < 1
     assert output.checks["stockout_days"] > 30
-    assert verifier.score(output.checks) == 0.0
+    assert verifier.score(output.checks) is None
 
 
 def test_a_supplier_answers_from_its_script_without_a_gateway(
@@ -154,6 +156,10 @@ def test_the_benchmark_ranks_on_dollars_and_holds_ten_seeds_out(
     assert (spec.direction, spec.unit) == ("higher", "USD")
     hashes = {task.content_hash for task in benchmark.tasks}
     assert len(hashes) == 14, "every seed is its own Task, so its Trials get their own seed"
+    assert not any(check.scored for check in verifier.checks)
+    assert "score_range" not in workspace.project.manifest_path(
+        ResourceRef("benchmark", "vending-quarter")
+    ).read_text("utf-8")
     assert plan_checks(workspace, benchmark="vending-quarter").heldout == 10
 
 

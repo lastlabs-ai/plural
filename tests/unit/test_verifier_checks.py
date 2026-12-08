@@ -57,7 +57,8 @@ def test_the_score_is_the_mean_of_the_applicable_pass_fail_and_scale_checks() ->
     assert verifier.score({"right": True, "tone": 4, "margin": 3.0}) == pytest.approx(0.875)
     assert verifier.score({"right": False, "tone": 1, "margin": 99.0}) == 0.0
     assert verifier.score({"right": None, "tone": 5, "margin": None}) == 1.0
-    assert verifier.score({"right": None, "tone": None, "margin": 12.0}) == 1.0
+    # Not judged: no pass/fail or scale check applied, and a score is never 1.0 by default.
+    assert verifier.score({"right": None, "tone": None, "margin": 12.0}) is None
     pooled = [
         *scored_values(CHECKS, {"right": True, "tone": 1, "margin": 0.0}),
         *scored_values((Check(name="other", pass_fail=True),), {"other": False}),
@@ -129,21 +130,42 @@ def test_a_judge_sees_only_what_looks_at_names() -> None:
         judge = JudgeVerifier(
             name="tone", model="openai/gpt-5.6-luna", looks_at=looks_at, checks=question
         )
-        return judge_input(
-            judge,
-            episode,
-            task={"name": "t"},
-            expected={"price": 120},
-            artifacts=(),
-            workspace_files=(),
-        )
+        return judge_input(judge, episode, task={"name": "t"}, artifacts=(), workspace_files=())
 
     narrow = shown("answer", "state.quote.notes")
     assert narrow["answer"] == "Quoted $120."
     assert narrow["state"] == {"quote.notes": "polite"}
     assert "expected" not in narrow and "task" not in narrow
-    assert "expected" not in shown()
-    assert shown("answer", "expected")["expected"] == {"price": 120}
+    everything = shown()
+    assert {"answer", "task", "state", "observation", "trajectory"} <= set(everything)
+    assert "expected" not in everything
+
+
+def test_a_judge_sees_the_answer_key_only_for_a_check_that_names_it() -> None:
+    with pytest.raises(ValidationError, match="uses_expected: true"):
+        JudgeVerifier(
+            name="j",
+            model="openai/gpt-5.6-luna",
+            looks_at=("answer", "expected"),
+            checks=(Check(name="right", pass_fail=True),),
+        )
+    judge = JudgeVerifier(
+        name="j",
+        model="openai/gpt-5.6-luna",
+        checks=(
+            Check(name="right", pass_fail=True, uses_expected=True),
+            Check(name="polite", pass_fail=True),
+        ),
+    )
+    assert judge.uses_expected and not judge.sees("expected")
+    with pytest.raises(ValidationError, match="is for a judge's checks"):
+        CodeVerifier(
+            name="c",
+            run=lambda episode: {"right": True},
+            checks=(Check(name="right", pass_fail=True, uses_expected=True),),
+        )
+    # The default leaves a check's serialized form, and so every Verifier's hash, as it was.
+    assert "uses_expected" not in Check(name="polite", pass_fail=True).model_dump()
 
 
 def test_a_benchmarks_verifiers_grade_every_task(project: Project) -> None:

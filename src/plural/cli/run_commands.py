@@ -1041,8 +1041,8 @@ def trial_resume(
             f"Resumed Trial {trial_id} after step {resumed.step}{at} as execution "
             f"{trial.receipt.execution_id}: {trial.status}, stop reason {trial.stop_reason}."
         )
-        if trial.score is not None:
-            typer.echo(f"  score {trial.score:g}")
+        if trial.scored and trial.status == "succeeded":
+            typer.echo(f"  score {score_cell({'score': trial.score, 'status': trial.status})}")
         if resumed.carried_cost_usd:
             carried = resumed.carried_cost_usd
             typer.echo(f"  carried over ${carried:.4f} spent before the checkpoint")
@@ -1789,6 +1789,11 @@ def _print_result(
         )
         if aggregate.agent_name in texts:
             line = ", ".join(item for item in (ranked_on, texts[aggregate.agent_name]) if item)
+        elif not aggregate.scored:
+            line = (
+                f"{ranked_on}{', ' if ranked_on else ''}{counted(aggregate.count, 'Trial')}, "
+                f"{aggregate.successes} finished without an error"
+            )
         else:
             mean = "-" if aggregate.mean_score is None else f"{aggregate.mean_score:.3f}"
             line = (
@@ -1808,6 +1813,24 @@ def _print_result(
     for line in _reward_warnings(result.trials):
         typer.echo(f"! {line}", err=True)
     typer.echo(f"Details: plural job show {job_id}")
+
+
+def score_cell(trial: Mapping[str, Any]) -> str:
+    """A Trial's score as a table shows it: the score, ``not judged``, or ``-``.
+
+    Returns:
+        ``not judged`` for a finished Trial none of whose pass/fail or scale checks
+        applied; ``-`` for one that has no score yet or failed.
+    """
+    score = trial.get("score")
+    if score is not None:
+        return f"{score:.3f}"
+    return "not judged" if trial.get("status") == "succeeded" else "-"
+
+
+def gates_cell(passed: bool | None) -> str:
+    """Whether a Trial passed its gates: ``passed``, ``failed``, or ``-`` without one."""
+    return "-" if passed is None else ("passed" if passed else "failed")
 
 
 def ranked(aggregates: Iterable[AgentAggregate]) -> list[AgentAggregate]:
@@ -1917,6 +1940,9 @@ def _print_job(payload: dict[str, Any]) -> None:
             for line in _seat_lines(aggregate.get("seats") or {}):
                 typer.echo(line)
             continue
+        if not aggregate.get("scored", True):
+            typer.echo(f"  {aggregate['agent_name']}: {counted(aggregate['count'], 'Trial')}")
+            continue
         mean = aggregate.get("mean_score")
         typer.echo(
             f"  {aggregate['agent_name']}: mean score "
@@ -1926,17 +1952,19 @@ def _print_job(payload: dict[str, Any]) -> None:
         )
     trials = payload.get("trials") or []
     if trials:
+        scored = any(item.get("scored", True) for item in trials)
         rows(
             (
                 (
                     item["trial_id"],
                     item.get("task") or "",
                     item.get("status"),
-                    "-" if item.get("score") is None else f"{item['score']:.3f}",
+                    *((score_cell(item),) if scored else ()),
+                    gates_cell(item.get("passed")),
                 )
                 for item in trials
             ),
-            ("trial", "task", "status", "score"),
+            ("trial", "task", "status", *(("score",) if scored else ()), "gates"),
         )
     failed = [item for item in trials if item.get("error")]
     for item in failed:

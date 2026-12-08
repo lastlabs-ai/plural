@@ -303,6 +303,7 @@ One thing a Verifier grades: a pass/fail question, a scale, or a number.
 - **`over_time`** — `"final" | "mean" | "min" | "max" | "auc" | "time_to" | null`; optional. Default: `null`.
 - **`threshold`** — `number | null`; optional. Default: `null`.
 - **`seat_aggregate`** — `"mean" | "sum" | "min" | "max" | null`; optional. Default: `null`.
+- **`uses_expected`** — `boolean`; optional. Default: `false`.
 
 ## Checkpoint
 

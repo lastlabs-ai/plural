@@ -139,6 +139,11 @@
           ],
           "default": null,
           "title": "Threshold"
+        },
+        "uses_expected": {
+          "default": false,
+          "title": "Uses Expected",
+          "type": "boolean"
         }
       },
       "required": [

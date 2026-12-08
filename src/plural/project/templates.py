@@ -636,7 +636,7 @@ checks:
 
 _JUDGE_YAML = """\
 # Verifier: a model grades each episode on the checks below. It sees only what
-# looks_at names, and the Task's expected answer only when you list expected.
+# looks_at names, and the Task's expected answer only for a check with uses_expected.
 # A judge starts uncalibrated: grade Trials yourself with `plural trial review`,
 # and `plural verifier check {name}` reports how often it agrees with you.
 name: {name}

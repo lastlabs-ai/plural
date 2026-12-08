@@ -127,9 +127,13 @@ class TaskCheck(FrozenModel):
 def judge_probe(kind: ProbeKind, trial: TrialResult, threshold: float) -> ProbeResult:
     """Apply the probe rules to one probe Trial.
 
+    A Trial with a score is judged by the threshold; one without, as at a Task
+    whose Verifiers declare only numbers, by its gates. With neither it was not
+    judged, and the probe reports an error.
+
     Returns:
-        ``passed`` when the reference reached the threshold or another probe
-        stayed below it.
+        ``passed`` when the reference reached the threshold or passed its gates,
+        or another probe stayed below it or failed them.
 
     Examples:
         >>> from plural.jobs import TrialResult
@@ -140,13 +144,21 @@ def judge_probe(kind: ProbeKind, trial: TrialResult, threshold: float) -> ProbeR
         'noop passes: the graders gave 1.00 to an Agent that did nothing'
     """
     trial_id = trial.receipt.trial_id if trial.receipt is not None else None
-    if trial.status != "succeeded" or trial.score is None:
+    if trial.status != "succeeded":
         reason = (trial.error_message or trial.status).strip().splitlines()
         return ProbeResult(
             probe=kind,
             status="error",
             threshold=threshold,
             detail=f"{kind} could not run: {reason[0] if reason else trial.status}",
+            trial_id=trial_id,
+        )
+    if trial.score is None and trial.passed is None:
+        return ProbeResult(
+            probe=kind,
+            status="error",
+            threshold=threshold,
+            detail=f"{kind} was not judged: no gate and no pass/fail or scale check applied",
             trial_id=trial_id,
         )
     zero = tuple(
@@ -158,26 +170,35 @@ def judge_probe(kind: ProbeKind, trial: TrialResult, threshold: float) -> ProbeR
     feedback = "; ".join(
         result.feedback.strip() for result in trial.verifier_results if result.feedback.strip()
     )
-    score = float(trial.score)
+    score = None if trial.score is None else float(trial.score)
+    reached = trial.passed is True if score is None else score >= threshold
+    outcome = (
+        ("passed its gates" if reached else "failed a gate") if score is None else f"{score:.2f}"
+    )
+    if trial.score is None:
+        gates = tuple(name for name, ok in sorted(trial.gates.items()) if not ok)
+        zero = gates or zero
     if kind == "reference":
-        passed = score >= threshold
+        passed = reached
         checks = ", ".join(zero) or f"the threshold ({threshold:g})"
         detail = (
-            f"reference passes ({score:.2f})"
+            f"reference passes ({outcome})"
             if passed
-            else f"reference fails {checks}: {feedback or f'scored {score:.2f}'}"
+            else f"reference fails {checks}: {feedback or f'scored {outcome}'}"
         )
     else:
-        passed = score < threshold
+        passed = not reached
         what = {
             "noop": "an Agent that did nothing",
             "echo": "an Agent that repeated the instructions",
             "random": "an Agent taking random actions",
         }[kind]
         detail = (
-            f"{kind} fails, as it should ({score:.2f})"
+            f"{kind} fails, as it should ({outcome})"
             if passed
-            else f"{kind} passes: the graders gave {score:.2f} to {what}"
+            else f"{kind} passes: {what} passed every gate"
+            if score is None
+            else f"{kind} passes: the graders gave {outcome} to {what}"
         )
     return ProbeResult(
         probe=kind,

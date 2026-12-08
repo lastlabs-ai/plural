@@ -1235,6 +1235,13 @@ def job_summaries(
     by_agent: dict[str, dict[str, list[float | None]]] = {}
     seen: dict[str, str] = {}
     tiers: dict[str, dict[str, int]] = {}
+    scored = any(trial.scored for trial in trials)
+    finished = {
+        digest
+        for trial in trials
+        if trial.status == "succeeded"
+        for digest in ([seat.agent_digest for seat in trial.seats] or [trial.receipt.agent_digest])
+    }
     for trial in trials:
         played = [(seat.agent_digest, seat.agent_name, seat.score) for seat in trial.seats] or [
             (trial.receipt.agent_digest, trial.receipt.model.catalog_model_id, trial.score)
@@ -1256,12 +1263,18 @@ def job_summaries(
         )
         mix = tiers.get(digest, {})
         trust = ", ".join(f"{count} {tier}" for tier, count in sorted(mix.items()))
+        if not scored:
+            headline = "measured"
+        elif summary is not None:
+            headline = summary.summary
+        else:
+            headline = "not judged" if digest in finished else "no score yet"
         output.append(
             {
                 "agent_name": name,
                 "summary": summary.model_dump(mode="json") if summary is not None else None,
                 "text": ("fixed opponent: " if digest in opponents else "")
-                + (summary.summary if summary is not None else "no score yet")
+                + headline
                 + (f"; trust: {trust}" if trust else ""),
                 "opponent": digest in opponents,
                 "trust": mix,
@@ -1286,7 +1299,8 @@ def _success_threshold(workspace: Workspace, source: Any) -> float:
         benchmark = workspace.load(ResourceRef(BENCHMARK.name, name)).value
     except (ProjectError, ValueError):
         return 1.0
-    return float(benchmark.scoring.success_threshold)
+    threshold = benchmark.scoring.success_threshold
+    return 1.0 if threshold is None else float(threshold)
 
 
 def local_job_spec(workspace: Workspace, job_id: str) -> JobSpec:
@@ -1997,6 +2011,7 @@ def _trial_summary(result: TrialResult) -> dict[str, Any]:
         "attempt": result.receipt.attempt,
         "model": result.receipt.model.catalog_model_id,
         "score": result.score,
+        "scored": result.scored,
         "stop_reason": result.stop_reason or None,
         "seed": result.seed,
         "turns": result.turns,

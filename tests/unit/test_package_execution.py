@@ -228,7 +228,9 @@ def test_judge_script_sends_a_strict_schema_and_writes_its_output(
             if errors:
                 payload, status = {"error": {"message": "; ".join(errors)}}, 400
             else:
-                output = {"checks": {"resolved": True}, "evidence": ["ok"], "feedback": ""}
+                asked = body["response_format"]["json_schema"]["schema"]["properties"]
+                answers = dict.fromkeys(asked["checks"]["properties"], True)
+                output = {"checks": answers, "evidence": ["ok"], "feedback": ""}
                 payload = {"choices": [{"message": {"content": json.dumps(output)}}]}
                 status = 200
             data = json.dumps(payload).encode()
@@ -246,11 +248,22 @@ def test_judge_script_sends_a_strict_schema_and_writes_its_output(
         name="judge",
         model="openai/gpt-5.6-luna",
         instructions="Judge the episode.",
-        checks=(Check(name="resolved", description="Was it resolved?", pass_fail=True),),
+        checks=(
+            Check(name="resolved", description="Was it resolved?", pass_fail=True),
+            Check(
+                name="right", description="Is it the answer?", pass_fail=True, uses_expected=True
+            ),
+        ),
     )
     (tmp_path / ".plural").mkdir()
     (tmp_path / ".plural/verifier-input.json").write_text(
-        json.dumps({"judge": verifier.model_dump(mode="json"), "judge_input": {}})
+        json.dumps(
+            {
+                "judge": verifier.model_dump(mode="json"),
+                "judge_input": {"answer": "42"},
+                "judge_expected": {"answer": "42"},
+            }
+        )
     )
     try:
         completed = subprocess.run(
@@ -265,9 +278,13 @@ def test_judge_script_sends_a_strict_schema_and_writes_its_output(
         server.shutdown()
 
     assert completed.returncode == 0, completed.stderr
-    assert len(requests) == 1
+    # The check that uses the answer key is asked in a call of its own.
+    assert len(requests) == 2
+    shown = [json.loads(item["messages"][0]["content"])["evidence"] for item in requests]
+    assert shown == [{"answer": "42"}, {"answer": "42", "expected": {"answer": "42"}}]
     written = json.loads((tmp_path / "judge-result.json").read_text())
-    assert written["checks"] == {"resolved": True}
+    assert written["checks"] == {"resolved": True, "right": True}
+    assert written["evidence"] == ["ok", "ok"]
     assert "score" not in written
     schema = requests[0]["response_format"]["json_schema"]["schema"]
     assert "score" not in schema["properties"]

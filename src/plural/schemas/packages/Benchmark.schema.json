@@ -361,6 +361,11 @@
           ],
           "default": null,
           "title": "Threshold"
+        },
+        "uses_expected": {
+          "default": false,
+          "title": "Uses Expected",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1026,7 +1031,7 @@
     },
     "JudgeVerifier": {
       "additionalProperties": false,
-      "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, ``task``, and ``expected``, the Task's answer key, which\nit sees only when listed. Left empty, it sees everything but ``expected``.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review`` to measure how often it agrees with you.",
+      "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, and ``task``. Left empty, it sees all of them. A check\nwith ``uses_expected: true`` is asked with the Task's answer key\n(``expected``) in view as well, in a call of its own, so the judge's other\nchecks never see it.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review`` to measure how often it agrees with you.",
       "properties": {
         "checks": {
           "default": [],

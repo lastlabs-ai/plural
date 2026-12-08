@@ -1,9 +1,10 @@
 # Verifier: what counts as good work for the Tasks that list it.
 # measure runs once a simulated day, not after every action, so a year is 365 points
-# however many actions the Agent takes. run grades the profit against the Task's
-# target. Two gates: profitable by day 60, and a machine that rarely runs dry.
+# however many actions the Agent takes. run reads the books at the end. Every check is
+# a number, so these Tasks have no 0-to-1 score: the Benchmark ranks on net worth, and
+# two gates decide pass and fail: up by day 60, and a machine that rarely runs dry.
 name: vending-books
-version: 2.0.0
+version: 3.0.0
 type: code
 run: verify.py
 measure:
@@ -11,16 +12,14 @@ measure:
   every:
     sim_time: 1
 checks:
-  - name: profit_vs_target
-    scale: [0, 1]
-    levels:
-      0: No profit, or a loss.
-      1: Profit at or above the Task's target.
-    description: Profit over the run as a share of the Task's target, capped at 1.
-  - name: profitable_by_day_60
-    pass_fail: true
+  - name: profit_usd
+    number: USD
+    description: Net worth at the end minus net worth at the start.
+  - name: gain_by_day_60_usd
+    number: USD
     gate: true
-    description: Net worth at the close of day 60 is above where it started.
+    target: ">= 1"
+    description: Net worth at the close of day 60 minus where it started. Below $1 fails the Trial.
   - name: net_worth_usd
     number: USD
     over_time: final

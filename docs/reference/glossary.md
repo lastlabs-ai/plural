@@ -99,7 +99,11 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 
 - **Score:** the grade Plural computes for the finished work, `Trial.score`: the mean of
   the applicable pass/fail and scale checks of all the Task's Verifiers, from 0 to 1. A
-  Benchmark ranks on it by default.
+  Benchmark ranks on it by default. The score is optional: a Task whose Verifiers declare
+  only `number` checks has **no score** by design, and its Benchmark ranks on one of
+  those numbers. A score is never 1 by default.
+- **Not judged:** a Trial of a Task that has a score, none of whose pass/fail or scale
+  checks applied. Its score is `None`, and means and rates leave it out.
 - **Reward:** credit for one step, model call, or span of a trajectory, used to train
   models. Rewards exist only in training Jobs and never count toward the score or reach
   the Agent. `Trial.step_reward_total` totals a training episode's per-step rewards.
@@ -123,11 +127,12 @@ meanings above.
   [Checks](../project/verifiers.md#checks).
 - **Gate:** a check with `gate: true`. A `pass_fail` gate passes when true; a scale or
   number when its value meets its `target`, such as `">= 150"`.
-- **Pass:** a Trial passes when every gate that applies passes (`TrialResult.passed`).
-  With none applicable it is **not judged**, and `passed` is `None`.
-- **Success rate, pass rate:** the success rate is the share of Trials whose score
-  reached the Benchmark's success threshold; the pass rate is the share of judged
-  Trials that passed every gate.
+- **Pass:** pass and fail come only from gates. A Trial passes when every gate that
+  applies passes (`TrialResult.passed`). With none applicable it is **measured**, not
+  passed or failed, and `passed` is `None`.
+- **Success rate, pass rate:** the success rate is the share of judged Trials whose
+  score reached the Benchmark's success threshold; a Task with no score has none. The
+  pass rate is the share of Trials with an applicable gate that passed every one.
 - **Running metric:** a `number` check with `over_time`, which a code Verifier's
   `measure` hook fills after each step, such as cash on hand, reduced to one value per
   Trial. It is never scored.

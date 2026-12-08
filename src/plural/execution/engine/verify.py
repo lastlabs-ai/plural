@@ -308,9 +308,10 @@ def graded(
         A succeeded VerifierResult.
     """
     seat_scores = {
-        seat: verifier.score({**output.checks, **output.seats.get(seat, {})})
+        seat: score
         for seat in seats
         if seat in output.seats
+        and (score := verifier.score({**output.checks, **output.seats[seat]})) is not None
     }
     return VerifierResult(
         verifier_name=verifier.name,
@@ -459,10 +460,11 @@ async def _run_score_command(
                 verifier,
                 episode,
                 task=self.task.public_payload,
-                expected=self.task.expected,
                 artifacts=artifacts,
                 workspace_files=workspace_files,
             )
+            if verifier.uses_expected:
+                payload["judge_expected"] = self.task.expected
         uploads = [
             FileUpload(path=VERIFIER_INPUT, data=json.dumps(payload).encode()),
             *(FileUpload(path=f"artifacts/{item.path}", data=item.data) for item in artifacts),
@@ -689,13 +691,13 @@ def judge_input(
     episode: Episode,
     *,
     task: Mapping[str, Any],
-    expected: Any,
     artifacts: Sequence[DownloadedFile],
     workspace_files: Sequence[DownloadedFile],
 ) -> dict[str, Any]:
     """What a judge is shown: the parts of the episode its ``looks_at`` names.
 
-    ``expected``, the answer key, only when it names it.
+    Never ``expected``, the answer key: the judge script adds it only to the
+    call that asks the checks with ``uses_expected``.
 
     Returns:
         The judge's evidence, each part bounded.
@@ -706,8 +708,6 @@ def judge_input(
     if judge.sees("answer"):
         shown["answer"] = episode.answer
         shown["final"] = _final_evidence(artifacts)
-    if judge.sees("expected"):
-        shown["expected"] = expected
     if judge.sees("observation"):
         shown["observation"] = episode.observation
     if judge.sees("state"):
@@ -752,68 +752,84 @@ spec = data["judge"]
 base = (os.getenv("PLURAL_GATEWAY_URL") or "").rstrip("/")
 if not base:
     raise SystemExit("A judge needs PLURAL_GATEWAY_URL for its model call")
-questions = []
-properties = {}
-for check in spec["checks"]:
-    question = {"name": check["name"], "question": check.get("description") or check["name"]}
-    if check.get("pass_fail"):
-        question["answer"] = "true or false"
-        properties[check["name"]] = {"type": "boolean"}
-    else:
-        low, high = check["scale"]
-        question["answer"] = f"a number from {low:g} to {high:g}"
-        if check.get("levels"):
-            question["levels"] = check["levels"]
-        properties[check["name"]] = {"type": "number"}
-    questions.append(question)
-prompt = json.dumps({
-    "instructions": spec.get("instructions") or (
-        "Grade the episode. Answer each question from the evidence alone."
-    ),
-    "questions": questions,
-    "evidence": data["judge_input"],
-    "output_contract": {
-        "checks": "object answering every question by its name",
-        "evidence": "non-empty list of concise strings citing the evidence",
-        "feedback": "string",
-    },
-})
-names = list(properties)
-schema = {
-    "type": "object",
-    "properties": {
-        "checks": {
-            "type": "object",
-            "properties": properties,
-            "required": names,
-            "additionalProperties": False,
-        },
-        "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-        "feedback": {"type": "string"},
-    },
-    "required": ["checks", "evidence", "feedback"],
-    "additionalProperties": False,
-}
-body = json.dumps({
-    "model": spec["model"],
-    "messages": [{"role": "user", "content": prompt}],
-    "response_format": {
-        "type": "json_schema",
-        "json_schema": {"name": "judge_output", "strict": True, "schema": schema},
-    },
-}).encode()
 headers = {"Content-Type": "application/json"}
 key = os.getenv("PLURAL_API_KEY")
 if key: headers["Authorization"] = "Bearer " + key
 if os.getenv("PLURAL_PROJECT_ID"): headers["X-Plural-Project"] = os.getenv("PLURAL_PROJECT_ID")
-req = urllib.request.Request(base + "/chat/completions", data=body, headers=headers)
-try:
-    response = json.load(urllib.request.urlopen(req))
-except urllib.error.HTTPError as exc:
-    raise SystemExit(f"The judge's model call failed ({exc.code}): {exc.read()[:1000]!r}")
-result = json.loads(response["choices"][0]["message"]["content"])
-if set(result) != {"checks", "evidence", "feedback"}:
-    raise ValueError("A judge's answer must have exactly checks, evidence, and feedback")
+
+def ask(checks, evidence):
+    questions = []
+    properties = {}
+    for check in checks:
+        question = {"name": check["name"], "question": check.get("description") or check["name"]}
+        if check.get("pass_fail"):
+            question["answer"] = "true or false"
+            properties[check["name"]] = {"type": "boolean"}
+        else:
+            low, high = check["scale"]
+            question["answer"] = f"a number from {low:g} to {high:g}"
+            if check.get("levels"):
+                question["levels"] = check["levels"]
+            properties[check["name"]] = {"type": "number"}
+        questions.append(question)
+    prompt = json.dumps({
+        "instructions": spec.get("instructions") or (
+            "Grade the episode. Answer each question from the evidence alone."
+        ),
+        "questions": questions,
+        "evidence": evidence,
+        "output_contract": {
+            "checks": "object answering every question by its name",
+            "evidence": "non-empty list of concise strings citing the evidence",
+            "feedback": "string",
+        },
+    })
+    schema = {
+    "type": "object",
+    "properties": {
+            "checks": {
+                "type": "object",
+                "properties": properties,
+                "required": list(properties),
+                "additionalProperties": False,
+            },
+            "evidence": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "feedback": {"type": "string"},
+        },
+        "required": ["checks", "evidence", "feedback"],
+        "additionalProperties": False,
+    }
+    body = json.dumps({
+        "model": spec["model"],
+        "messages": [{"role": "user", "content": prompt}],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "judge_output", "strict": True, "schema": schema},
+        },
+    }).encode()
+    req = urllib.request.Request(base + "/chat/completions", data=body, headers=headers)
+    try:
+        response = json.load(urllib.request.urlopen(req))
+    except urllib.error.HTTPError as exc:
+        raise SystemExit(f"The judge's model call failed ({exc.code}): {exc.read()[:1000]!r}")
+    answer = json.loads(response["choices"][0]["message"]["content"])
+    if set(answer) != {"checks", "evidence", "feedback"}:
+        raise ValueError("A judge's answer must have exactly checks, evidence, and feedback")
+    return answer
+
+# Only the checks that use the answer key see it, in a call of their own.
+plain = [check for check in spec["checks"] if not check.get("uses_expected")]
+keyed = [check for check in spec["checks"] if check.get("uses_expected")]
+answers = []
+if plain:
+    answers.append(ask(plain, data["judge_input"]))
+if keyed:
+    answers.append(ask(keyed, {**data["judge_input"], "expected": data.get("judge_expected")}))
+result = {
+    "checks": {name: value for answer in answers for name, value in answer["checks"].items()},
+    "evidence": [item for answer in answers for item in answer["evidence"]],
+    "feedback": " ".join(answer["feedback"] for answer in answers if answer["feedback"]),
+}
 json.dump(result, open("judge-result.json", "w"))
 """
 

@@ -119,13 +119,17 @@ class PerformanceRow(FrozenModel):
         agent: The Agent.
         trials: How many Trials finished.
         pass_rate: The share of judged Trials that passed every gate.
-        success_rate: The share of Trials whose score reached the threshold.
+        scored: Whether the Agent's Tasks have a score; ``False`` when they
+            declare only numbers, so there is no success rate or mean score.
+        success_rate: The share of judged Trials whose score reached the
+            threshold; a finished Trial with no score is left out.
         score: The mean score and its interval.
         splits: The pass rate on ``dev`` and on ``heldout`` Tasks.
         metrics: Every metric the Task's Verifiers declare.
     """
 
     agent: str
+    scored: bool = True
     trials: FactId
     pass_rate: FactId | None = None
     success_rate: FactId | None = None
@@ -384,6 +388,16 @@ def build_report(
     )
 
 
+def _rated(trial: TrialResult) -> bool:
+    """Whether a Trial counts toward the success rate.
+
+    Returns:
+        ``True`` when its Task has a score and the Trial was judged or failed. A
+        finished Trial with no score is not judged.
+    """
+    return trial.scored and not (trial.status == "succeeded" and trial.score is None)
+
+
 def _by_agent(job: _Loaded, trials: Iterable[TrialResult]) -> dict[str, list[TrialResult]]:
     grouped: dict[str, list[TrialResult]] = defaultdict(list)
     for item in trials:
@@ -397,9 +411,10 @@ def _performance(
     ids = [item.receipt.trial_id for item in trials]
     judged = [item for item in trials if item.passed is not None]
     passed = [item.receipt.trial_id for item in judged if item.passed]
+    rated = [item for item in trials if _rated(item)]
     succeeded = [
         item.receipt.trial_id
-        for item in trials
+        for item in rated
         if item.score is not None and item.score >= job.threshold
     ]
     split = {
@@ -408,11 +423,14 @@ def _performance(
     }
     row: dict[str, Any] = {
         "agent": agent,
+        "scored": any(item.scored for item in trials),
         "trials": facts.add(f"{agent}: Trials", len(trials), str(len(trials)), ids),
         "pass_rate": facts.rate(
             f"{agent}: pass rate", passed, [item.receipt.trial_id for item in judged]
         ),
-        "success_rate": facts.rate(f"{agent}: success rate", succeeded, ids),
+        "success_rate": facts.rate(
+            f"{agent}: success rate", succeeded, [item.receipt.trial_id for item in rated]
+        ),
         "score": _interval(
             facts,
             f"{agent}: mean score",
@@ -715,6 +733,8 @@ def _outcomes(job: _Loaded, split: str, measure: str) -> dict[str, tuple[list[fl
                 continue
             value = float(item.passed)
         else:
+            if not _rated(item):
+                continue
             value = float(item.score is not None and item.score >= job.threshold)
         values, ids = grouped.setdefault(task, ([], []))
         values.append(value)
@@ -928,8 +948,14 @@ def render_markdown(report: JobReport) -> str:
             "",
             f"- Trials: {v(row['trials'])}",
             f"- Pass rate: {v(row['pass_rate'])}",
-            f"- Success rate: {v(row['success_rate'])}",
-            f"- Mean score: {v(score.get('estimate'))} (95% {v(score.get('interval'))})",
+            *(
+                [
+                    f"- Success rate: {v(row['success_rate'])}",
+                    f"- Mean score: {v(score.get('estimate'))} (95% {v(score.get('interval'))})",
+                ]
+                if row["scored"]
+                else []
+            ),
             *[f"- Pass rate on {name} Tasks: {v(fact)}" for name, fact in row["splits"].items()],
             "",
             "| Metric | Kind | Better | Applies | Mean | 95% interval | Gate passed |",

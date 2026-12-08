@@ -148,7 +148,8 @@ def plan_checks(
     if benchmark is not None:
         value = workspace.load(ResourceRef(BENCHMARK.name, benchmark)).value
         members = [task.name for task in value.tasks]
-        threshold = float(value.scoring.success_threshold)
+        if value.scoring.success_threshold is not None:
+            threshold = float(value.scoring.success_threshold)
         heldout = len(value.heldout)
         graders = tuple(value.verifiers)
         missing = [name for name in tasks if name not in members]
@@ -942,18 +943,30 @@ def _latest_outcome(workspace: Workspace, name: str, least: int = 3) -> str | No
             result = JobResult.model_validate_json(path.read_text("utf-8"))
         except ValueError:
             continue
-        scores = [
-            item.score
-            for trial in result.trials
-            for item in trial.verifier_results
-            if item.verifier_name == name and item.score is not None
-        ]
+        verdicts: list[bool] = []
+        scores: list[float] = []
+        for trial in result.trials:
+            for item in trial.verifier_results:
+                if item.verifier_name != name or item.status != "succeeded":
+                    continue
+                gates = [trial.gates[check] for check in item.checks if check in trial.gates]
+                if gates:
+                    verdicts.append(all(gates))
+                if item.score is not None:
+                    scores.append(item.score)
+        # Pass and fail come only from gates; a Verifier without one is judged by its scores.
+        if len(verdicts) >= least:
+            if all(verdicts):
+                return "passed"
+            if not any(verdicts):
+                return "failed"
+            return None
         if len(scores) < least:
             continue
         if all(score >= 1.0 for score in scores):
-            return "passed"
+            return "scored 1"
         if all(score <= 0.0 for score in scores):
-            return "failed"
+            return "scored 0"
         return None
     return None
 

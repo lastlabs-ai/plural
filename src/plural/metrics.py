@@ -12,8 +12,9 @@ Metrics are measurements, not credit. They never enter the reward ledger, and
 nothing here reaches the Agent.
 
 A metric may be a **gate** (``gate: true``), which must pass, and may have a
-``target``. A Trial **passes** when every applicable gate passes; with no
-applicable gate it is not judged (``passed`` is ``None``). See :func:`judge`.
+``target``. Pass and fail come only from gates: a Trial **passes** when every
+applicable gate passes, and with no applicable gate it is measured, not passed or
+failed (``passed`` is ``None``). See :func:`judge`.
 
 Five built-in metrics need no Verifier: ``cost_usd``, ``latency_seconds``,
 ``turns``, ``total_tokens``, and ``succeeded``.
@@ -406,7 +407,7 @@ class TrialGates(FrozenModel):
 
     A gate whose value is ``None`` or missing does not apply and is left out.
     ``passed`` is ``True`` when every applicable gate passes, ``False`` when one
-    fails, and ``None`` when no gate applies: the Trial is not judged.
+    fails, and ``None`` when no gate applies: the Trial is measured, not passed or failed.
     """
 
     gates: dict[str, bool] = Field(default_factory=dict)
