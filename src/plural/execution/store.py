@@ -417,6 +417,28 @@ class JobStore:
             )
         return destination
 
+    def write_person_grade(
+        self, job_id: str, trial_id: str, verifier_name: str, submission: Mapping[str, Any]
+    ) -> Path:
+        """Keep a person's grades of a judge's checks on one Trial, once.
+
+        They calibrate the judge and never change the Trial's result.
+
+        Returns:
+            The folder the grades were written to.
+        """
+        if not verifier_name or any(item in verifier_name for item in ("/", "\\", "..", "\x00")):
+            raise ValueError("invalid verifier name")
+        destination = self.trial_path(trial_id, job_id) / "reviews" / verifier_name
+        if destination.exists():
+            raise ValueError("this Trial was already graded for that judge")
+        destination.mkdir(parents=True, exist_ok=False)
+        self._write_bytes(
+            destination / "submission.json",
+            (canonical_json(dict(submission)) + "\n").encode(),
+        )
+        return destination
+
     def read_job_result(self, job_id: str) -> JobResult | None:
         """Load the aggregate result when complete."""
         path = self.job_path(job_id) / "result.json"

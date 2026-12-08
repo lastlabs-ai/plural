@@ -85,11 +85,13 @@
       "level": null
     }
   },
-  "accuracy": {
+  "metric": "pass_rate: the share of cases whose Finding passed every gated check of finding-check (recorded, cause_correct, step_correct where it applies, cause_named)",
+  "pass_rate": {
     "rate": 0.6286,
     "passed": 22,
     "of": 35
   },
+  "baseline": "pending: this run kept no per-case check results, so its pass rate could not be recomputed. Its figure was recorded as accuracy, counted from every gate passing. Re-record before 1.0, once the Inspector is final.",
   "cause_accuracy": {
     "rate": 0.7714,
     "passed": 27,

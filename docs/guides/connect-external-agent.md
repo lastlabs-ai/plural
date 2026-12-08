@@ -134,8 +134,8 @@ def check(episode: Episode) -> VerifierOutput:
 ```
 
 For answers that can be right in more than one way, use a
-[judge Verifier](../project/verifiers.md#judge) with `expected` in its `looks_at`,
-so it is shown the answer key as the reference.
+[judge Verifier](../project/verifiers.md#what-a-judge-sees) whose check sets
+`uses_expected: true`, so that check is shown the answer key as the reference.
 
 ## 5. Write the Tasks
 

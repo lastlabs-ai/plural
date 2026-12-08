@@ -65,8 +65,15 @@ how many Trials it covers.
 Plural computes the score; no Verifier returns one. A Trial's **score** is the mean of
 every applicable `pass_fail` and `scale` check across all of the Task's Verifiers, with
 a pass as 1, a fail as 0, and each scale mapped to 0 to 1, so 4 on a 1-to-5 scale counts
-0.75. Numbers are reported with their targets and never averaged into the score. With
-no applicable check, the score is 1.
+0.75. Numbers are reported with their targets and never averaged into the score.
+
+The score is optional. A Task whose Verifiers declare only `number` checks has **no
+score** by design: its Trials show their numbers, its Benchmark ranks on one of them as
+`primary_metric`, such as `net_worth_usd`, and nothing shows a score or a success rate.
+Such a Benchmark needs no `score_range` or `scoring.description`. A Task that does declare
+pass/fail or scale checks, none of which applied in a Trial, is **not judged** there:
+its score is `None`, it shows as "not judged", and means and rates leave it out. A score
+is never 1 by default.
 
 A Benchmark ranks on the score, or on any check it names as `primary_metric`.
 
@@ -77,10 +84,11 @@ gate passes when true. A `scale` or `number` gate needs a `target`, such as `">=
 or `"<= 30"`; a plain number means equal to it. A `target` on a check that is not a gate
 is reported as met or not, and never decides a pass.
 
-A Trial **passes** when every gate that applies to it passes. A gate whose value is
-`None` does not apply, and a Trial with no applicable gate is **not judged**. The run
-summary shows the **pass rate**, the share of judged attempts that passed every gate,
-beside the **success rate**, the share whose score reached the Benchmark's success
+Pass and fail come only from gates. A Trial **passes** when every gate that applies to
+it passes. A gate whose value is `None` does not apply, and a Trial with no applicable
+gate is **measured**, not passed or failed. The run summary shows the **pass rate**, the
+share of Trials with an applicable gate that passed every one, beside the **success
+rate**, the share of judged Trials whose score reached the Benchmark's success
 threshold. `TrialResult.gates` and `TrialResult.passed` hold each Trial's verdicts.
 
 Every Trial also records five **built-in** metrics: `cost_usd`, `latency_seconds`,
@@ -230,16 +238,51 @@ checks:
       5: Warm, concise, and says what happens next.
 ```
 
-`looks_at` names what the judge is shown: `answer`, `task`, `trajectory`,
-`observation`, `state` (or one part of it, as `state.PATH`), `workspace` (or some files,
-as `workspace/GLOB`), and `expected`, the answer key, which it sees only when listed.
-Left out, it sees everything but `expected`. The judge answers each check with
-evidence; a value outside the scale fails the Verifier rather than being clamped.
+The judge answers each check with evidence; a value outside the scale fails the
+Verifier rather than being clamped.
+
+### What a judge sees
+
+A judge sees only what its `looks_at` names. Left out, it sees all of these:
+
+| `looks_at` | What the judge is shown |
+| --- | --- |
+| `answer` | The Agent's final answer, the `response` in its `result.json`, and that file itself, up to 32 KB |
+| `task` | What the Agent was given: the Task's name, `instructions`, `goals`, `info` and `metadata` |
+| `trajectory` | Every step of the episode in order: each action, its arguments and the observation it returned. Without Apps, the Harness's own trajectory |
+| `observation` | The last observation the Agent saw |
+| `state` | Each App's State at the end of the episode, by App name; with one App, that App's State |
+| `state.PATH` | One part of the final State, such as `state.quote.notes`, under the key `quote.notes` |
+| `workspace` | The text files the Agent left in its workspace, up to 32 KB each and 128 KB in all |
+| `workspace/GLOB` | Only the workspace files matching the pattern, such as `workspace/reports/*.md` |
+
+With no `looks_at`, the judge also sees every file the Harness wrote, under the same
+limits. A file past its limit is cut off and marked `truncated`; a file that isn't
+UTF-8 text is listed but not shown.
+
+A judge never sees the Task's answer key, `expected`, unless a check asks for it with
+`uses_expected: true`. Those checks are asked in a model call of their own, with
+`expected` added to what `looks_at` names, so the judge's other checks can't lean on
+the answer key:
+
+```yaml
+checks:
+  - name: right_total
+    pass_fail: true
+    uses_expected: true
+    description: Does the quoted total match the expected total?
+  - name: tone
+    scale: [1, 5]
+    levels: {1: Rude., 3: Polite., 5: Warm and clear.}
+```
+
+Nothing a judge is shown, and nothing it answers, ever reaches the Agent.
 
 Choose the judge model from `plural model list`. It runs in its own `VerifierRuntime`,
 with public network access by default, needs credentials for its model endpoint, and
 adds cost and latency. A judge starts **uncalibrated**: until people have graded some
-of its Trials, nothing shows how often it agrees with them.
+of its Trials, nothing shows how often it agrees with them. See
+[Calibrate a judge](#calibrate-a-judge).
 
 :::details Write checks a judge answers reliably
 - Ask one specific, observable question per check. "Is it good?" is not one.
@@ -248,6 +291,43 @@ of its Trials, nothing shows how often it agrees with them.
 - Use a judge from a different model family than the Agents it grades.
 - Keep the judge and its checks fixed while you compare Agents.
 :::
+
+### Calibrate a judge
+
+To learn whether a judge grades like a person, a person grades some of the Trials it
+graded, with the judge's own checks:
+
+```bash
+plural trial review submit TRIAL_ID --verifier tone --check tone=4
+```
+
+These grades are kept beside the Trial and never change its score. Then
+`plural verifier check tone` shows, per check, how often the judge agreed with the
+person, with a 95% range, and lists each Trial where they disagreed:
+
+```text
+Calibration
+  ✓ calibrated: it agreed on every check on 18 of 20 person-graded Trials
+  ✓ tone: 18 of 20, likely 70–97%
+  ! tone on trl_7f3a: the judge said 2, the person 4
+```
+
+A pass/fail answer agrees when it's the same; a scale answer agrees within one level.
+A Trial counts as agreed when every check the judge and the person both answered
+agrees. Until the judge agrees on 80% of at least 20 person-graded Trials, it is
+**uncalibrated**: reports mark its results, and running a Benchmark it grades warns.
+Set a different bar on the judge:
+
+```yaml
+calibration:
+  trials: 30
+  agreement: 0.9
+```
+
+Calibration belongs to one revision of the judge. Changing its model, instructions,
+checks or bar makes a new revision, and grades of an earlier one no longer count.
+`--json` adds each check's Cohen's kappa. When you're signed in, `verifier check`
+records the calibration on the judge's hosted revision, where the web app shows it.
 
 ## Human
 
@@ -298,6 +378,8 @@ repeats the instructions must fail. The warnings:
 - a judge from the same model family as an Agent in the project;
 - no gate;
 - a last run where every Trial passed, or every one failed.
+
+For a judge, it also reports its [calibration](#calibrate-a-judge).
 
 `--no-probes` only looks for mistakes. Problems exit 1.
 

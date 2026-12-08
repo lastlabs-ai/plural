@@ -106,7 +106,7 @@ Every attempt has one outcome, and `scoring` decides what each is worth:
 | --- | --- | --- |
 | Scored | The Verifiers graded the attempt's checks. | The score Plural computes from them. |
 | Agent failure | The Agent crashed, gave up, or ran out of turns, time, or budget with no score, or the Harness produced no valid answer. | The bottom of `score_range` with `agent_failure: zero`; left out with `exclude`. |
-| Infrastructure error | The Runtime, the model provider, or a Verifier failed. | Left out, and reported separately. |
+| Infrastructure error | The Runtime, the model provider, or a Verifier failed; or the Task did, with a file over the model gateway's caps (`task_error`). | Left out, and reported separately. |
 | Cancelled or still running | | Not counted; blocks official ranking while running. |
 
 A Harness of your own killed for running past its time follows `harness_timeout`:

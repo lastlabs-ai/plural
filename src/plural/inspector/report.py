@@ -21,16 +21,19 @@ from typing import Any
 
 from pydantic import Field
 
+from plural.calibration import Calibration
 from plural.common import FrozenModel
 from plural.inspector.evidence import JobEvidence
 from plural.inspector.findings import breakdown, load_findings
 from plural.jobs import BenchmarkJobSource, JobResult, JobSpec, TrialResult
 from plural.metrics import MetricSpec, in_unit
+from plural.project.calibration import judge_calibration
 from plural.project.checks import saved_checks
 from plural.project.layout import ProjectError
 from plural.project.resources import Workspace
 from plural.project.runs import _load_local, _success_threshold
 from plural.stats import clustered_bootstrap, paired_bootstrap, seed_for
+from plural.verifiers import JudgeVerifier
 
 REPORT_FILE = "report.md"
 REPORT_DATA = "report.json"
@@ -119,13 +122,17 @@ class PerformanceRow(FrozenModel):
         agent: The Agent.
         trials: How many Trials finished.
         pass_rate: The share of judged Trials that passed every gate.
-        success_rate: The share of Trials whose score reached the threshold.
+        scored: Whether the Agent's Tasks have a score; ``False`` when they
+            declare only numbers, so there is no success rate or mean score.
+        success_rate: The share of judged Trials whose score reached the
+            threshold; a finished Trial with no score is left out.
         score: The mean score and its interval.
         splits: The pass rate on ``dev`` and on ``heldout`` Tasks.
         metrics: Every metric the Task's Verifiers declare.
     """
 
     agent: str
+    scored: bool = True
     trials: FactId
     pass_rate: FactId | None = None
     success_rate: FactId | None = None
@@ -246,11 +253,14 @@ class TrustSection(FrozenModel):
         tiers: How many Trials ran at each trust tier.
         integrity: Integrity findings.
         validation: Task checks.
+        judges: Each judge Verifier's calibration: how often it agreed with
+            people, and whether that is enough to trust its results.
     """
 
     tiers: dict[str, FactId] = Field(default_factory=dict)
     integrity: IntegritySection
     validation: ValidationSection
+    judges: dict[str, str] = Field(default_factory=dict)
 
 
 class JobReport(FrozenModel):
@@ -384,6 +394,16 @@ def build_report(
     )
 
 
+def _rated(trial: TrialResult) -> bool:
+    """Whether a Trial counts toward the success rate.
+
+    Returns:
+        ``True`` when its Task has a score and the Trial was judged or failed. A
+        finished Trial with no score is not judged.
+    """
+    return trial.scored and not (trial.status == "succeeded" and trial.score is None)
+
+
 def _by_agent(job: _Loaded, trials: Iterable[TrialResult]) -> dict[str, list[TrialResult]]:
     grouped: dict[str, list[TrialResult]] = defaultdict(list)
     for item in trials:
@@ -397,9 +417,10 @@ def _performance(
     ids = [item.receipt.trial_id for item in trials]
     judged = [item for item in trials if item.passed is not None]
     passed = [item.receipt.trial_id for item in judged if item.passed]
+    rated = [item for item in trials if _rated(item)]
     succeeded = [
         item.receipt.trial_id
-        for item in trials
+        for item in rated
         if item.score is not None and item.score >= job.threshold
     ]
     split = {
@@ -408,11 +429,14 @@ def _performance(
     }
     row: dict[str, Any] = {
         "agent": agent,
+        "scored": any(item.scored for item in trials),
         "trials": facts.add(f"{agent}: Trials", len(trials), str(len(trials)), ids),
         "pass_rate": facts.rate(
             f"{agent}: pass rate", passed, [item.receipt.trial_id for item in judged]
         ),
-        "success_rate": facts.rate(f"{agent}: success rate", succeeded, ids),
+        "success_rate": facts.rate(
+            f"{agent}: success rate", succeeded, [item.receipt.trial_id for item in rated]
+        ),
         "score": _interval(
             facts,
             f"{agent}: mean score",
@@ -715,6 +739,8 @@ def _outcomes(job: _Loaded, split: str, measure: str) -> dict[str, tuple[list[fl
                 continue
             value = float(item.passed)
         else:
+            if not _rated(item):
+                continue
             value = float(item.score is not None and item.score >= job.threshold)
         values, ids = grouped.setdefault(task, ([], []))
         values.append(value)
@@ -743,8 +769,18 @@ def _trust(workspace: Workspace, job: _Loaded, facts: _Facts) -> TrustSection:
     checks = saved_checks(workspace, tasks)
     checked = [name for name, check in checks.items() if check is not None]
     clean = [name for name in checked if not checks[name].problems]  # type: ignore[union-attr]
+    judges = {
+        verifier.name: verifier
+        for task in job.spec.tasks
+        for verifier in task.verifiers
+        if isinstance(verifier, JudgeVerifier)
+    }
     return TrustSection.model_validate(
         {
+            "judges": {
+                name: _calibration_text(judge_calibration(workspace, judge))
+                for name, judge in sorted(judges.items())
+            },
             "tiers": {
                 tier: facts.add(f"Trials at trust tier {tier}", len(ids), str(len(ids)), ids)
                 for tier, ids in sorted(tiers.items())
@@ -774,6 +810,22 @@ def _trust(workspace: Workspace, job: _Loaded, facts: _Facts) -> TrustSection:
             },
         }
     )
+
+
+def _calibration_text(calibration: Calibration) -> str:
+    """A judge's calibration in one line.
+
+    Returns:
+        Such as ``uncalibrated: agreed on 3 of 5 person-graded Trials; needs 80% of 20``.
+    """
+    bar = calibration.bar
+    agreed = (
+        f"agreed on {calibration.agreed} of {calibration.trials} person-graded Trials"
+        if calibration.trials
+        else "no person has graded its Trials"
+    )
+    needs = "" if calibration.calibrated else f"; needs {bar.agreement:.0%} of {bar.trials}"
+    return f"{calibration.status}: {agreed}{needs}"
 
 
 def validate_summary(text: str, facts: Sequence[Fact]) -> list[str]:
@@ -928,8 +980,14 @@ def render_markdown(report: JobReport) -> str:
             "",
             f"- Trials: {v(row['trials'])}",
             f"- Pass rate: {v(row['pass_rate'])}",
-            f"- Success rate: {v(row['success_rate'])}",
-            f"- Mean score: {v(score.get('estimate'))} (95% {v(score.get('interval'))})",
+            *(
+                [
+                    f"- Success rate: {v(row['success_rate'])}",
+                    f"- Mean score: {v(score.get('estimate'))} (95% {v(score.get('interval'))})",
+                ]
+                if row["scored"]
+                else []
+            ),
             *[f"- Pass rate on {name} Tasks: {v(fact)}" for name, fact in row["splits"].items()],
             "",
             "| Metric | Kind | Better | Applies | Mean | 95% interval | Gate passed |",
@@ -1022,6 +1080,7 @@ def render_markdown(report: JobReport) -> str:
             f"  - {name}: {_escape('; '.join(problems))}"
             for name, problems in trust["validation"]["problems"].items()
         ],
+        *[f"- Judge {name}: {_escape(text)}" for name, text in trust["judges"].items()],
         "",
         "## Facts",
         "",

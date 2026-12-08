@@ -430,6 +430,22 @@ class VerifiersAPI(RevisionResourceAPI[Any]):
     kind = "verifier"
     model_type = BaseModel
 
+    def record_calibration(
+        self, verifier_id: str, revision_id: str, calibration: Mapping[str, Any]
+    ) -> JsonObject:
+        """Store a judge's calibration, from ``plural verifier check``, on its revision.
+
+        The server refuses a calibration whose ``content_hash`` is not the revision's.
+        """
+        return cast(
+            JsonObject,
+            self._client.request(
+                "PUT",
+                f"/verifiers/{quote(verifier_id)}/revisions/{quote(revision_id)}/calibration",
+                json=dict(calibration),
+            ),
+        )
+
     def push(
         self, value: Any, *, package_digest: str | None = None, **references: Any
     ) -> JsonObject:

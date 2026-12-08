@@ -408,7 +408,8 @@ class VerifierResult(FrozenModel):
     status: Literal["succeeded", "failed", "awaiting_review"]
     score: float | None = None
     """What Plural computed from the checks: the mean of the applicable pass/fail
-    and scale checks, from 0 to 1."""
+    and scale checks, from 0 to 1. ``None`` when none applied, or for a Verifier
+    that declares only numbers."""
     checks: dict[str, float | None] = Field(default_factory=dict)
     """Each check's value; ``None`` where one does not apply. Pass/fail is 1 or 0."""
     evidence: tuple[str, ...] = ()
@@ -443,8 +444,6 @@ class VerifierResult(FrozenModel):
             values.append(self.score)
         if any(not math.isfinite(item) for item in values):
             raise ValueError("verifier result contains a non-finite value")
-        if self.status == "succeeded" and self.score is None:
-            raise ValueError("successful verifier result requires a score")
         return self
 
 
@@ -1343,6 +1342,14 @@ class TrialResult(FrozenModel):
     status: Literal["succeeded", "failed", "cancelled", "awaiting_review"]
     receipt: TrialReceipt
     score: float | None = None
+    """The mean of the applicable pass/fail and scale checks of all the Task's
+    Verifiers, from 0 to 1. ``None`` when none applied (the Trial is not judged),
+    when the Task has no score (see ``scored``), while a review is pending, or
+    when the Trial failed."""
+    scored: bool = True
+    """Whether the Task has a score: ``False`` when its Verifiers declare only
+    ``number`` checks. Such a Trial is measured, never shown a score, a success
+    rate, or "not judged"."""
     scores: dict[str, float] = Field(default_factory=dict)
     verifier_results: tuple[VerifierResult, ...] = ()
     trace_id: str | None = None
@@ -1395,9 +1402,10 @@ class TrialResult(FrozenModel):
     """Each applicable gate's verdict, for the metrics the Task's Verifiers mark
     ``gate: true``. A gate whose value is ``None`` does not apply and is left out."""
     passed: bool | None = None
-    """Whether every applicable gate passed. ``None`` when no gate applies (the
-    Trial is not judged) or while a Verifier awaits review; ``False`` for a
-    Trial that failed and has gates."""
+    """Whether every applicable gate passed. Pass and fail come only from gates:
+    ``None`` when no gate applies (the Trial is measured, not passed or failed)
+    or while a Verifier awaits review; ``False`` for a Trial that failed and has
+    gates."""
     tools_offered: tuple[str, ...] = ()
     """Every tool the Agent was offered: the Environment's actions and its
     Harness's own tools."""
@@ -1456,7 +1464,12 @@ class AgentAggregate(FrozenModel):
     model_id: str
     count: int = Field(ge=0)
     successes: int = Field(ge=0)
+    """Trials that finished without an error."""
     mean_score: float | None = None
+    scored: bool = True
+    """Whether any of this Agent's Tasks has a score. ``False`` when every one
+    declares only ``number`` checks: the Agent is ranked on ``primary_metric``
+    and shown no score."""
     coverage: float = 0
     total_cost: float | None = None
     mean_latency_seconds: float | None = None

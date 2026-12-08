@@ -274,7 +274,8 @@ def _aggregate(
     """The Trial's score: the mean of every applicable pass/fail and scale check.
 
     Returns:
-        The score, ``None`` while a review is pending, and each Verifier's own score.
+        The score, ``None`` while a review is pending or when no such check
+        applied, and each Verifier's own score.
     """
     verifiers = {verifier.content_hash: verifier for verifier in task.verifiers}
     final = [item for item in results if item.verifier_digest in verifiers]
@@ -303,6 +304,7 @@ def _agent_aggregates(
     scoring = release.scoring if release is not None else BenchmarkScoring()
     categories = release.categories if release is not None else ()
     tasks = [task.task_id for task in spec.tasks]
+    scored = any(task.scored for task in spec.tasks)
     rows: list[AgentAggregate] = []
     for agent in spec.agents:
         selected = [
@@ -352,7 +354,7 @@ def _agent_aggregates(
             if passed is not None
         ]
         primary = (
-            combined.score
+            (combined.score if scored else None)
             if primary_metric == "score"
             else metrics[primary_metric].mean
             if primary_metric in metrics
@@ -365,8 +367,9 @@ def _agent_aggregates(
                 model_id=agent.model,
                 count=len(selected),
                 successes=sum(item.status == "succeeded" for item in selected),
-                mean_score=combined.score,
-                coverage=combined.coverage,
+                mean_score=combined.score if scored else None,
+                scored=scored,
+                coverage=combined.coverage if scored else 0,
                 total_cost=sum(costs) if costs else None,
                 mean_latency_seconds=sum(latencies) / len(latencies) if latencies else None,
                 metrics=metrics,
@@ -543,6 +546,7 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
         status=status,
         receipt=receipt,
         score=None if awaiting else score,
+        scored=task.scored,
         scores={} if awaiting else scores,
         verifier_results=verifier_results,
         trace_id=attempt.trace_id,
@@ -616,6 +620,7 @@ async def _failed(self: TrialRunner, attempt: _Attempt, exc: BaseException) -> T
     return TrialResult(
         status="cancelled" if code is ErrorCode.CANCELLED else "failed",
         receipt=receipt,
+        scored=self.task.scored,
         verifier_results=attempt.verifier_results,
         trace_id=attempt.trace_id,
         credentials=attempt.credential_uses,

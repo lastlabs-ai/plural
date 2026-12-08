@@ -1231,6 +1231,27 @@
         "title": "AgentContext",
         "type": "object"
       },
+      "CalibrationBar": {
+        "additionalProperties": false,
+        "description": "What a judge must reach to be calibrated, set per judge as ``calibration``.",
+        "properties": {
+          "trials": {
+            "default": 20,
+            "minimum": 1,
+            "title": "Trials",
+            "type": "integer"
+          },
+          "agreement": {
+            "default": 0.8,
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Agreement",
+            "type": "number"
+          }
+        },
+        "title": "CalibrationBar",
+        "type": "object"
+      },
       "Check": {
         "additionalProperties": false,
         "description": "One thing a Verifier grades: a pass/fail question, a scale, or a number.\n\nGive exactly one of ``pass_fail: true``, ``scale: [low, high]`` (with\n``levels`` describing its anchors), or ``number: UNIT`` (``number: true``\nfor a count with no unit). Any check may be a ``gate``, which a Trial must\npass; a ``number`` or ``scale`` gate needs a ``target`` such as ``>= 150``.\n\nPlural computes the score as the mean of the applicable pass/fail and scale\nchecks, each scale mapped to 0 to 1. Numbers are reported with their\ntargets and never averaged into the score. ``None`` means a check does not\napply to this episode.\n\nA ``number`` check with ``over_time`` (``final``, ``mean``, ``min``, ``max``,\n``auc``, ``time_to``) is filled after each step by a code Verifier's\n``measure`` hook, and reduced to one value per Trial.\n\nExamples:\n    >>> Check(name=\"price_correct\", pass_fail=True, gate=True).kind\n    'pass_fail'\n    >>> Check(name=\"tone\", scale=(1, 5), levels={1: \"Rude.\", 5: \"Warm.\"}).normalized(4)\n    0.75",
@@ -1370,6 +1391,11 @@
             ],
             "default": null,
             "title": "Seat Aggregate"
+          },
+          "uses_expected": {
+            "default": false,
+            "title": "Uses Expected",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1895,7 +1921,7 @@
       },
       "JudgeVerifier": {
         "additionalProperties": false,
-        "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, ``task``, and ``expected``, the Task's answer key, which\nit sees only when listed. Left empty, it sees everything but ``expected``.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review`` to measure how often it agrees with you.",
+        "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, and ``task``. Left empty, it sees all of them. A check\nwith ``uses_expected: true`` is asked with the Task's answer key\n(``expected``) in view as well, in a call of its own, so the judge's other\nchecks never see it.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review``, with its own checks, and ``plural verifier check``\nreports how often it agrees with you. It is calibrated once it agrees on\nevery check on 80% of at least 20 person-graded Trials, or the bar its\n``calibration`` sets.",
         "properties": {
           "name": {
             "minLength": 1,
@@ -1951,6 +1977,17 @@
             },
             "title": "Looks At",
             "type": "array"
+          },
+          "calibration": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CalibrationBar"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "runtime": {
             "$ref": "#/$defs/VerifierRuntime"
@@ -2468,6 +2505,11 @@
             ],
             "default": null,
             "title": "Seat Aggregate"
+          },
+          "uses_expected": {
+            "default": false,
+            "title": "Uses Expected",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2789,6 +2831,27 @@
   },
   "JudgeVerifier": {
     "$defs": {
+      "CalibrationBar": {
+        "additionalProperties": false,
+        "description": "What a judge must reach to be calibrated, set per judge as ``calibration``.",
+        "properties": {
+          "trials": {
+            "default": 20,
+            "minimum": 1,
+            "title": "Trials",
+            "type": "integer"
+          },
+          "agreement": {
+            "default": 0.8,
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Agreement",
+            "type": "number"
+          }
+        },
+        "title": "CalibrationBar",
+        "type": "object"
+      },
       "Check": {
         "additionalProperties": false,
         "description": "One thing a Verifier grades: a pass/fail question, a scale, or a number.\n\nGive exactly one of ``pass_fail: true``, ``scale: [low, high]`` (with\n``levels`` describing its anchors), or ``number: UNIT`` (``number: true``\nfor a count with no unit). Any check may be a ``gate``, which a Trial must\npass; a ``number`` or ``scale`` gate needs a ``target`` such as ``>= 150``.\n\nPlural computes the score as the mean of the applicable pass/fail and scale\nchecks, each scale mapped to 0 to 1. Numbers are reported with their\ntargets and never averaged into the score. ``None`` means a check does not\napply to this episode.\n\nA ``number`` check with ``over_time`` (``final``, ``mean``, ``min``, ``max``,\n``auc``, ``time_to``) is filled after each step by a code Verifier's\n``measure`` hook, and reduced to one value per Trial.\n\nExamples:\n    >>> Check(name=\"price_correct\", pass_fail=True, gate=True).kind\n    'pass_fail'\n    >>> Check(name=\"tone\", scale=(1, 5), levels={1: \"Rude.\", 5: \"Warm.\"}).normalized(4)\n    0.75",
@@ -2928,6 +2991,11 @@
             ],
             "default": null,
             "title": "Seat Aggregate"
+          },
+          "uses_expected": {
+            "default": false,
+            "title": "Uses Expected",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3105,7 +3173,7 @@
       }
     },
     "additionalProperties": false,
-    "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, ``task``, and ``expected``, the Task's answer key, which\nit sees only when listed. Left empty, it sees everything but ``expected``.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review`` to measure how often it agrees with you.",
+    "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, and ``task``. Left empty, it sees all of them. A check\nwith ``uses_expected: true`` is asked with the Task's answer key\n(``expected``) in view as well, in a call of its own, so the judge's other\nchecks never see it.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review``, with its own checks, and ``plural verifier check``\nreports how often it agrees with you. It is calibrated once it agrees on\nevery check on 80% of at least 20 person-graded Trials, or the bar its\n``calibration`` sets.",
     "properties": {
       "name": {
         "minLength": 1,
@@ -3161,6 +3229,17 @@
         },
         "title": "Looks At",
         "type": "array"
+      },
+      "calibration": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CalibrationBar"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
       },
       "runtime": {
         "$ref": "#/$defs/VerifierRuntime"
@@ -3314,6 +3393,11 @@
             ],
             "default": null,
             "title": "Seat Aggregate"
+          },
+          "uses_expected": {
+            "default": false,
+            "title": "Uses Expected",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4193,6 +4277,27 @@
         "title": "BenchmarkScoring",
         "type": "object"
       },
+      "CalibrationBar": {
+        "additionalProperties": false,
+        "description": "What a judge must reach to be calibrated, set per judge as ``calibration``.",
+        "properties": {
+          "trials": {
+            "default": 20,
+            "minimum": 1,
+            "title": "Trials",
+            "type": "integer"
+          },
+          "agreement": {
+            "default": 0.8,
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Agreement",
+            "type": "number"
+          }
+        },
+        "title": "CalibrationBar",
+        "type": "object"
+      },
       "Check": {
         "additionalProperties": false,
         "description": "One thing a Verifier grades: a pass/fail question, a scale, or a number.\n\nGive exactly one of ``pass_fail: true``, ``scale: [low, high]`` (with\n``levels`` describing its anchors), or ``number: UNIT`` (``number: true``\nfor a count with no unit). Any check may be a ``gate``, which a Trial must\npass; a ``number`` or ``scale`` gate needs a ``target`` such as ``>= 150``.\n\nPlural computes the score as the mean of the applicable pass/fail and scale\nchecks, each scale mapped to 0 to 1. Numbers are reported with their\ntargets and never averaged into the score. ``None`` means a check does not\napply to this episode.\n\nA ``number`` check with ``over_time`` (``final``, ``mean``, ``min``, ``max``,\n``auc``, ``time_to``) is filled after each step by a code Verifier's\n``measure`` hook, and reduced to one value per Trial.\n\nExamples:\n    >>> Check(name=\"price_correct\", pass_fail=True, gate=True).kind\n    'pass_fail'\n    >>> Check(name=\"tone\", scale=(1, 5), levels={1: \"Rude.\", 5: \"Warm.\"}).normalized(4)\n    0.75",
@@ -4332,6 +4437,11 @@
             ],
             "default": null,
             "title": "Seat Aggregate"
+          },
+          "uses_expected": {
+            "default": false,
+            "title": "Uses Expected",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4997,7 +5107,7 @@
       },
       "JudgeVerifier": {
         "additionalProperties": false,
-        "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, ``task``, and ``expected``, the Task's answer key, which\nit sees only when listed. Left empty, it sees everything but ``expected``.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review`` to measure how often it agrees with you.",
+        "description": "A model that answers each check as one question about the episode.\n\nEach check is a ``pass_fail`` question or a ``scale`` with ``levels``\ndescribing its anchors; the judge answers all of them, with evidence.\n``looks_at`` names what it is shown: ``answer``, ``state`` (or\n``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,\n``observation``, and ``task``. Left empty, it sees all of them. A check\nwith ``uses_expected: true`` is asked with the Task's answer key\n(``expected``) in view as well, in a call of its own, so the judge's other\nchecks never see it.\n\nA judge starts uncalibrated: grade some of its Trials yourself in\n``plural trial review``, with its own checks, and ``plural verifier check``\nreports how often it agrees with you. It is calibrated once it agrees on\nevery check on 80% of at least 20 person-graded Trials, or the bar its\n``calibration`` sets.",
         "properties": {
           "name": {
             "minLength": 1,
@@ -5053,6 +5163,17 @@
             },
             "title": "Looks At",
             "type": "array"
+          },
+          "calibration": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CalibrationBar"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "runtime": {
             "$ref": "#/$defs/VerifierRuntime"

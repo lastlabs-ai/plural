@@ -360,6 +360,42 @@ def native_file(part: FileContent, kinds: frozenset[str], provider: str) -> tupl
     return kind, media, inline[1]
 
 
+#: Every kind some host reads natively; a file refused even so reaches no model.
+_SOME_HOST = frozenset({"pdf", "audio", "video"})
+
+
+def refusal(name: str, data: bytes, media_type: str | None = None) -> FileRefused | None:
+    """Why the gateway refuses a file of a kind a model reads, for every model.
+
+    It applies the gateway's own caps to a PDF, Office, CSV or TSV, text,
+    image, audio or video file: its kind's size cap, the page, sheet and slide
+    caps, and the converted text's length. A file of a kind no model reads,
+    such as a database or an archive, is data for code and refused here for
+    nothing; nor is a file that is not over a cap, such as one that cannot be
+    read, or whose converter crashes or needs an optional dependency.
+
+    Args:
+        name: The file's name, which implies its type when ``media_type`` does not.
+        data: The file's bytes.
+        media_type: Its declared MIME type, if any.
+
+    Returns:
+        The refusal, with its status and reason, or ``None``.
+    """
+    if kind_of(media_type, name) is None:
+        return None
+    part = FileContent(
+        name=name, media_type=media_type, data=base64.b64encode(data).decode("ascii")
+    )
+    try:
+        _fit_part(part, _SOME_HOST)
+    except FileRefused as exc:
+        return exc if exc.status_code == 413 else None
+    except (ConversionFailed, ConfigurationError):
+        return None
+    return None
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -1005,6 +1041,7 @@ __all__ = [
     "fit_files",
     "kind_of",
     "media_type_of",
+    "refusal",
     "native_file",
     "pdf_pages",
     "preflight",

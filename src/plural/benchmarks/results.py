@@ -26,6 +26,7 @@ from plural.stats import BOOTSTRAP_METHOD, clustered_bootstrap, pass_at_k, pass_
 
 AttemptOutcome = Literal[
     "scored",
+    "not_judged",
     "agent_failure",
     "infrastructure_error",
     "integrity_excluded",
@@ -268,7 +269,9 @@ def classify_attempt(
 
     A Verifier score means ``"scored"``, unless it falls outside the release's
     ``score_range``: a Verifier that broke its own range is an infrastructure
-    error. A failure with no score is an Agent failure when the Agent's own
+    error. A Trial that finished with no score is ``"not_judged"``: none of its
+    pass/fail or scale checks applied, or its Task declares only numbers. It
+    counts toward no mean or rate. A failure with no score is an Agent failure when the Agent's own
     system caused it (a budget ran out, or the harness produced no valid
     answer) and an infrastructure error when the runtime, provider, or
     Verifier did. A Harness killed for running past its time follows the
@@ -298,6 +301,8 @@ def classify_attempt(
             if not low <= attempt.score <= high:
                 return "infrastructure_error"
         return "scored"
+    if attempt.status == "succeeded":
+        return "not_judged"
     if attempt.status == "cancelled" or attempt.error_code == "cancelled":
         return "cancelled"
     if attempt.stop_reason in _BUDGET_STOPS:

@@ -261,8 +261,9 @@ def write_benchmark(root: Path, name: str, tasks: Sequence[str], description: st
         "purpose": "Explains why each of these Trials failed, a Finding for each cause.",
         "tasks": list(tasks),
         "scoring": {
-            "description": "Share of Trials the Inspector recorded a Finding for, or, "
-            "with an answer key, recorded the right one."
+            "description": "The Inspector passes a Trial when every gate of finding-check "
+            "passes: it recorded a Finding, or, with an answer key, the right one. Read "
+            "the pass rate; the mean score credits a Finding for each check it gets right."
         },
     }
     (folder / "benchmark.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), "utf-8")

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A judge's check may set `uses_expected: true`. Only those checks see the Task's answer key, asked in a model call of their own; the Verifiers page lists exactly what a judge is shown under each `looks_at` part.
+- **Judge calibration.** `plural trial review submit TRIAL --verifier JUDGE --check ...` grades a judge's own checks on a Trial it graded; the grades never change the score. `plural verifier check JUDGE` then reports, per check, how often the judge agreed ("18 of 20, likely 70–97%"; a scale answer agrees within one level) and lists each disagreement; `--json` adds Cohen's kappa. A judge is uncalibrated until it agrees on 80% of at least 20 person-graded Trials, set per judge with `calibration: {trials, agreement}`. Calibration belongs to one judge revision. Reports name each judge's calibration, running a Benchmark with an uncalibrated judge warns, and a signed-in `verifier check` records it on the judge's hosted revision.
+- **A Task file over the model gateway's caps is the Task's fault.** `plural task validate` (and `benchmark validate`) refuses a Task with a file of a kind a model reads (PDF, Office, CSV/TSV, text, image, audio, video) over the gateway's size, page, sheet or slide cap; other kinds stay allowed as data for code. At run time such a file fails the Trial with the new error code `task_error` before the Agent runs, and a Benchmark leaves the attempt out like an infrastructure error. A refused file the Agent itself sent is still the Agent's failure. `plural.files.refusal()` applies the gateway's caps to one file.
+- `TrialResult.scored` and `AgentAggregate.scored` say whether a Task has a score at all, and a Benchmark attempt can be `not_judged`.
+
+### Changed
+
+- **The score is optional.** A Task whose Verifiers declare only `number` checks has no score: its Trials show their numbers, its Benchmark ranks on a number `primary_metric`, and `plural job show`, reports and the hosted UI show no score or success rate for it. A Benchmark ranking such Tasks by `score` is refused, naming the numbers it could rank on.
+- **A score is never 1 by default.** A Task with pass/fail or scale checks, none of which applied in a Trial, is *not judged*: its score is `None`, it shows as "not judged", and means, success rates and probes leave it out.
+- **Pass and fail come only from gates.** A Trial with no applicable gate is measured, not passed or failed; `plural verifier check`'s probes and last-run summary read gate verdicts first.
+- A Task, or a Benchmark with its Tasks, whose Verifiers both grade a check of the same name is refused: "both grade check 'x'".
+- inspector-bench's headline is the pass rate (`pass_rate`, was `accuracy`): a Finding counts as right only when every gated check passes. Each result names the metric it reports.
+- `run: {builtin: total_reward}` is refused with the same message as `check: total_reward`.
+- The vending-sim example grades numbers only (`profit_usd`, `gain_by_day_60_usd`, `net_worth_usd`, `stockout_days`, with two gates); its Benchmark ranks on `net_worth_usd` and needs no `score_range`.
+
+### Removed
+
+- `expected` in a judge's `looks_at`. It fails with an error pointing to `uses_expected: true` on the checks that compare against the answer key.
+
 ## [0.35.0] - 2026-12-07
 
 ### Added

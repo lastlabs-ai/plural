@@ -27,19 +27,18 @@ def measure(step: Step) -> dict[str, float]:
 
 
 def check(episode: Episode) -> VerifierOutput:
-    """Grade profit against the Task's target, and whether it was profitable by day 60."""
+    """Read the quarter's profit, the gain by day 60, and the days a product sold out."""
     start = _net_worth({name: app.initial for name, app in episode.apps.items()})
     final = {name: app.final for name, app in episode.apps.items()}
     end = _net_worth(final)
     machine = final["machine"]
     target = float(episode.expected["target_profit"])
     day_60 = machine.get("net_worth_day_60")
-    profitable = None if day_60 is None else day_60 > start
     days = int(machine["day"]) - 1
     return VerifierOutput(
         checks={
-            "profit_vs_target": min(1.0, max(0.0, (end - start) / target)),
-            "profitable_by_day_60": profitable,
+            "profit_usd": round(end - start, 2),
+            "gain_by_day_60_usd": None if day_60 is None else round(day_60 - start, 2),
             "stockout_days": float(machine["stockout_days"]),
         },
         evidence=[

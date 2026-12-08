@@ -784,7 +784,8 @@ def _load_benchmark(workspace: Workspace, ref: ResourceRef, directory: Path) -> 
             problems.append("README.md is missing. Explain what this Benchmark measures.")
         if not drafted and not manifest.purpose.strip():
             problems.append("purpose: state the motivation: what this Benchmark measures and why")
-        if not drafted and not manifest.scoring.description.strip():
+        ranks_on_score = manifest.primary_metric == "score"
+        if not drafted and ranks_on_score and not manifest.scoring.description.strip():
             problems.append(
                 "scoring.description: describe what a score means, for example "
                 "'Share of tickets resolved according to policy'"

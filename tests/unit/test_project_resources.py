@@ -526,3 +526,31 @@ def test_a_task_in_an_environment_with_no_apps_carries_its_answer_key(
     assert task.expected == "billing"
     assert task.definition().environment.apps == ()
     assert "billing" not in str(task.definition().public_payload)
+
+
+def test_task_validate_refuses_a_task_file_over_the_model_gateways_caps(
+    project: Project, monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    monkeypatch.chdir(project.root)
+    task = project.root / "tasks/refund"
+    (task / "till.sqlite").write_bytes(b"SQLite format 3\x00")
+    (task / "drawing.pdf").write_bytes(b"%PDF-1.4 not really")
+    (task / "orders.csv").write_bytes(b"id,total\n" * (1024 * 1024))
+    (task / "task.yaml").write_text(
+        (task / "task.yaml").read_text()
+        + "resources:\n  - till.sqlite\n  - drawing.pdf\n  - orders.csv\n"
+    )
+    for args in (["task", "validate", "refund"], ["benchmark", "validate", "basics"]):
+        result = runner.invoke(app, [*args, "--no-probes"])
+        assert result.exit_code != 0, result.output
+        assert "over the model gateway's caps" in result.output
+        assert "Task refund: file 'orders.csv'" in result.output
+        assert "8 MiB cap for csv" in result.output
+        # Any kind of file may be data for code; only a kind a model reads has caps.
+        assert "till.sqlite" not in result.output
+        # A file that is not over a cap, even one that cannot be read, is not refused.
+        assert "drawing.pdf" not in result.output
+
+    (task / "orders.csv").write_bytes(b"id,total\n1,20\n")
+    result = runner.invoke(app, ["task", "validate", "refund", "--no-probes"])
+    assert result.exit_code == 0, result.output

@@ -138,6 +138,7 @@ class ErrorCode(str, Enum):
     HARNESS_FAILED = "harness_failed"
     PROTOCOL_FAILED = "protocol_failed"
     ENVIRONMENT_FAILED = "environment_failed"
+    TASK_ERROR = "task_error"
     VERIFIER_FAILED = "verifier_failed"
     EVIDENCE_MISSING = "evidence_missing"
     ARTIFACT_FAILED = "artifact_failed"

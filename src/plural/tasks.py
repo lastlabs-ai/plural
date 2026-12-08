@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
@@ -487,6 +487,26 @@ def _serialized_as_before(data: Any, seat_instructions: Mapping[str, str], expec
     return without_unset_title(data)
 
 
+def shared_check_errors(task: str, verifiers: Iterable[VerifierDefinition]) -> list[str]:
+    """Each check two of a Task's Verifiers both grade; a check's name is its metric's.
+
+    Returns:
+        One message per check graded twice, naming both Verifiers.
+    """
+    owners: dict[str, str] = {}
+    errors: list[str] = []
+    for verifier in verifiers:
+        for check in verifier.checks:
+            owner = owners.setdefault(check.name, verifier.name)
+            if owner != verifier.name:
+                errors.append(
+                    f"Task {task!r}: Verifiers {owner!r} and {verifier.name!r} "
+                    f"both grade check {check.name!r}. A check's name must be unique "
+                    "across the Verifiers that grade a Task."
+                )
+    return errors
+
+
 class Task(FrozenModel):
     """One versioned unit of work in a Python-authored Environment.
 
@@ -567,6 +587,7 @@ class Task(FrozenModel):
             environment = self._environment_definition()
             errors = _seat_instruction_errors(self.name, self.seat_instructions, environment)
             errors += _party_size_errors(self.name, self.party_size, self.competitive, environment)
+        errors += shared_check_errors(self.name, self.verifiers)
         if errors:
             raise ValueError("\n".join(errors))
         return self
@@ -761,16 +782,9 @@ class TaskDefinition(FrozenModel):
                 f"Task {self.task_id!r} has more than one Verifier named "
                 f"{', '.join(map(repr, repeated))}. Give each a name of its own."
             )
-        owners: dict[str, str] = {}
-        for verifier in self.verifiers:
-            for check in verifier.checks:
-                owner = owners.setdefault(check.name, verifier.name)
-                if owner != verifier.name:
-                    raise ValueError(
-                        f"Task {self.task_id!r}: Verifiers {owner!r} and {verifier.name!r} "
-                        f"both grade check {check.name!r}. A check's name must be unique "
-                        "across the Verifiers that grade a Task."
-                    )
+        shared = shared_check_errors(self.task_id, self.verifiers)
+        if shared:
+            raise ValueError(shared[0])
         if not any(verifier.grades for verifier in self.verifiers):
             raise ValueError(
                 f"Task {self.task_id!r} has no Verifier to grade it. List one under "
@@ -799,6 +813,14 @@ class TaskDefinition(FrozenModel):
                     "Take the checkpoint from a Trial in the same Environment."
                 )
         return self
+
+    @property
+    def scored(self) -> bool:
+        """Whether the Task has a score: some Verifier declares a pass/fail or scale check.
+
+        A Task whose Verifiers declare only ``number`` checks has none by design.
+        """
+        return any(check.scored for verifier in self.verifiers for check in verifier.checks)
 
     @property
     def public_payload(self) -> dict[str, Any]:
@@ -956,7 +978,8 @@ def _check_ranking(
     """Check what a Benchmark ranks on, and that its held-out Tasks are its own.
 
     ``primary_metric`` must be ``score``, a built-in, or a metric some Task's
-    Verifier declares.
+    Verifier declares; a Benchmark whose Tasks declare only number checks has no
+    score, so it ranks on one of them.
 
     Raises:
         ValueError: When the metric or a held-out Task is unknown, or every Task
@@ -964,6 +987,25 @@ def _check_ranking(
     """
     from plural.metrics import BUILTIN_METRICS
 
+    numbers = {
+        check.name
+        for items in verifiers.values()
+        for verifier in items
+        for check in getattr(verifier, "checks", ())
+        if not check.scored
+    }
+    scored = any(
+        check.scored
+        for items in verifiers.values()
+        for verifier in items
+        for check in getattr(verifier, "checks", ())
+    )
+    if primary_metric == "score" and not scored:
+        raise ValueError(
+            f"Cannot create Benchmark {name!r}.\nIts Tasks' Verifiers declare only number "
+            "checks, so it has no score to rank on. Set primary_metric to one of them: "
+            f"{', '.join(sorted(numbers)) or 'none'}."
+        )
     if primary_metric != "score":
         known = set(BUILTIN_METRICS) | {
             spec.name
@@ -1175,6 +1217,11 @@ class Benchmark(BenchmarkRelease):
             graded = {task.name: attached(self.verifiers, task.verifiers) for task in self.tasks}
         except ValueError as exc:
             raise ValueError(f"Cannot create Benchmark {self.name!r}.\n{exc}") from None
+        shared = [
+            error for name, items in graded.items() for error in shared_check_errors(name, items)
+        ]
+        if shared:
+            raise ValueError(f"Cannot create Benchmark {self.name!r}.\n" + "\n".join(shared))
         ungraded = sorted(
             name for name, items in graded.items() if not any(item.grades for item in items)
         )

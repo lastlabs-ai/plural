@@ -68,24 +68,26 @@ and the Agent never sees. See [Tasks](../project/tasks.md).
 
 ## Verifier
 
-A **Verifier** is the grader. When an attempt finishes, its `check` reads what
-happened, including the hidden State, and gives a **score**, usually from 0 to 1. A
-Task's score is the weighted score of its Verifiers. A Verifier is **deterministic** (a
-function that checks exactly; use one whenever the answer is clear-cut), an **agent**
-(a model answering each check as a question), or **human** (a form a person fills in).
+A **Verifier** is the grader. It is a `type` and a list of **checks**: `code` (a
+program that checks exactly; use one whenever the answer is clear-cut), `judge` (a model
+answering each check as a question), or `human` (a form a person fills in). When an
+attempt finishes, it reads what happened, including the hidden State, and gives each
+check a value. A check is `pass_fail`, a `scale` with described levels, or a `number`
+with a unit, such as `margin_usd`.
 
-A Verifier can also declare **Metrics**, named measurements such as `margin_usd`, each
-with a kind (`binary`, `score`, `number`, `rating`, or `running`) and a direction. A
-metric marked `gate: true` is a **gate**. A Trial passes when every applicable gate
-passes; with none applicable it is not judged. So there are two rates:
+Plural computes the **score**: the mean of the applicable pass/fail and scale checks,
+from 0 to 1. Numbers are never averaged into it, and a Task whose checks are all numbers
+has no score; its Benchmark ranks on one of the numbers instead. A check marked
+`gate: true` is a **gate**, and pass and fail come only from gates: a Trial passes when
+every applicable gate passes. So there are two rates:
 
-- **Success rate**: the share of Trials whose score reached the success threshold.
-- **Pass rate**: the share of judged Trials that passed every gate.
+- **Success rate**: the share of judged Trials whose score reached the success threshold.
+- **Pass rate**: the share of Trials with an applicable gate that passed every one.
 
-The Agent never sees a Verifier, its score, or its metrics.
+The Agent never sees a Verifier, its checks, or the score.
 
 :::details Rewards, for training
-A deterministic Verifier can also give **rewards**: credit after each action, or once
+A code Verifier can also give **rewards**: credit after each action, or once
 the episode is over. Only training Jobs run these hooks, recording the rewards in each
 Trial's reward ledger. A reward never changes a score and is never a metric, and Apps
 never give rewards. See [Training and RL](../running/training.md).

@@ -33,6 +33,7 @@ from plural._renamed import (
     renamed_attribute,
 )
 from plural.apps.definition import SecretReference
+from plural.calibration import CalibrationBar
 from plural.catalog import ModelCatalog
 from plural.common import FrozenModel, described
 from plural.environments.definition import Every
@@ -587,6 +588,9 @@ class Check(FrozenModel):
     """For ``over_time: time_to``: the value the series must reach."""
     seat_aggregate: SeatAggregate | None = None
     """For a number measured per seat: how the seats' values make the Trial's."""
+    uses_expected: bool = False
+    """For a judge's check: ask it with the Task's answer key (``expected``) in view.
+    A judge's other checks never see the answer key."""
 
     @model_serializer(mode="wrap")
     def _compact(self, handler: SerializerFunctionWrapHandler) -> Any:
@@ -641,6 +645,10 @@ class Check(FrozenModel):
             )
         if self.direction != "higher" and self.number in (None, False):
             raise ValueError(f"check {self.name!r}: direction is only for a number")
+        if self.uses_expected and self.number not in (None, False):
+            raise ValueError(
+                f"check {self.name!r}: uses_expected is for a judge's pass_fail or scale check"
+            )
         _ = self.metric
         return self
 
@@ -729,6 +737,7 @@ _CHECK_DEFAULTS: dict[str, Any] = {
     "over_time": None,
     "threshold": None,
     "seat_aggregate": None,
+    "uses_expected": False,
 }
 
 
@@ -746,20 +755,18 @@ def scored_values(checks: Iterable[Check], values: Mapping[str, Any]) -> list[fl
     return shares
 
 
-def score_of(shares: Sequence[float]) -> float:
+def score_of(shares: Sequence[float]) -> float | None:
     """The score: the mean of the applicable pass/fail and scale checks.
 
-    With none applicable, as for a Verifier that only measures numbers, 1.0:
-    the gates, not the score, decide whether the Trial passes.
-
     Returns:
-        A score from 0 to 1.
+        A score from 0 to 1, or ``None`` when no pass/fail or scale check
+        applies. A score is never 1.0 by default.
 
     Examples:
         >>> score_of([1.0, 0.0, 0.75]), score_of([])
-        (0.5833333333333334, 1.0)
+        (0.5833333333333334, None)
     """
-    return math.fsum(shares) / len(shares) if shares else 1.0
+    return math.fsum(shares) / len(shares) if shares else None
 
 
 class VerifierOutput(FrozenModel):
@@ -946,6 +953,12 @@ class Verifier(FrozenModel):
             raise ValueError(
                 f"Verifier {self.name!r} lists check {', '.join(repeated)} more than once"
             )
+        keyed = [check.name for check in self.checks if check.uses_expected]
+        if keyed and getattr(self, "type", "judge") != "judge":
+            raise ValueError(
+                f"Verifier {self.name!r}: uses_expected on {', '.join(keyed)} is for a judge's "
+                "checks. Code reads the answer key as episode.expected; a person sees the Task."
+            )
         return self
 
     @property
@@ -963,11 +976,12 @@ class Verifier(FrozenModel):
         """Every check, as the metric results and reports show it."""
         return tuple(check.metric for check in self.checks)
 
-    def score(self, values: Mapping[str, Any]) -> float:
+    def score(self, values: Mapping[str, Any]) -> float | None:
         """This Verifier's score for one set of check values.
 
         Returns:
-            The mean of its applicable pass/fail and scale checks, from 0 to 1.
+            The mean of its applicable pass/fail and scale checks, from 0 to 1;
+            ``None`` when none applies or it declares only numbers.
         """
         return score_of(scored_values(self.checks, values))
 
@@ -1032,7 +1046,9 @@ class CodeVerifier(Verifier):
             return value
         payload = dict(value)
         run = payload.get("run")
-        if run == "total_reward" or (isinstance(run, dict) and "reward" in run):
+        if run == "total_reward" or (
+            isinstance(run, dict) and ("reward" in run or run.get("builtin") == "total_reward")
+        ):
             raise ValueError(
                 f"Cannot create CodeVerifier {payload.get('name')!r}.\n"
                 f"run: total_reward was removed; {NO_REWARD_SCORE}."
@@ -1280,7 +1296,7 @@ def _reference(hook: Any) -> str | None:
     return None
 
 
-LOOKS_AT = ("answer", "expected", "observation", "state", "trajectory", "workspace", "task")
+LOOKS_AT = ("answer", "observation", "state", "trajectory", "workspace", "task")
 """What a judge may be shown. ``state.PATH`` narrows to part of the final State and
 ``workspace/GLOB`` to some files."""
 
@@ -1292,17 +1308,24 @@ class JudgeVerifier(Verifier):
     describing its anchors; the judge answers all of them, with evidence.
     ``looks_at`` names what it is shown: ``answer``, ``state`` (or
     ``state.PATH``), ``workspace`` (or ``workspace/GLOB``), ``trajectory``,
-    ``observation``, ``task``, and ``expected``, the Task's answer key, which
-    it sees only when listed. Left empty, it sees everything but ``expected``.
+    ``observation``, and ``task``. Left empty, it sees all of them. A check
+    with ``uses_expected: true`` is asked with the Task's answer key
+    (``expected``) in view as well, in a call of its own, so the judge's other
+    checks never see it.
 
     A judge starts uncalibrated: grade some of its Trials yourself in
-    ``plural trial review`` to measure how often it agrees with you.
+    ``plural trial review``, with its own checks, and ``plural verifier check``
+    reports how often it agrees with you. It is calibrated once it agrees on
+    every check on 80% of at least 20 person-graded Trials, or the bar its
+    ``calibration`` sets.
     """
 
     type: Literal["judge"] = "judge"
     model: str = Field(min_length=1)
     instructions: str = ""
     looks_at: tuple[str, ...] = ()
+    calibration: CalibrationBar | None = None
+    """What it must reach to be calibrated; unset, 80% of 20 person-graded Trials."""
     runtime: VerifierRuntime = Field(default_factory=VerifierRuntime)
 
     @model_validator(mode="after")
@@ -1318,6 +1341,11 @@ class JudgeVerifier(Verifier):
                 f"Judge {self.name!r}: {', '.join(numbers)} "
                 f"{'is a number' if len(numbers) == 1 else 'are numbers'}. A judge answers "
                 "pass_fail and scale questions; measure numbers with a code Verifier."
+            )
+        if "expected" in self.looks_at:
+            raise ValueError(
+                f"Judge {self.name!r}: looks_at: expected was removed. Set uses_expected: true "
+                "on each check that compares against the answer key; only those checks see it."
             )
         unknown = [
             item for item in self.looks_at if item.split(".")[0].split("/")[0] not in LOOKS_AT
@@ -1350,15 +1378,22 @@ class JudgeVerifier(Verifier):
         return cls.model_validate(fields, context={"catalog": catalog})
 
     def sees(self, part: str) -> bool:
-        """Whether the judge is shown one part of the episode, such as ``expected``.
+        """Whether the judge is shown one part of the episode, such as ``state``.
 
         Returns:
-            True when ``looks_at`` lists it, or, with no ``looks_at``, for anything
-            but ``expected``.
+            True when ``looks_at`` lists it, or for any part with no ``looks_at``.
+            Never for ``expected``, which only checks with ``uses_expected`` see.
         """
+        if part == "expected":
+            return False
         if not self.looks_at:
-            return part != "expected"
+            return True
         return any(item.split(".")[0].split("/")[0] == part for item in self.looks_at)
+
+    @property
+    def uses_expected(self) -> bool:
+        """Whether any check asks with the Task's answer key in view."""
+        return any(check.uses_expected for check in self.checks)
 
 
 class HumanVerifier(Verifier):

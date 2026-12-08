@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import email.message
 import gzip
 import io
@@ -579,9 +580,61 @@ def test_a_crashed_conversion_in_a_trial_is_an_infrastructure_error(
     assert outcome == "infrastructure_error"
 
 
-def test_a_refused_file_in_a_trial_stays_the_agents_failure(
+def test_a_refused_file_the_agent_sent_is_the_agents_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     outcome = _trial_outcome(monkeypatch, tmp_path, capsys, _converter_error(413))
 
     assert outcome == "agent_failure"
+
+
+def test_a_refused_task_file_is_the_tasks_error_and_the_agent_never_runs() -> None:
+    from types import SimpleNamespace
+
+    from plural.benchmarks.results import AttemptEvidence, classify_attempt
+    from plural.common import ErrorCode
+    from plural.environments import Resource
+    from plural.environments.definition import EnvironmentDefinition
+    from plural.execution.engine import TrialRunner
+    from plural.execution.engine.errors import ExecutionFailure
+
+    staged: list[str] = []
+
+    class Provider:
+        async def upload_files(self, handle: object, files: object, *, root: str) -> None:
+            staged.append(root)
+
+    def task(*files: Resource) -> SimpleNamespace:
+        return SimpleNamespace(
+            environment=EnvironmentDefinition(name="desk"),
+            resources=files,
+            state=None,
+            task_id="scan",
+        )
+
+    def stage(files: tuple[Resource, ...]) -> None:
+        runner = SimpleNamespace(task=task(*files), resource_resolvers={})
+        asyncio.run(TrialRunner._stage_environment(runner, Provider(), None))
+
+    readable = Resource(
+        kind="file", name="notes.md", path="notes.md", delivery="inline", content="# Notes"
+    )
+    data = Resource(
+        kind="file", name="till.sqlite", path="till.sqlite", delivery="inline", content="SQLite"
+    )
+    stage((readable, data))
+    assert staged == ["/workspace/resources"]
+
+    staged.clear()
+    # Its converted text is over the gateway's cap, so no model can be shown it.
+    refused = Resource(
+        kind="file", name="log.txt", path="log.txt", delivery="inline", content="a" * 1_000_000
+    )
+    with pytest.raises(ExecutionFailure) as failure:
+        stage((readable, refused))
+    assert failure.value.code is ErrorCode.TASK_ERROR
+    assert "log.txt" in str(failure.value) and "Task's error" in str(failure.value)
+    assert staged == []
+
+    attempt = AttemptEvidence(task="scan", status="failed", error_code="task_error")
+    assert classify_attempt(attempt) != "agent_failure"

@@ -66,6 +66,7 @@ from plural.local_models import (
 )
 from plural.metrics import in_unit
 from plural.project import ProjectError, Workspace
+from plural.project.calibration import grade_judge, judge_calibration
 from plural.project.layout import (
     AGENT,
     BENCHMARK,
@@ -104,6 +105,7 @@ from plural.project.versions import holds_version, version_workspace, versioned
 from plural.sandbox import DaytonaProvider, default_registry
 from plural.sandbox.catalog import runtime_provider
 from plural.sandbox.hosted_daytona import HostedDaytonaAdapter
+from plural.verifiers import JudgeVerifier
 
 job_app = typer.Typer(help="List, inspect, rerun, and export Jobs.", no_args_is_help=True)
 trial_app = typer.Typer(
@@ -386,6 +388,7 @@ def run(
         err=as_json,
     )
     _heldout_notice(space, plan, err=as_json)
+    _judge_notice(space, plan, err=as_json)
     _runtime_credentials(space, plan, err=as_json)
     _project_secrets(space, plan.spec, environ, err=as_json)
     identities = _review_local_models(plan.spec.agents, environ, yes=yes, err=as_json)
@@ -615,6 +618,31 @@ def _heldout_notice(space: Workspace, plan: RunPlan, *, err: bool) -> None:
         "result a little less of a test.",
         err=err,
     )
+
+
+def _judge_notice(space: Workspace, plan: RunPlan, *, err: bool) -> None:
+    """Warn when a Benchmark is graded by a judge no person has calibrated yet."""
+    source = plan.spec.source
+    if not isinstance(source, BenchmarkJobSource):
+        return
+    judges = {
+        verifier.name: verifier
+        for task in plan.spec.tasks
+        for verifier in task.verifiers
+        if isinstance(verifier, JudgeVerifier)
+    }
+    for name, judge in sorted(judges.items()):
+        calibration = judge_calibration(space, judge)
+        if calibration.calibrated:
+            continue
+        typer.echo(
+            f"! Judge {name} is uncalibrated ({calibration.agreed} of "
+            f"{counted(calibration.trials, 'person-graded Trial')} agree; it needs "
+            f"{calibration.bar.agreement:.0%} of {calibration.bar.trials}), so the results it "
+            f"grades show as uncalibrated. `plural verifier check {name}` shows how to "
+            "calibrate it.",
+            err=True,
+        )
 
 
 def _interactive() -> bool:
@@ -1041,8 +1069,8 @@ def trial_resume(
             f"Resumed Trial {trial_id} after step {resumed.step}{at} as execution "
             f"{trial.receipt.execution_id}: {trial.status}, stop reason {trial.stop_reason}."
         )
-        if trial.score is not None:
-            typer.echo(f"  score {trial.score:g}")
+        if trial.scored and trial.status == "succeeded":
+            typer.echo(f"  score {score_cell({'score': trial.score, 'status': trial.status})}")
         if resumed.carried_cost_usd:
             carried = resumed.carried_cost_usd
             typer.echo(f"  carried over ${carried:.4f} spent before the checkpoint")
@@ -1272,7 +1300,11 @@ def review_submit(
     feedback: str = typer.Option("", "--feedback", help="Notes for the record."),
     hosted: bool = typer.Option(False, "--hosted", help="Submit a hosted assignment."),
 ) -> None:
-    """Record a person's grades for a human Verifier's checks. Submissions are append-only."""
+    """Record a person's grades for a human Verifier's checks, or a judge's.
+
+    With ``--verifier`` naming a judge, the grades calibrate it: they are kept
+    beside the Trial and never change its score. Submissions are append-only.
+    """
     if score:
         raise ProjectError("--score was removed. Grade each check with --check name=value.")
     if not check:
@@ -1296,20 +1328,30 @@ def review_submit(
     job_id, _ = find_local_trial(space, target)
     store = JobStore(space.project.jobs_dir)
     spec = store.load_spec(job_id)
-    humans = [
+    graders = [
         item
         for task in spec.tasks
         for item in task.verifiers
-        if item.type == "human" and (verifier is None or item.name == verifier)
+        if (item.type == "human" and verifier is None)
+        or (item.type in {"human", "judge"} and item.name == verifier)
     ]
-    names = sorted({item.name for item in humans})
+    names = sorted({item.name for item in graders})
     if len(names) != 1:
         raise ProjectError(
             "Name the human Verifier with --verifier."
             if names
             else f"Trial {target} has no human Verifier"
-            + (f" named {verifier!r}." if verifier else ".")
+            + (f" or judge named {verifier!r}." if verifier else ".")
         )
+    judge = next((item for item in graders if item.type == "judge"), None)
+    if judge is not None:
+        grade_judge(store, job_id, target, judge, values, feedback=feedback)
+        typer.echo(
+            f"Recorded your grades of trial {target} for judge {judge.name}. They calibrate "
+            f"the judge and never change the score; `plural verifier check {judge.name}` "
+            "shows how often it agrees with you."
+        )
+        return
     JobRunner(spec, store=store).submit_review(target, names[0], values, feedback=feedback)
     typer.echo(f"Recorded review of trial {target} for verifier {names[0]}.")
 
@@ -1789,6 +1831,11 @@ def _print_result(
         )
         if aggregate.agent_name in texts:
             line = ", ".join(item for item in (ranked_on, texts[aggregate.agent_name]) if item)
+        elif not aggregate.scored:
+            line = (
+                f"{ranked_on}{', ' if ranked_on else ''}{counted(aggregate.count, 'Trial')}, "
+                f"{aggregate.successes} finished without an error"
+            )
         else:
             mean = "-" if aggregate.mean_score is None else f"{aggregate.mean_score:.3f}"
             line = (
@@ -1808,6 +1855,24 @@ def _print_result(
     for line in _reward_warnings(result.trials):
         typer.echo(f"! {line}", err=True)
     typer.echo(f"Details: plural job show {job_id}")
+
+
+def score_cell(trial: Mapping[str, Any]) -> str:
+    """A Trial's score as a table shows it: the score, ``not judged``, or ``-``.
+
+    Returns:
+        ``not judged`` for a finished Trial none of whose pass/fail or scale checks
+        applied; ``-`` for one that has no score yet or failed.
+    """
+    score = trial.get("score")
+    if score is not None:
+        return f"{score:.3f}"
+    return "not judged" if trial.get("status") == "succeeded" else "-"
+
+
+def gates_cell(passed: bool | None) -> str:
+    """Whether a Trial passed its gates: ``passed``, ``failed``, or ``-`` without one."""
+    return "-" if passed is None else ("passed" if passed else "failed")
 
 
 def ranked(aggregates: Iterable[AgentAggregate]) -> list[AgentAggregate]:
@@ -1917,6 +1982,9 @@ def _print_job(payload: dict[str, Any]) -> None:
             for line in _seat_lines(aggregate.get("seats") or {}):
                 typer.echo(line)
             continue
+        if not aggregate.get("scored", True):
+            typer.echo(f"  {aggregate['agent_name']}: {counted(aggregate['count'], 'Trial')}")
+            continue
         mean = aggregate.get("mean_score")
         typer.echo(
             f"  {aggregate['agent_name']}: mean score "
@@ -1926,17 +1994,19 @@ def _print_job(payload: dict[str, Any]) -> None:
         )
     trials = payload.get("trials") or []
     if trials:
+        scored = any(item.get("scored", True) for item in trials)
         rows(
             (
                 (
                     item["trial_id"],
                     item.get("task") or "",
                     item.get("status"),
-                    "-" if item.get("score") is None else f"{item['score']:.3f}",
+                    *((score_cell(item),) if scored else ()),
+                    gates_cell(item.get("passed")),
                 )
                 for item in trials
             ),
-            ("trial", "task", "status", "score"),
+            ("trial", "task", "status", *(("score",) if scored else ()), "gates"),
         )
     failed = [item for item in trials if item.get("error")]
     for item in failed:
