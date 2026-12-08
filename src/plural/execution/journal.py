@@ -25,6 +25,7 @@ from plural.apps.host import STATES_FILE, STEPS_FILE
 from plural.apps.workspace import BUNDLE_FILE
 from plural.harness.episode import EPISODE_FILE
 from plural.metrics import METRICS_FILE
+from plural.parts import keep, stored
 from plural.sim import PERSONAS_FILE
 
 RUN_FOLDER = "run"
@@ -59,7 +60,14 @@ def _read(path: Path) -> list[dict[str, Any]]:
 
 
 def _append(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
-    text = "".join(json.dumps(dict(row), sort_keys=True, default=str) + "\n" for row in rows)
+    kept = []
+    for row in rows:
+        if "observation" in row:
+            observation, found = stored(row["observation"])
+            keep(found)
+            row = {**row, "observation": observation}
+        kept.append(row)
+    text = "".join(json.dumps(dict(row), sort_keys=True, default=str) + "\n" for row in kept)
     if text:
         with path.open("a", encoding="utf-8") as handle:
             handle.write(text)

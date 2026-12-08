@@ -433,15 +433,17 @@ class Agent(FrozenModel):
         )
 
     def _check_native_harness(self) -> None:
-        from plural.harness.builtins import NATIVE_CONTEXT_STRATEGIES
+        from plural.harness.builtins import FILE_OPTIONS, NATIVE_CONTEXT_STRATEGIES, file_options
 
         options, _ = without_context(self.harness_config)
-        if options:
+        unknown = sorted(set(options) - FILE_OPTIONS)
+        if unknown:
             raise ValueError(
                 "harness_config sets options of this Agent's Harness, and the native Harness "
-                "takes only context. Name a Harness with `harness:`, or remove "
-                f"{', '.join(sorted(options))} from harness_config."
+                f"takes only context and {', '.join(sorted(FILE_OPTIONS))}. Name a Harness "
+                f"with `harness:`, or remove {', '.join(unknown)} from harness_config."
             )
+        file_options(options)
         self._check_context(NATIVE_CONTEXT_STRATEGIES, "native")
 
     def _check_custom_harness(self) -> None:

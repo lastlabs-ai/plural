@@ -70,20 +70,45 @@ def _handle(
                     "isError": True,
                 },
             )
-        return _result(
-            ident,
-            {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": json.dumps(observation, sort_keys=True),
-                    }
-                ]
-            },
-        )
+        return _result(ident, {"content": _content(observation)})
     if ident is not None:
         return _error(ident, f"unknown MCP method {method!r}")
     return None
+
+
+_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+
+
+def _content(observation: Any) -> list[dict[str, Any]]:
+    """MCP content for an observation: its fields as JSON, then each image or file.
+
+    An image is an MCP image; any other file is an embedded resource.
+    """
+    raw = observation.get("parts") if isinstance(observation, dict) else None
+    parts = [
+        item
+        for item in (raw if isinstance(raw, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("data"), str)
+    ]
+    visible = (
+        {key: value for key, value in observation.items() if key != "parts"}
+        if isinstance(observation, dict)
+        else observation
+    )
+    content: list[dict[str, Any]] = [{"type": "text", "text": json.dumps(visible, sort_keys=True)}]
+    for part in parts:
+        media_type = str(part.get("media_type") or "application/octet-stream")
+        if media_type in _IMAGE_TYPES:
+            content.append({"type": "image", "data": part["data"], "mimeType": media_type})
+        else:
+            uri = f"file:///{part.get('name') or part.get('sha256') or 'file'}"
+            content.append(
+                {
+                    "type": "resource",
+                    "resource": {"uri": uri, "mimeType": media_type, "blob": part["data"]},
+                }
+            )
+    return content
 
 
 def _call_action(

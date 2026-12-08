@@ -197,11 +197,43 @@ def _message(item: dict[str, Any]) -> list[dict[str, Any]]:
         if block.get("type") == "tool_result"
     ]
     parts = _cached_parts(blocks)
-    if parts:
+    media = _media(blocks)
+    for block in blocks:
+        if block.get("type") == "tool_result" and isinstance(block.get("content"), list):
+            media += _media([item for item in block["content"] if isinstance(item, dict)])
+    if media:
+        # A tool message carries only text, so its images follow as a user message.
+        out.append({"role": role, "content": [*(parts or _text_part(text)), *media]})
+    elif parts:
         out.append({"role": role, "content": parts})
     elif text:
         out.append({"role": role, "content": text})
     return out
+
+
+def _text_part(text: str) -> list[dict[str, Any]]:
+    return [{"type": "text", "text": text}] if text else []
+
+
+def _media(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Image and document blocks with base64 sources, as OpenAI content parts.
+
+    Returns:
+        ``image_url`` parts for images and ``file`` parts for documents.
+    """
+    found: list[dict[str, Any]] = []
+    for block in blocks:
+        source = block.get("source")
+        if not isinstance(source, dict) or source.get("type") != "base64":
+            continue
+        media_type = str(source.get("media_type") or "application/octet-stream")
+        url = f"data:{media_type};base64,{source.get('data') or ''}"
+        if block.get("type") == "image":
+            found.append({"type": "image_url", "image_url": {"url": url}})
+        elif block.get("type") == "document":
+            name = str(block.get("title") or "document")
+            found.append({"type": "file", "file": {"filename": name, "file_data": url}})
+    return found
 
 
 def _result_content(block: dict[str, Any]) -> str | list[dict[str, Any]]:

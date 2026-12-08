@@ -87,7 +87,7 @@ def run_vendor(
     model = agent.model
     if model:
         os.environ.setdefault("PLURAL_MODEL", model)
-    _write_environment(environment.raw)
+    _write_environment(environment.raw, tuple(kwargs.get("toolkits") or ()))
     _write_config(vendor, kwargs.get("config"), root=Path(_host_workspace(environment)))
     _map_credentials(vendor, deadline)
     mcp_config = Path(".plural/mcp.json").resolve()
@@ -98,7 +98,7 @@ def run_vendor(
     prompt = _prompt(task, agent, environment)
     session: str | None = None
     if vendor == "claude-code":
-        _write_claude_settings(environment)
+        _write_claude_settings(environment, tuple(kwargs.get("toolkits") or ()))
         if resume is not None and resume.history == "native" and resume.messages:
             session = _write_claude_session(
                 resume.messages, Path(_host_workspace(environment)), model
@@ -192,13 +192,14 @@ def _host_workspace(environment: HarnessEnvironment) -> str:
     return _workspace_path(environment.workspace)
 
 
-def _write_claude_settings(environment: HarnessEnvironment) -> None:
+def _write_claude_settings(environment: HarnessEnvironment, toolkits: tuple[str, ...] = ()) -> None:
     """Allow the Environment's tools, and report each of Claude Code's own tool calls.
 
-    ``--print`` denies an MCP tool nobody allowed, so the Environment's server is
-    allowed by name. Failed calls are reported too.
+    ``--print`` denies an MCP tool nobody allowed, so the Environment's server, and
+    each tool kit's, is allowed by name. Failed calls are reported too.
     """
-    settings: dict[str, Any] = {"permissions": {"allow": [f"mcp__{ENVIRONMENT_SERVER}"]}}
+    allowed = [f"mcp__{name}" for name in (ENVIRONMENT_SERVER, *toolkits)]
+    settings: dict[str, Any] = {"permissions": {"allow": allowed}}
     if environment.raw.get("tool_command"):
         hook = (
             f"PLURAL_APPS_WORKSPACE={shlex.quote(_host_workspace(environment))} "
@@ -683,7 +684,7 @@ def _start_messages_bridge(deadline: float) -> str:
     return str(url)
 
 
-def _write_environment(environment: dict[str, Any]) -> None:
+def _write_environment(environment: dict[str, Any], toolkits: tuple[str, ...] = ()) -> None:
     root = Path(".plural")
     root.mkdir(parents=True, exist_ok=True)
     path = root / "environment.json"
@@ -699,15 +700,34 @@ def _write_environment(environment: dict[str, Any]) -> None:
     }
     if os.environ.get("PLURAL_SANDBOX_ROOT"):
         env["PLURAL_SANDBOX_ROOT"] = os.environ["PLURAL_SANDBOX_ROOT"]
-    mcp = {
-        "mcpServers": {
-            ENVIRONMENT_SERVER: {
-                "command": "python" if shutil.which("python") else sys.executable,
-                "args": [str(Path(__file__).with_name("mcp_bridge.py"))],
-                "env": env,
-            }
+    python = "python" if shutil.which("python") else sys.executable
+    servers: dict[str, Any] = {
+        ENVIRONMENT_SERVER: {
+            "command": python,
+            "args": [str(Path(__file__).with_name("mcp_bridge.py"))],
+            "env": env,
         }
     }
+    # Each tool kit is its own server, named after it, as in mcp__pdf_viewer__zoom. It
+    # reports each call to the App host itself, so its images are recorded by hash.
+    sandbox = os.environ.get("PLURAL_SANDBOX_ROOT")
+    kit_env = {
+        **env,
+        "PLURAL_TOOLKIT_ROOT": os.path.join(sandbox, "workspace") if sandbox else "/workspace",
+    }
+    if environment.get("tool_command"):
+        from plural.harness.native_runner import _workspace_path
+
+        kit_env["PLURAL_APPS_WORKSPACE"] = _workspace_path(
+            str(environment.get("workspace") or "/workspace/environment")
+        )
+    for name in toolkits:
+        servers[name] = {
+            "command": python,
+            "args": ["-m", f"plural.toolkits.{name}", "mcp"],
+            "env": kit_env,
+        }
+    mcp = {"mcpServers": servers}
     (root / "mcp.json").write_text(json.dumps(mcp, sort_keys=True) + "\n", encoding="utf-8")
 
 

@@ -38,6 +38,7 @@ from plural.jobs import (
     TrialReceipt,
 )
 from plural.metrics import METRICS_FILE
+from plural.parts import BLOBS, keep, stored, stored_messages
 from plural.rewards import LEDGER_FILE
 from plural.sandbox import (
     DownloadedFile,
@@ -249,7 +250,51 @@ def _with_host_steps(
     if records or report.steps:
         merged = merge_host_steps(records, report.steps)
         result = _with_artifact(result, DownloadedFile(path=EPISODE_FILE, data=dump_jsonl(merged)))
+    return _with_blobs(result)
+
+
+def _with_blobs(artifacts: Sequence[DownloadedFile]) -> tuple[DownloadedFile, ...]:
+    """Keep every image and file part in the steps and the episode by its hash.
+
+    Each part's bytes move to ``blobs/<sha256>`` and the local blob cache, which
+    a Fork restores its context from.
+
+    Returns:
+        The artifacts, with the parts' bytes stripped and the blobs added.
+    """
+    found: dict[str, bytes] = {}
+    result = tuple(artifacts)
+    for item in artifacts:
+        if item.path not in (STEPS_FILE, EPISODE_FILE):
+            continue
+        try:
+            lines = [json.loads(line) for line in item.data.decode().splitlines() if line.strip()]
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        rows = []
+        for row in lines:
+            if isinstance(row, dict):
+                row, dropped = _stored_record(row)
+                found.update(dropped)
+            rows.append(row)
+        result = _with_artifact(result, DownloadedFile(path=item.path, data=dump_jsonl(rows)))
+    for digest, raw in found.items():
+        result = _with_artifact(result, DownloadedFile(path=f"{BLOBS}/{digest}", data=raw))
+    with contextlib.suppress(OSError, ValueError):
+        keep(found)
     return result
+
+
+def _stored_record(record: dict[str, Any]) -> tuple[dict[str, Any], dict[str, bytes]]:
+    found: dict[str, bytes] = {}
+    result = dict(record)
+    if "observation" in result:
+        result["observation"], dropped = stored(result["observation"])
+        found.update(dropped)
+    if isinstance(result.get("messages"), list):
+        result["messages"], dropped = stored_messages(result["messages"])
+        found.update(dropped)
+    return result, found
 
 
 def _final_evidence(artifacts: Sequence[DownloadedFile]) -> dict[str, Any] | None:
@@ -688,6 +733,7 @@ async def _collect(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
                     ),
                 )
     else:
+        attempt.artifacts = _with_blobs(attempt.artifacts)
         attempt.environment_observation = await _optional_json(
             provider, handle, "observation.json", root="/workspace/harness"
         )

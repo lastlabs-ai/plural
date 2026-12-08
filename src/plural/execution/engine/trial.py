@@ -54,6 +54,7 @@ class TrialRunner:
     _seats_isolated = staticmethod(plan._seats_isolated)
     _environment_payload = plan._environment_payload
     _run_request = plan._run_request
+    _attachments = plan._attachments
 
     _authorize = policy._authorize
     _check_model_identity = policy._check_model_identity
@@ -147,6 +148,7 @@ class TrialRunner:
         self._gateway_key: str | None = None
         self._job_environ = environ
         self._resource_files: dict[str, bytes] = {}
+        self._attached: dict[tuple[str, int], tuple[list[dict[str, Any]], list[str]]] = {}
         self.provider_for = provider_for
         self.store = store
         self.environ = environ

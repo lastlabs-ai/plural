@@ -59,6 +59,9 @@ mcp = [
 ]
 files = [
   "pypdf>=5,<7",
+  # pdf_viewer and pdf_as: images render with exactly this build, so pages and
+  # screenshots are reproducible.
+  "pypdfium2==5.15.2",
 ]
 external = [
   "opentelemetry-api>=1.27,<2",
@@ -92,6 +95,7 @@ dev = [
   "langchain-core>=0.3,<2",
   "openai-agents>=0.2,<1",
   "pypdf>=5,<7",
+  "pypdfium2==5.15.2",
 ]
 docs = [
   "mkdocs-material>=9.5",
@@ -184,6 +188,10 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "daytona.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "pypdfium2.*"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

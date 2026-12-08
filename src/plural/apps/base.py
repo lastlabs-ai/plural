@@ -23,6 +23,7 @@ from plural.apps.definition import (
 )
 from plural.environments.action_registry import action_options, function_schema, iter_env_actions
 from plural.environments.types import Observation, State, StateT
+from plural.parts import is_parts, split
 
 _LIFECYCLE = frozenset(
     {
@@ -590,13 +591,22 @@ def _defining_file(cls: type) -> Path | None:
 def observation_payload(value: Any) -> tuple[Any, str]:
     """Split an action result into its JSON form and the text the Agent reads.
 
+    An image or file part, or a list of text and parts, becomes ``{"text",
+    "parts"}``; see :mod:`plural.parts`.
+
     Returns:
         The JSON-safe observation and its rendered text.
     """
     if value is None:
         return None, ""
     if isinstance(value, Observation):
-        return value.model_dump(mode="json"), value.render()
+        payload = value.model_dump(mode="json", exclude={"parts"})
+        if value.parts:
+            payload["parts"] = split(value.parts)[1]
+        return payload, value.render()
+    if is_parts(value):
+        text, parts = split(value if isinstance(value, (list, tuple)) else [value])
+        return {"text": text, "parts": parts}, text
     if isinstance(value, str):
         return {"text": value}, value
     if isinstance(value, BaseModel):

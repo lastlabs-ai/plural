@@ -36,6 +36,7 @@ from pydantic import (
 )
 
 from plural.apps.workspace import BUNDLE_FILE
+from plural.parts import chat_parts, parts_of
 from plural.snapshots import version_at
 from plural.volumes import VolumeVersion
 
@@ -338,6 +339,10 @@ def messages_from_steps(
                 "content": _content(item),
             }
         )
+        returned = chat_parts(parts_of(item.get("observation")))
+        if returned:
+            label = {"type": "text", "text": f"{item.get('action') or 'tool'} returned:"}
+            messages.append({"role": "user", "content": [label, *returned]})
     return messages
 
 

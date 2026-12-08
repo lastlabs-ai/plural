@@ -211,13 +211,14 @@ def _plural_distribution(
     """The Plural a non-local sandbox needs for this Trial, and the
     Environment's packages, if it runs Plural code or installs any."""
     packages = self.task.environment.runtime.packages.python
+    # A tool kit runs Plural's own code, with its pinned renderer, in the sandbox.
+    toolkits = bool(self.agent.harness_config.get("toolkits"))
     if provider.name == "local" or not (
-        packages or needs_plural(self.task, package) or self._wants_host()
+        packages or needs_plural(self.task, package) or self._wants_host() or toolkits
     ):
         return None
-    return resolve_distribution(
-        self.environ.get(RUNTIME_VERSION_VARIABLE), needed_extras(self.task), packages
-    )
+    extras = (*needed_extras(self.task), *(("files",) if toolkits else ()))
+    return resolve_distribution(self.environ.get(RUNTIME_VERSION_VARIABLE), extras, packages)
 
 
 async def _stage_environment(
@@ -380,7 +381,7 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
 
 
 async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
-    task, agent, players, provider = attempt.task, attempt.agent, attempt.players, attempt.provider
+    task, players, provider = attempt.task, attempt.players, attempt.provider
     requirements, distribution, host_env = (
         attempt.requirements,
         attempt.distribution,
@@ -393,8 +394,7 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
                 await provider.upload_bundle(handle, player.source, root=player.stage)
     async with attempt.phase("environment_setup"):
         staged_files = await self._stage_environment(provider, handle)
-        if agent.external is not None:
-            self._resource_files = {item.path: item.data for item in staged_files}
+        self._resource_files = {item.path: item.data for item in staged_files}
         if distribution is not None:
             plural_env = await install_plural(
                 provider, handle, distribution, network=requirements.network

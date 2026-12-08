@@ -34,7 +34,13 @@ from plural.execution.seats import (
     seat_stage,
     seat_workspace,
 )
-from plural.harness.builtins import package_tools
+from plural.harness.attach import attachments, task_files
+from plural.harness.builtins import (
+    BUILTIN_HARNESS_NAMES,
+    FileOptions,
+    file_options,
+    package_tools,
+)
 from plural.harness.packages import (
     BUILTIN_PROFILES,
     external_v1,
@@ -53,6 +59,7 @@ from plural.jobs import (
     SeatResult,
     VerifierResult,
 )
+from plural.parts import restored_messages
 from plural.sandbox import (
     CapabilityError,
     DownloadedFile,
@@ -61,6 +68,7 @@ from plural.sandbox import (
     SandboxRequirements,
 )
 from plural.tasks import TaskDefinition
+from plural.toolkits import toolkit_payload, toolkit_tools
 
 if TYPE_CHECKING:
     from plural.execution.engine.trial import TrialRunner
@@ -340,7 +348,10 @@ def _tools_offered(self: TrialRunner, player: _Player) -> tuple[str, ...]:
     if player.binding.external is not None:
         return tuple(sorted(actions))
     own, _ = package_tools(player.package)
-    return tuple(sorted({*actions, *own}))
+    name = player.package.definition.name
+    built_in = name.startswith("native.") or name in BUILTIN_HARNESS_NAMES
+    kits = file_options(player.binding.harness_config).toolkits if built_in else ()
+    return tuple(sorted({*actions, *own, *(tool.name for tool in toolkit_tools(kits))}))
 
 
 def _history(self: TrialRunner, player: _Player) -> tuple[HarnessResume | None, ForkRecord | None]:
@@ -382,7 +393,7 @@ def _history(self: TrialRunner, player: _Player) -> tuple[HarnessResume | None, 
         history=history,
         step=checkpoint.step,
         turn=context.turn,
-        messages=tuple(context.messages) if history == "native" else (),
+        messages=tuple(restored_messages(context.messages)) if history == "native" else (),
         transcript=transcript_text(context) if history == "transcript" else "",
         observation=point.observation if point is not None else checkpoint.observation,
         rendered=point.rendered if point is not None else checkpoint.rendered,
@@ -476,19 +487,42 @@ def _environment_payload(
     return payload
 
 
+def _attachments(self: TrialRunner, options: FileOptions) -> tuple[list[dict[str, Any]], list[str]]:
+    """The Task's files as ``files: attach`` sends them, built once per Trial and options.
+
+    Returns:
+        The parts, and the files no model reads.
+    """
+    key = (options.pdf_as, options.dpi)
+    if key not in self._attached:
+        try:
+            self._attached[key] = attachments(task_files(self._resource_files), options)
+        except ValueError as exc:
+            raise ExecutionFailure(ErrorCode.CONFIGURATION, str(exc)) from None
+    return self._attached[key]
+
+
 def _run_request(self: TrialRunner, task: TaskDefinition, player: _Player) -> HarnessRunRequest:
     """What one Harness is told: the Task as its seat sees it, and its own Agent."""
     binding = player.binding
     assignment = next((item for item in self.spec.seats if item.seat == player.seat), None)
     grant = assignment.harness_grant if assignment is not None else self.spec.harness_grant
     model = assignment.model if assignment is not None else self.spec.model
+    payload = (
+        task.public_payload
+        if player.seat is None
+        else task.seat_payload(player.seat, self.seat_names)
+    )
+    native = player.package.definition.name.startswith("native.")
+    options = file_options(binding.harness_config) if native else None
+    if options is not None and options.files == "attach":
+        parts, skipped = self._attachments(options)
+        payload = {**payload, "attachments": parts, "not_attached": skipped}
     return HarnessRunRequest(
         request_id=self.spec.trial_id
         if player.seat is None
         else f"{self.spec.trial_id}:{player.seat}",
-        task=task.public_payload
-        if player.seat is None
-        else task.seat_payload(player.seat, self.seat_names),
+        task=payload,
         agent={
             "agent_id": binding.agent_id,
             "name": binding.name,
@@ -497,6 +531,11 @@ def _run_request(self: TrialRunner, task: TaskDefinition, player: _Player) -> Ha
             "routing": binding.routing.model_dump(mode="json", exclude_none=True),
             "harness": player.package.definition.name,
             "harness_config": binding.harness_config,
+            **(
+                {"toolkits": toolkit_payload(options.toolkits)}
+                if options is not None and options.toolkits
+                else {}
+            ),
             **(
                 {"context": binding.agent.context.model_dump(mode="json")}
                 if binding.agent.context is not None

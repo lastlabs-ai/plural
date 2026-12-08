@@ -35,6 +35,7 @@ from plural.apps.base import App, observation_payload
 from plural.apps.workspace import BUNDLE_FILE, WorkspaceSnapshots
 from plural.common import described
 from plural.environments.definition import WAIT_ACTION
+from plural.parts import reported_parts
 from plural.snapshots import Snapshotter
 from plural.verifiers import Step, StepTask
 
@@ -1152,7 +1153,16 @@ class AppHost:
         try:
             self._record_states(self.steps, action=name)
             self._snapshot_workspace(self.steps)
+            try:
+                parts = reported_parts(output)
+            except ValueError as exc:
+                parts, output, error = None, None, error or str(exc)
+            if parts is not None:
+                output = output.get("text") or ""
             text = output if isinstance(output, str) else json.dumps(output, default=str)
+            observation: dict[str, Any] | None = None if output is None else {"text": text[:20_000]}
+            if parts:
+                observation = {"text": text[:20_000], "parts": parts}
             self._log.append(
                 self._redact(
                     {
@@ -1162,7 +1172,7 @@ class AppHost:
                         "app": None,
                         "action": str(name)[:200],
                         "arguments": json.loads(json.dumps(dict(arguments or {}), default=str)),
-                        "observation": None if output is None else {"text": text[:20_000]},
+                        "observation": observation,
                         "rendered": "" if output is None else text[:20_000],
                         "reward": 0.0,
                         "rewards": [],
