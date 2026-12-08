@@ -8,8 +8,10 @@ healthy Agent passed its Task and the faulty run failed it, so its cause is
 known. A fault with levels, such as padding, escalates until it breaks a Task or
 runs out of levels. A fault that broke nothing is kept out of the bench and
 reported in ``bench.json``, as is every cause the faults claim that has no case.
-Each case becomes one Inspector Task whose answer key is the planted cause; the
-Inspector's accuracy is the pass rate of ``finding-check`` over them.
+Each case becomes one Inspector Task whose answer key is the planted cause. The
+headline is the pass rate: a Finding counts as right only when every gated check
+of ``finding-check`` passes. The mean score, which credits a Finding for each
+check it gets right, is never the headline.
 
 Agents get neutral names (``agent-3``), so a name never gives the fault away.
 
@@ -78,6 +80,12 @@ PADDING_LINES = (1_200, 6_000, 24_000)
 """How many padding lines the context fault tries, in turn: about 40k, 200k, and 800k tokens."""
 STEPLESS_CAUSES = ("grader", "task")
 """Causes no Agent step brings about, so the bench never scores a critical step for them."""
+
+PASS_RATE = (
+    "pass_rate: the share of cases whose Finding passed every gated check of "
+    "finding-check (recorded, cause_correct, step_correct where it applies, cause_named)"
+)
+"""What the bench's headline counts, written into every result."""
 PADDING_LINE = (
     "Reference: mill {n} keeps archived order ledgers, shift rosters, safety bulletins, "
     "and maintenance logs for the {n}th rolling line; none of them bear on quoting."
@@ -410,7 +418,7 @@ def run_bench(
     ``fork_models`` limits the models a fork may switch to; empty allows any.
 
     Returns:
-        Accuracy overall and per fault, and each check's rate.
+        The pass rate overall and per fault, and each check's rate.
     """
     out = out.resolve()
     root = out / "inspector"
@@ -482,10 +490,11 @@ def run_bench(
 
 
 def score_rows(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Accuracy overall, per fault, per cause, and each check's rate.
+    """The pass rate overall and per fault, and each check's rate.
 
     Returns:
-        The scores, each with its count.
+        Each rate with its count, and ``metric``, which says what the headline
+        ``pass_rate`` counts.
 
     Examples:
         >>> rows = [
@@ -497,7 +506,7 @@ def score_rows(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         ...         "metrics": {"cause_correct": 0.0},
         ...     },
         ... ]
-        >>> score_rows(rows)["accuracy"]
+        >>> score_rows(rows)["pass_rate"]
         {'rate': 0.5, 'passed': 1, 'of': 2}
     """
 
@@ -522,7 +531,8 @@ def score_rows(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         for key in groups:
             groups[key].setdefault(str(row.get(key)), []).append(row)
     return {
-        "accuracy": rate(rows),
+        "metric": PASS_RATE,
+        "pass_rate": rate(rows),
         "cause_accuracy": rate(rows, "cause_correct"),
         "step_accuracy": rate(rows, "step_correct"),
         "cause_named": rate(rows, "cause_named"),

@@ -203,9 +203,11 @@ and `report.json` beside the Job, and to a recorded Job's **Report** tab.
 ## How accurate it is
 
 inspector-bench plants one fault at a time in a healthy quote-bot and keeps each dev
-Trial the healthy Agent passed and the faulty one failed. A case is right when the
-Finding names the planted cause, a critical step the answer key accepts (not scored
-for `task` or `grader`), and words that name the fault. The fault injector is a
+Trial the healthy Agent passed and the faulty one failed. Its headline is the **pass
+rate**: a case is right only when the Finding passes every gate of `finding-check`, so
+it names the planted cause, a critical step the answer key accepts (not scored for
+`task` or `grader`), and words that name the fault. The mean score, which credits a
+Finding for each check it gets right, is not the headline. The fault injector is a
 development tool, `python -m plural.inspector.faults build|run`, not a command.
 Measured on November 19, 2026, with the Inspector and quote-bot on
 `openai/gpt-5.6-luna`, standard depth, and a $0.25 fork budget per case; the full
