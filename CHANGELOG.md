@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-08
+
 ### Added
 
 - A judge's check may set `uses_expected: true`. Only those checks see the Task's answer key, asked in a model call of their own; the Verifiers page lists exactly what a judge is shown under each `looks_at` part.
@@ -1153,7 +1155,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/lastlabs-ai/plural/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/lastlabs-ai/plural/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/lastlabs-ai/plural/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/lastlabs-ai/plural/compare/v0.32.0...v0.33.0
