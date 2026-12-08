@@ -33,6 +33,7 @@ from plural._renamed import (
     renamed_attribute,
 )
 from plural.apps.definition import SecretReference
+from plural.calibration import CalibrationBar
 from plural.catalog import ModelCatalog
 from plural.common import FrozenModel, described
 from plural.environments.definition import Every
@@ -1313,13 +1314,18 @@ class JudgeVerifier(Verifier):
     checks never see it.
 
     A judge starts uncalibrated: grade some of its Trials yourself in
-    ``plural trial review`` to measure how often it agrees with you.
+    ``plural trial review``, with its own checks, and ``plural verifier check``
+    reports how often it agrees with you. It is calibrated once it agrees on
+    every check on 80% of at least 20 person-graded Trials, or the bar its
+    ``calibration`` sets.
     """
 
     type: Literal["judge"] = "judge"
     model: str = Field(min_length=1)
     instructions: str = ""
     looks_at: tuple[str, ...] = ()
+    calibration: CalibrationBar | None = None
+    """What it must reach to be calibrated; unset, 80% of 20 person-graded Trials."""
     runtime: VerifierRuntime = Field(default_factory=VerifierRuntime)
 
     @model_validator(mode="after")

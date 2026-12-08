@@ -23,11 +23,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from plural.blobs import read_blob
+from plural.calibration import Calibration
 from plural.common import FrozenModel, content_hash
 from plural.harness.probes import PROBE_KINDS, SCAN_KEY, ProbeKind, probe_package
 from plural.integrity.checks import ProbeResult, TaskCheck, judge_probe
 from plural.integrity.leaks import AgentFile, LeakFinding, scan_task
 from plural.jobs import TrialResult
+from plural.project.calibration import judge_calibration, ungraded_trials
 from plural.project.layout import (
     AGENT,
     BENCHMARK,
@@ -41,7 +43,7 @@ from plural.project.manifests import read_yaml_mapping
 from plural.project.membership import benchmark_graders
 from plural.project.resources import Workspace, _package_files
 from plural.stats import MIN_SHARED_TASKS
-from plural.verifiers import VerifierDefinition
+from plural.verifiers import JudgeVerifier, VerifierDefinition
 
 CHECKS_DIRECTORY = Path(".plural") / "checks"
 PROBE_MODEL = "openai/gpt-5.6-luna"
@@ -505,6 +507,8 @@ class CheckReport(FrozenModel):
     sections: tuple[CheckSection, ...]
     problems: int
     next_command: str | None = None
+    calibration: Calibration | None = None
+    """A judge's agreement with people, with Cohen's kappa per check."""
 
 
 def check_report(
@@ -985,6 +989,10 @@ def verifier_report(
         The report, and the Task checks that ran now.
     """
     warnings = verifier_warnings(workspace, name)
+    verifier = workspace.load(ResourceRef(VERIFIER.name, name)).value
+    calibration = (
+        judge_calibration(workspace, verifier) if isinstance(verifier, JudgeVerifier) else None
+    )
     tasks, benchmarks = verifier_users(workspace, name)
     if not tasks and not benchmarks:
         warnings.append(
@@ -1011,6 +1019,9 @@ def verifier_report(
     sections: dict[str, list[CheckLine]] = {"Verifier": list(warnings)}
     if not warnings:
         sections["Verifier"].append(CheckLine(mark="ok", text="no common mistakes found"))
+    if calibration is not None:
+        assert isinstance(verifier, JudgeVerifier)
+        sections["Calibration"] = _calibration_lines(workspace, verifier, calibration)
     for report in reports:
         for section in report.sections:
             sections.setdefault(section.title, []).extend(section.lines)
@@ -1025,9 +1036,81 @@ def verifier_report(
             ),
             problems=len(problems),
             next_command=problems[0].command if problems else None,
+            calibration=calibration,
         ),
         ran,
     )
+
+
+SHOWN_DISAGREEMENTS = 10
+"""The most disagreements ``verifier check`` lists; ``--json`` has them all."""
+
+
+def _calibration_lines(
+    workspace: Workspace, judge: JudgeVerifier, calibration: Calibration
+) -> list[CheckLine]:
+    bar = calibration.bar
+    ungraded = ungraded_trials(workspace, judge)
+    grade = (
+        f"plural trial review submit {ungraded[0]} --verifier {judge.name} "
+        + " ".join(f"--check {check.name}=..." for check in judge.checks)
+        if ungraded
+        else None
+    )
+    needs = f"It needs {bar.agreement:.0%} agreement on at least {bar.trials} person-graded Trials."
+    earlier = (
+        f" {_counted(calibration.earlier, 'person-graded Trial')} of an earlier revision "
+        "don't count."
+        if calibration.earlier
+        else ""
+    )
+    if not calibration.trials:
+        return [
+            CheckLine(
+                mark="warning",
+                text="uncalibrated: no person has graded its Trials",
+                detail=f"Grade some with its own checks in `plural trial review`. {needs}"
+                + earlier,
+                command=grade,
+            )
+        ]
+    lines = [
+        CheckLine(
+            mark="ok" if calibration.calibrated else "warning",
+            text=f"{calibration.status}: it agreed on every check on {calibration.agreed} of "
+            f"{_counted(calibration.trials, 'person-graded Trial')}",
+            detail=("" if calibration.calibrated else needs) + earlier,
+            command=None if calibration.calibrated else grade,
+        )
+    ]
+    lines += [
+        CheckLine(mark="ok", text=f"{item.check}: {item.text}")
+        for item in calibration.checks
+        if item.of
+    ]
+    pass_fail = {check.name for check in judge.checks if check.pass_fail}
+    for item in calibration.disagreements[:SHOWN_DISAGREEMENTS]:
+        binary = item.check in pass_fail
+        lines.append(
+            CheckLine(
+                mark="warning",
+                text=f"{item.check} on {item.trial_id}: the judge said "
+                f"{_answer(item.judge, binary)}, the person {_answer(item.person, binary)}",
+                command=f"plural trial show {item.trial_id}",
+            )
+        )
+    hidden = len(calibration.disagreements) - SHOWN_DISAGREEMENTS
+    if hidden > 0:
+        lines.append(CheckLine(mark="warning", text=f"and {_counted(hidden, 'more disagreement')}"))
+    return lines
+
+
+def _answer(value: float | None, pass_fail: bool) -> str:
+    if value is None:
+        return "n/a"
+    if pass_fail:
+        return "pass" if value >= 1 else "fail"
+    return f"{value:g}"
 
 
 def _names(names: Sequence[str]) -> str:

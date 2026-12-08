@@ -133,6 +133,10 @@ meanings above.
 - **Success rate, pass rate:** the success rate is the share of judged Trials whose
   score reached the Benchmark's success threshold; a Task with no score has none. The
   pass rate is the share of Trials with an applicable gate that passed every one.
+- **Calibrated:** a judge that agreed with a person on 80% of at least 20 Trials the
+  person graded with its own checks (`calibration:` changes the bar). Until then it is
+  **uncalibrated**, and reports mark its results. Calibration belongs to one revision
+  of the judge. See [Calibrate a judge](../project/verifiers.md#calibrate-a-judge).
 - **Running metric:** a `number` check with `over_time`, which a code Verifier's
   `measure` hook fills after each step, such as cash on hand, reduced to one value per
   Trial. It is never scored.

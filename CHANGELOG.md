@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A judge's check may set `uses_expected: true`. Only those checks see the Task's answer key, asked in a model call of their own; the Verifiers page lists exactly what a judge is shown under each `looks_at` part.
+- **Judge calibration.** `plural trial review submit TRIAL --verifier JUDGE --check ...` grades a judge's own checks on a Trial it graded; the grades never change the score. `plural verifier check JUDGE` then reports, per check, how often the judge agreed ("18 of 20, likely 70–97%"; a scale answer agrees within one level) and lists each disagreement; `--json` adds Cohen's kappa. A judge is uncalibrated until it agrees on 80% of at least 20 person-graded Trials, set per judge with `calibration: {trials, agreement}`. Calibration belongs to one judge revision. Reports name each judge's calibration, running a Benchmark with an uncalibrated judge warns, and a signed-in `verifier check` records it on the judge's hosted revision.
 - `TrialResult.scored` and `AgentAggregate.scored` say whether a Task has a score at all, and a Benchmark attempt can be `not_judged`.
 
 ### Changed

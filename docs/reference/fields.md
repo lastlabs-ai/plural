@@ -33,6 +33,7 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [AppDefinition](#appdefinition)
 - [BenchmarkCategory](#benchmarkcategory)
 - [BenchmarkScoring](#benchmarkscoring)
+- [CalibrationBar](#calibrationbar)
 - [Check](#check)
 - [Checkpoint](#checkpoint)
 - [CheckpointWorkspace](#checkpointworkspace)
@@ -148,6 +149,7 @@ A model that answers each check as one question about the episode.
 - **`model`** — `string`; required. Constraints: `{"minLength": 1}`.
 - **`instructions`** — `string`; optional. Default: `""`.
 - **`looks_at`** — `array of string`; optional. Default: `[]`.
+- **`calibration`** — `CalibrationBar | null`; optional. Default: `null`.
 - **`runtime`** — `VerifierRuntime`; optional.
 
 ## HumanVerifier
@@ -286,6 +288,13 @@ How a release turns attempts into one score per configuration.
 - **`harness_timeout`** — `"infrastructure_error" | "agent_failure"`; optional. Default: `"infrastructure_error"`.
 - **`min_tasks_for_interval`** — `integer`; optional. Default: `5`. Constraints: `{"minimum": 2}`.
 - **`integrity`** — `"report" | "exclude_critical" | "zero_critical"`; optional. Default: `"report"`.
+
+## CalibrationBar
+
+What a judge must reach to be calibrated, set per judge as ``calibration``.
+
+- **`trials`** — `integer`; optional. Default: `20`. Constraints: `{"minimum": 1}`.
+- **`agreement`** — `number`; optional. Default: `0.8`. Constraints: `{"exclusiveMinimum": 0, "maximum": 1}`.
 
 ## Check
 

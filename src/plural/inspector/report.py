@@ -21,16 +21,19 @@ from typing import Any
 
 from pydantic import Field
 
+from plural.calibration import Calibration
 from plural.common import FrozenModel
 from plural.inspector.evidence import JobEvidence
 from plural.inspector.findings import breakdown, load_findings
 from plural.jobs import BenchmarkJobSource, JobResult, JobSpec, TrialResult
 from plural.metrics import MetricSpec, in_unit
+from plural.project.calibration import judge_calibration
 from plural.project.checks import saved_checks
 from plural.project.layout import ProjectError
 from plural.project.resources import Workspace
 from plural.project.runs import _load_local, _success_threshold
 from plural.stats import clustered_bootstrap, paired_bootstrap, seed_for
+from plural.verifiers import JudgeVerifier
 
 REPORT_FILE = "report.md"
 REPORT_DATA = "report.json"
@@ -250,11 +253,14 @@ class TrustSection(FrozenModel):
         tiers: How many Trials ran at each trust tier.
         integrity: Integrity findings.
         validation: Task checks.
+        judges: Each judge Verifier's calibration: how often it agreed with
+            people, and whether that is enough to trust its results.
     """
 
     tiers: dict[str, FactId] = Field(default_factory=dict)
     integrity: IntegritySection
     validation: ValidationSection
+    judges: dict[str, str] = Field(default_factory=dict)
 
 
 class JobReport(FrozenModel):
@@ -763,8 +769,18 @@ def _trust(workspace: Workspace, job: _Loaded, facts: _Facts) -> TrustSection:
     checks = saved_checks(workspace, tasks)
     checked = [name for name, check in checks.items() if check is not None]
     clean = [name for name in checked if not checks[name].problems]  # type: ignore[union-attr]
+    judges = {
+        verifier.name: verifier
+        for task in job.spec.tasks
+        for verifier in task.verifiers
+        if isinstance(verifier, JudgeVerifier)
+    }
     return TrustSection.model_validate(
         {
+            "judges": {
+                name: _calibration_text(judge_calibration(workspace, judge))
+                for name, judge in sorted(judges.items())
+            },
             "tiers": {
                 tier: facts.add(f"Trials at trust tier {tier}", len(ids), str(len(ids)), ids)
                 for tier, ids in sorted(tiers.items())
@@ -794,6 +810,22 @@ def _trust(workspace: Workspace, job: _Loaded, facts: _Facts) -> TrustSection:
             },
         }
     )
+
+
+def _calibration_text(calibration: Calibration) -> str:
+    """A judge's calibration in one line.
+
+    Returns:
+        Such as ``uncalibrated: agreed on 3 of 5 person-graded Trials; needs 80% of 20``.
+    """
+    bar = calibration.bar
+    agreed = (
+        f"agreed on {calibration.agreed} of {calibration.trials} person-graded Trials"
+        if calibration.trials
+        else "no person has graded its Trials"
+    )
+    needs = "" if calibration.calibrated else f"; needs {bar.agreement:.0%} of {bar.trials}"
+    return f"{calibration.status}: {agreed}{needs}"
 
 
 def validate_summary(text: str, facts: Sequence[Fact]) -> list[str]:
@@ -1048,6 +1080,7 @@ def render_markdown(report: JobReport) -> str:
             f"  - {name}: {_escape('; '.join(problems))}"
             for name, problems in trust["validation"]["problems"].items()
         ],
+        *[f"- Judge {name}: {_escape(text)}" for name, text in trust["judges"].items()],
         "",
         "## Facts",
         "",

@@ -1759,6 +1759,21 @@ write_review(self, trial: 'TrialSpec', verifier_name: 'str', submission: 'Mappin
 
 Append one immutable human review and publish its resolved Trial result.
 
+### plural.execution.JobStore.write_person_grade
+
+```python
+write_person_grade(self, job_id: 'str', trial_id: 'str', verifier_name: 'str', submission: 'Mapping[str, Any]') -> 'Path'
+```
+
+Keep a person's grades of a judge's checks on one Trial, once.
+
+```text
+They calibrate the judge and never change the Trial's result.
+
+Returns:
+    The folder the grades were written to.
+```
+
 ### plural.execution.JobStore.read_job_result
 
 ```python

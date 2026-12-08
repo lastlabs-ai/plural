@@ -281,7 +281,8 @@ Nothing a judge is shown, and nothing it answers, ever reaches the Agent.
 Choose the judge model from `plural model list`. It runs in its own `VerifierRuntime`,
 with public network access by default, needs credentials for its model endpoint, and
 adds cost and latency. A judge starts **uncalibrated**: until people have graded some
-of its Trials, nothing shows how often it agrees with them.
+of its Trials, nothing shows how often it agrees with them. See
+[Calibrate a judge](#calibrate-a-judge).
 
 :::details Write checks a judge answers reliably
 - Ask one specific, observable question per check. "Is it good?" is not one.
@@ -290,6 +291,43 @@ of its Trials, nothing shows how often it agrees with them.
 - Use a judge from a different model family than the Agents it grades.
 - Keep the judge and its checks fixed while you compare Agents.
 :::
+
+### Calibrate a judge
+
+To learn whether a judge grades like a person, a person grades some of the Trials it
+graded, with the judge's own checks:
+
+```bash
+plural trial review submit TRIAL_ID --verifier tone --check tone=4
+```
+
+These grades are kept beside the Trial and never change its score. Then
+`plural verifier check tone` shows, per check, how often the judge agreed with the
+person, with a 95% range, and lists each Trial where they disagreed:
+
+```text
+Calibration
+  ✓ calibrated: it agreed on every check on 18 of 20 person-graded Trials
+  ✓ tone: 18 of 20, likely 70–97%
+  ! tone on trl_7f3a: the judge said 2, the person 4
+```
+
+A pass/fail answer agrees when it's the same; a scale answer agrees within one level.
+A Trial counts as agreed when every check the judge and the person both answered
+agrees. Until the judge agrees on 80% of at least 20 person-graded Trials, it is
+**uncalibrated**: reports mark its results, and running a Benchmark it grades warns.
+Set a different bar on the judge:
+
+```yaml
+calibration:
+  trials: 30
+  agreement: 0.9
+```
+
+Calibration belongs to one revision of the judge. Changing its model, instructions,
+checks or bar makes a new revision, and grades of an earlier one no longer count.
+`--json` adds each check's Cohen's kappa. When you're signed in, `verifier check`
+records the calibration on the judge's hosted revision, where the web app shows it.
 
 ## Human
 
@@ -340,6 +378,8 @@ repeats the instructions must fail. The warnings:
 - a judge from the same model family as an Agent in the project;
 - no gate;
 - a last run where every Trial passed, or every one failed.
+
+For a judge, it also reports its [calibration](#calibrate-a-judge).
 
 `--no-probes` only looks for mistakes. Problems exit 1.
 

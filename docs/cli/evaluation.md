@@ -2652,7 +2652,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
 │ list    List Trials waiting for a human score.                                                   │
-│ submit  Record a person's grades for a human Verifier's checks. Submissions are append-only.     │
+│ submit  Record a person's grades for a human Verifier's checks, or a judge's.                    │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -2677,7 +2677,10 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural trial review submit [OPTIONS] {target}
 
- Record a person's grades for a human Verifier's checks. Submissions are append-only.
+ Record a person's grades for a human Verifier's checks, or a judge's.
+
+ With ``--verifier`` naming a judge, the grades calibrate it: they are kept
+ beside the Trial and never change its score. Submissions are append-only.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    target      <str>  Trial id, or a review assignment id with --hosted. [required]            │
@@ -2793,6 +2796,8 @@ This section is generated from the Typer application. Run `uv run python scripts
  levels, a check that reads only the answer when the Task changes the world,
  free text compared by exact match, a judge from the same model family as an
  Agent, no gate, and a last run where every Trial passed or every one failed.
+ For a judge, it reports how often it agreed with the people who graded its
+ Trials in `plural trial review`, per check, and lists each disagreement.
  Then each Task it grades runs its reference policy, which must pass, and the
  do-nothing and echo probes, which must fail. Problems exit 1.
 

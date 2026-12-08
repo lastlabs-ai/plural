@@ -1153,6 +1153,40 @@ def _print_report(report: Any) -> None:
         )
 
 
+def _share_calibration(calibration: Any) -> bool:
+    """Record a judge's calibration on its pushed revision, when signed in. Never fails.
+
+    Returns:
+        Whether it was recorded.
+    """
+    from plural.hosted.api import slugify
+
+    try:
+        current = session()
+        if current.token is None:
+            return False
+        verifiers = current.client().verifiers
+        parent = verifiers.find(slugify(calibration.verifier))
+        if parent is None:
+            return False
+        revision = next(
+            (
+                item
+                for item in verifiers.revisions(str(parent["id"]))
+                if item.get("content_hash") == calibration.content_hash
+            ),
+            None,
+        )
+        if revision is None:
+            return False
+        verifiers.record_calibration(
+            str(parent["id"]), str(revision["id"]), calibration.model_dump(mode="json")
+        )
+    except Exception:  # noqa: BLE001 - recording is a convenience, never a failure
+        return False
+    return True
+
+
 def _share_checks(checks: list[Any]) -> int:
     """Record each check on its pushed Task revision, when signed in. Never fails the command.
 
@@ -1468,6 +1502,8 @@ def verifier_check(
     levels, a check that reads only the answer when the Task changes the world,
     free text compared by exact match, a judge from the same model family as an
     Agent, no gate, and a last run where every Trial passed or every one failed.
+    For a judge, it reports how often it agreed with the people who graded its
+    Trials in `plural trial review`, per check, and lists each disagreement.
     Then each Task it grades runs its reference policy, which must pass, and the
     do-nothing and echo probes, which must fail. Problems exit 1.
     """
@@ -1482,6 +1518,8 @@ def verifier_check(
 
     report, ran = verifier_report(space, name, probes=probes, rerun=rerun, progress=progress)
     _share_checks(ran)
+    if report.calibration is not None:
+        _share_calibration(report.calibration)
     emit(
         report.model_dump(mode="json"),
         as_json=as_json,
