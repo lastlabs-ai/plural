@@ -46,14 +46,19 @@ says, on every page. Don't use another word for it, and don't use it for anythin
 else.
 
 - **Capitalize the primitive names:** App, Environment, Runtime, Harness, Agent, Task,
-  Verifier, Benchmark, Job, and Trial. Also capitalize State, Checkpoint, Fork,
-  Finding, Inspector, and Metric. A lowercase "task" is an error.
-- **Keep these words lowercase:** score, reward, gate, episode, and check.
+  Verifier, Benchmark, Job, and Trial. Also capitalize State and Inspector. A
+  lowercase "task" is an error.
+- **Keep these words lowercase:** score, reward, gate, episode, check, checkpoint,
+  fork, finding, and metric. Class names such as `Checkpoint` are code.
+- **Call a customer's own program "your agent" until it is connected.** Once it is
+  connected, it is an External Agent. The lint allows "your agent" and "their agent".
+- **Call an integrity problem on a Trial an "integrity flag".** A finding is always the
+  Inspector's conclusion about a failed Trial.
 - **Don't use synonyms.** Write "Task", not "test case". Write "Verifier", not
   "grader" or "scorer". Write "Trial", not "rollout". `docs_lint.yml` lists every
   banned synonym.
 - **Find another word for a general meaning.** If you mean a web app, write "website".
-  If you mean a customer's own service, write "service".
+  If you mean the service an External Agent runs, write "service".
 - **Put literal values in code format.** Write commands, file names, fields, and
   values such as `eval` or `grader` as code. The lint ignores code.
 - **Add new terms to the glossary first.** Every term the lint checks needs a
@@ -72,13 +77,49 @@ Put details that most readers skip in a `:::details` block.
 
 ## 4. Make every example run
 
-CI tests every command, YAML file, and Python snippet in the docs against the released
-version of Plural.
+CI tests every command, YAML file, and Python snippet in the docs against the Plural
+wheel that will be released:
 
-- Make each example complete. Don't put `...` in code that a reader would copy.
-- Use real names from the example projects, such as `quote-bot` or `support-queue`.
-- Use small, cheap models, such as `openai/gpt-5.6-luna`.
-- Show the output when the reader must check it.
+```bash
+uv run python scripts/check_doc_examples.py docs/project/tasks.md
+```
+
+Each page's examples run in order, in a scratch copy of one project. Name that project
+at the top of the page, after the frontmatter. Use a project from `examples/`, or
+`wordle` from `tests/fixtures/`:
+
+```markdown
+<!-- examples: quoting -->
+```
+
+A page without this line runs in an empty project. Follow these rules for each kind of
+example:
+
+- **YAML:** Put the file's path on the first line, such as
+  `# tasks/quote-001/task.yaml`. Plural loads and validates the resource. For part of a
+  file, write `# part of tasks/quote-001/task.yaml`. The test merges it into the
+  project's file and validates the result.
+- **Python:** A block that starts with a file name, such as `# verify.py`, is written to
+  that file. All other blocks on a page run in order as one script. Every name a block
+  imports must exist.
+- **Commands:** Every `plural` command must use real commands and options. In the
+  page's project, `validate`, `show`, and `list` on a resource run, and so does
+  `plural run` with `--dry-run`. Write placeholders in capitals, such as `TRIAL_ID`.
+- **Output:** Put output in a `text` block. The test doesn't run it.
+
+A Python block that calls a model or the hosted platform can't run in CI. Put this line
+before it, with the reason:
+
+```markdown
+<!-- example: not run, calls a model -->
+```
+
+The test still compiles the block and checks its imports, and lists it as not run.
+Keep these blocks few.
+
+Make each example complete. Don't put `...` in code that a reader would copy. Use the
+names in the page's project, such as `quote-bot` or `quote-001`. Use small, cheap
+models, such as `openai/gpt-5.6-luna`.
 
 ## 5. Make every page stand on its own
 
@@ -90,7 +131,7 @@ Agents often read one page without the others. People arrive from search.
 
 ## Format
 
-- Write headings in sentence case: "Fork a Trial", not "Fork A Trial".
+- Write headings in sentence case: "Run a Job", not "Run A Job".
 - Use a numbered list for steps that happen in order. Use bullets for everything else.
 - Use a table only for short facts. Put explanations in the text around it.
 - Keep the docs within about 51,000 words. Before you add a section, look for one to
@@ -113,7 +154,7 @@ This is the opening of "Checkpoints and forks" before the rewrite. It has senten
 This is the same opening after the rewrite. Its longest sentence has 15 words, and the
 command comes second.
 
-> A **Fork** is a new Trial that starts after one step of a finished Trial. Use Forks
+> A **fork** is a new Trial that starts after one step of a finished Trial. Use forks
 > to test a cause without running the earlier steps again.
 >
 > ```bash
@@ -123,11 +164,11 @@ command comes second.
 > This command starts three Trials of `quote-bot-v2` after step 4. It also starts three
 > control Trials of the original Agent from the same point.
 >
-> A **Checkpoint** holds everything that a Fork needs:
+> A **checkpoint** holds everything that a fork needs:
 >
 > - the State of each App, with its random number generators;
 > - the turn counter and the elapsed time;
 > - the files in the Agent's workspace;
 > - the Agent's context, such as its messages so far.
 >
-> Plural builds the Checkpoint from the Trial's record.
+> Plural builds the checkpoint from the Trial's record.

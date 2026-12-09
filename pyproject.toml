@@ -100,8 +100,10 @@ dev = [
 docs = [
   "mkdocs-material>=9.5",
   "mkdocstrings[python]>=0.27",
-  "mkdocs-llmstxt>=0.2",
   "mike>=2.1",
+  # Imported by examples in the docs, which scripts/check_doc_examples.py runs.
+  "duckdb>=1.1",
+  "fastapi>=0.115",
 ]
 
 [tool.hatch.version]

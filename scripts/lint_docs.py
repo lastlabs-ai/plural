@@ -11,6 +11,8 @@ frontmatter, code fences, inline code, link targets, and HTML comments. It repor
 - ``synonym``: another word for a glossary term, such as "test case" for Task.
 - ``glossary``: a term the rules name that the glossary doesn't define.
 
+Problems on a ``report_only`` page are printed and counted but never fail the lint.
+
 Usage::
 
     uv run python scripts/lint_docs.py            # errors; exit 1 if any
@@ -25,7 +27,7 @@ import argparse
 import re
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -94,6 +96,7 @@ class Problem:
     rule: str
     severity: str
     message: str
+    blocking: bool = True
 
 
 def _plain(text: str) -> str:
@@ -203,13 +206,15 @@ class Rules:
     def __init__(self, raw: dict) -> None:  # type: ignore[type-arg]
         self.target = int(raw["sentence"]["target"])
         self.max = int(raw["sentence"]["max"])
-        self.skip = set(raw.get("skip", []))
+        self.report_only = {f"docs/{page}" for page in raw.get("report_only", [])}
         self.banned = [(_phrase(key), key, value) for key, value in raw["banned"].items()]
         self.spelling = [(_phrase(key), key, value) for key, value in raw["spelling"].items()]
         terms = raw["terms"]
         self.capitalized: list[str] = list(terms["capitalized"])
         self.lowercase: list[str] = list(terms["lowercase"])
-        self.allowed = [_phrase(phrase) for phrase in terms.get("allowed", [])]
+        self.allowed = [
+            _phrase(phrase) for phrases in terms.get("allowed", {}).values() for phrase in phrases
+        ]
         self.synonyms = [(_phrase(key), key, value) for key, value in terms["synonyms"].items()]
         self.wrong_case = [
             (
@@ -319,7 +324,7 @@ def lint_glossary(rules: Rules) -> list[Problem]:
     ]
 
 
-def _counts(pages: list[str], problems: list[Problem]) -> str:
+def _counts(pages: list[str], problems: list[Problem], report_only: set[str]) -> str:
     by_page: dict[str, Counter[str]] = {page: Counter() for page in pages}
     for problem in problems:
         key = problem.rule if problem.rule != "long-sentence" else f"long-{problem.severity}"
@@ -332,12 +337,14 @@ def _counts(pages: list[str], problems: list[Problem]) -> str:
         path = ROOT / page
         size = sum(words(unit.text) for unit in units(path.read_text())) if path.exists() else 0
         errors = sum(counter.values()) - counter["long-warning"]
-        total.update(counter)
-        total["words"] += size
-        total["errors"] += errors
+        if page not in report_only:
+            total.update(counter)
+            total["words"] += size
+            total["errors"] += errors
+        name = page.removeprefix("docs/")
         rows.append(
             [
-                page.removeprefix("docs/"),
+                f"{name} (report only)" if page in report_only else name,
                 str(size),
                 str(errors),
                 *(str(counter[c]) for c in columns),
@@ -372,20 +379,29 @@ def main(argv: list[str] | None = None) -> int:
     pages = (
         [path.resolve().relative_to(ROOT).as_posix() for path in args.paths]
         if args.paths
-        else [f"docs/{page}" for page in nav_pages() if page not in rules.skip]
+        else [f"docs/{page}" for page in nav_pages()]
     )
-    problems = [problem for page in pages for problem in lint_page(ROOT / page, rules)]
+    problems = [
+        problem if page not in rules.report_only else replace(problem, blocking=False)
+        for page in pages
+        for problem in lint_page(ROOT / page, rules)
+    ]
     if not args.paths:
         problems += lint_glossary(rules)
-    errors = [problem for problem in problems if problem.severity == "error"]
+    errors = [item for item in problems if item.severity == "error" and item.blocking]
     if args.counts:
-        print(_counts(pages, problems))
+        print(_counts(pages, problems, rules.report_only))
         return 0
     for problem in problems:
-        if problem.severity == "error" or args.warnings or args.report:
+        if problem in errors or args.warnings or args.report:
             where = f"{problem.path}:{problem.line}"
-            print(f"{where}: {problem.severity} {problem.rule}: {problem.message}")
-    print(f"{len(errors)} errors, {len(problems) - len(errors)} warnings in {len(pages)} pages.")
+            severity = problem.severity if problem.blocking else f"{problem.severity} (report only)"
+            print(f"{where}: {severity} {problem.rule}: {problem.message}")
+    reported = sum(1 for item in problems if not item.blocking)
+    print(
+        f"{len(errors)} errors, {len(problems) - len(errors) - reported} warnings, and "
+        f"{reported} report-only problems in {len(pages)} pages."
+    )
     return 1 if errors and not args.report else 0
 
 

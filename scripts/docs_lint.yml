@@ -4,9 +4,10 @@ sentence:
   target: 20 # a longer sentence is a warning
   max: 25 # a longer sentence is an error
 
-# Pages in mkdocs.yml's nav that the lint skips. Their prose is generated from
-# docstrings and field descriptions, so it is fixed in the code, not here.
-skip:
+# Pages in mkdocs.yml's nav whose problems are reported but never fail the lint.
+# Their prose is generated from docstrings and field descriptions, so it is fixed in
+# the code, after 1.0.
+report_only:
   - reference/api.md
   - reference/fields.md
 
@@ -126,11 +127,7 @@ terms:
     - Job
     - Trial
     - State
-    - Checkpoint
-    - Fork
-    - Finding
     - Inspector
-    - Metric
   # Always lowercase inside a sentence. "the Score" is an error.
   lowercase:
     - score
@@ -138,6 +135,10 @@ terms:
     - gate
     - episode
     - check
+    - checkpoint
+    - fork
+    - finding
+    - metric
   # Other words for a glossary term, each with the term to use.
   synonyms:
     test case: Task
@@ -158,17 +159,29 @@ terms:
     evaluators: Verifiers
     test suite: Benchmark
     sandbox provider: SandboxProvider
-  # Phrases where a term's word means something else, so the term rules skip it.
+    integrity finding: integrity flag
+    integrity findings: integrity flags
+  # Named exceptions: phrases where a term's word means something else, so the term
+  # rules skip them.
   allowed:
-    - environment variable
-    - environment variables
-    - runtime dependency
-    - runtime dependencies
-    - runtime error
-    - CI job
-    - CI jobs
-    - cron job
-    - user agent
-    - multi-agent
-    - state machine
-    - fork point
+    # A customer's own program before it is connected. Once connected, it is an
+    # External Agent.
+    customer's own agent:
+      - your agent
+      - your agents
+      - their agent
+      - their agents
+      - your own agent
+      - bring your own agent
+    general English:
+      - environment variable
+      - environment variables
+      - runtime dependency
+      - runtime dependencies
+      - runtime error
+      - CI job
+      - CI jobs
+      - cron job
+      - user agent
+      - multi-agent
+      - state machine
