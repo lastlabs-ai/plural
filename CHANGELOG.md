@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `plural job report` reports pass^k for each Agent: the share of Tasks where every attempt reached the success threshold, with a failed attempt counting as a miss. When the Benchmark has `categories`, it also reports pass^k for each category, so you can see which kinds of Task an Agent handles reliably.
+- `plural env init NAME --no-apps` creates an Environment with no Apps, for an Agent that only answers.
+- A release check, `scripts/check_rescore_image.py`, fails when the re-score sandbox image lacks one of a release's runtime dependencies, and names it. CI runs it against the image the Dockerfile builds; publishing runs it against the published image before uploading to PyPI.
+
+### Changed
+
+- `plural run` records by default in a bound project when you're signed in; use `--no-record` to keep a run local.
+- The guide *Connect an External Agent* is now the tutorial *Bring your own agent*: `plural init`, `plural agent init --external`, a run, and `plural job report`, then links to where to go next. `examples/bring-your-own-agent` proves the same path in CI, starting from `plural agent init --external`.
+- `plural-agent.yaml` from `plural agent init --config` sets `tracing.production: false`, so a service traces Plural Jobs only and needs no Plural API key until you turn production tracing on.
+- An External Agent's Trial with no Apps says why it isn't Verified in words that fit it (`an External Agent runs as its own service, so Plural can't see what it reads`), instead of `the Apps never started` and `the App host didn't finish its report`. Its record reason offers recording, not verification.
+- `plural agent init --external` no longer asks you to fill in `PLURAL-TODO` places it didn't write.
+
+### Fixed
+
+- The sandbox image installs `click`, a runtime dependency since 0.27, so the re-score can import Plural offline.
+
 ## [0.38.0] - 2026-12-08
 
 ### Added
