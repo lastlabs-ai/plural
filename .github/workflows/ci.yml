@@ -115,8 +115,12 @@ jobs:
           uv export --only-group docs --no-emit-project --no-hashes -o /tmp/docs-requirements.txt
           uv venv /tmp/released
           uv pip install --python /tmp/released/bin/python "$(ls dist/*.whl)[all]" -r /tmp/docs-requirements.txt
+      # Activated as an installed user's would be: the local Runtime starts the App
+      # host with the `python` on PATH.
       - name: Every docs example
-        run: /tmp/released/bin/python scripts/check_doc_examples.py
+        run: |
+          export VIRTUAL_ENV=/tmp/released PATH="/tmp/released/bin:$PATH"
+          python scripts/check_doc_examples.py
 
   # The re-score runs a release offline in the sandbox image, so the image this
   # Dockerfile builds must hold every runtime dependency. Publish checks the
