@@ -61,6 +61,7 @@ nav:
       - Core concepts: getting-started/concepts.md
       - Your first project: tutorials/support-queue.md
       - Bring your own agent: guides/connect-external-agent.md
+      - How Plural works: how-plural-works.md
   - Build:
       - Apps: concepts/apps.md
       - Environments: project/environments.md

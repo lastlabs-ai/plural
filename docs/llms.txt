@@ -1,0 +1,63 @@
+# Plural
+
+> Plural evaluates AI Agents on your own work: it runs them against Tasks you describe, scores them with Verifiers you trust, and finds out why they fail.
+
+The complete documentation as one file: https://pluralintel.com/llms-full.txt
+
+## Start
+
+- [Plural](https://pluralintel.com/docs): Evaluate AI Agents on your own work, score them with Verifiers you trust, and find out why they fail.
+- [Quickstart](https://pluralintel.com/docs/getting-started): Install Plural, build a small Wordle Benchmark, score a model on it, and see the run in the web app. Or start from an MCP server, an HTTP API, or traces.
+- [Core concepts](https://pluralintel.com/docs/getting-started/concepts): The objects Plural is built from, in plain words: App, Environment, Task, Verifier, Agent, Benchmark, Job, and Trial, and how a project holds them.
+- [Your first project](https://pluralintel.com/docs/tutorials/support-queue): Walk through a complete support-triage project, run its Benchmark offline and with a model, read and rerun the results, extend it, and push it to a private hosted project.
+- [Bring your own agent](https://pluralintel.com/docs/guides/connect-external-agent): Score an agent that runs as your own service on a Benchmark of your Tasks, and read how reliably it answers each category.
+- [How Plural works](https://pluralintel.com/docs/how-plural-works): What each part of Plural does, what happens in a run, what Verified means, how the numbers stay honest, how Verifiers and judges are checked, how failures are diagnosed, and how to read the Job report.
+
+## Build
+
+- [Apps](https://pluralintel.com/docs/concepts/apps): An App is one system an Agent works with, such as an MCP server you write with FastMCP, a hosted MCP server like a CRM's, an HTTP API, or a game. Its actions are the moves the Agent can make. An Environment is a set of Apps.
+- [Environments](https://pluralintel.com/docs/project/environments): The world an Agent works in: the Apps it can use, the Runtime they run in, and the limits of one attempt. Build one, save it, and choose where it runs.
+- [MCP servers](https://pluralintel.com/docs/guides/connect-mcp-server): Make an MCP server an App. Write your own with FastMCP, or connect a local or remote one.
+- [Start from traces](https://pluralintel.com/docs/start/from-traces): Turn conversations your agent already had into an Environment, Tasks, and a Benchmark, then run models on the same Tasks to compare.
+- [Start from a system](https://pluralintel.com/docs/start/from-a-system): Add the systems your work happens in, such as an MCP server, an HTTP API, or a database, to an Environment as Apps. Then write a Verifier that checks the systems themselves and run models against it.
+- [Runtimes](https://pluralintel.com/docs/project/runtimes): Choose where Environments run. Set up a sandbox provider once, reuse it across Environments, and let organization admins decide which providers members may use.
+- [Tasks](https://pluralintel.com/docs/project/tasks): One assignment in an Environment: the instructions, the starting situation, any files that case needs, and the Verifiers that grade it.
+- [Verifiers](https://pluralintel.com/docs/project/verifiers): What counts as good work on a Task: a list of checks, graded by code, an AI judge, or a person. Plural computes the score from them.
+- [Harnesses](https://pluralintel.com/docs/project/harnesses): A Harness is how your Agent plays, the loop that asks the model what to do next. Use Plural's native loop, Claude Code or Codex, or write your own.
+- [Agents](https://pluralintel.com/docs/project/agents): An Agent is a contestant you evaluate, a model plus its instructions. Pick a model, write the instructions, and run it on your Tasks.
+- [External Agents](https://pluralintel.com/docs/project/external-agents): Evaluate an agent that already runs as its own service. Plural calls it once per episode, observes every action it takes, and scores its answer.
+- [Trace an External Agent](https://pluralintel.com/docs/project/external-tracing): Register an agent built with any framework, trace its runs to Plural from wherever it runs, and evaluate it on your Tasks with nothing to rewrite.
+- [Benchmarks](https://pluralintel.com/docs/project/benchmarks): A Benchmark is the exam, a fixed set of Tasks with a leaderboard. Build one, run your Agents on it, hold Tasks out, and choose on correctness, consistency, latency, and cost.
+- [Several Agents in one Task](https://pluralintel.com/docs/project/multi-agent): Give an Environment a party so several Agents share one episode, taking turns or moving at once, to cooperate or compete. Each seat sees only its own view and gets its own score.
+
+## Run
+
+- [Run an evaluation](https://pluralintel.com/docs/running/jobs): Check a run before it starts, run Agents on a Task or Benchmark from the CLI or Python, size and place it, record it in your hosted project, run it in the cloud, and rerun any earlier setup exactly.
+- [The Trial record](https://pluralintel.com/docs/running/trials): One Trial is one Agent's attempt at one Task. Every file its record keeps, how to read what happened step by step, why it stopped, and why it scored what it did.
+- [Checkpoints and forks](https://pluralintel.com/docs/running/forks): Continue a finished Trial from any step with another Agent, a change, or nothing changed, and see whether the difference is real.
+- [Find out why an Agent fails](https://pluralintel.com/docs/running/inspector): The Inspector explains each failed Trial with a cause and its evidence, tests Agent causes with forks, turns a confirmed cause into a new Agent version, and reports the numbers.
+- [Reviews](https://pluralintel.com/docs/running/reviews): When a person needs to grade the work, the Trial waits for them. Grade each check and see how it joins the automatic ones.
+- [Training and RL](https://pluralintel.com/docs/running/training): When no model is good enough yet, reuse your Tasks and graders to collect training data, hand it to your own trainer, and check the result on held-out Tasks.
+
+## Platform
+
+- [Track runs and run in the cloud](https://pluralintel.com/docs/platform/runs): Record a Job in your hosted project with --record, run its Trials in cloud sandboxes with a Runtime, detach a long run to a cloud sandbox, and supply the credentials and secrets a run needs.
+- [Push and pull](https://pluralintel.com/docs/guides/hosted-sync): Share your project with your team by pushing it to a private hosted project as saved revisions, pull revisions back, and keep plural.lock in step.
+
+## Tutorials
+
+- [Vending machine for a year](https://pluralintel.com/docs/tutorials/vending-sim): Run a vending business for 365 simulated days, a long episode with a clock, simulated suppliers, and a context policy, then detach it, resume it after a crash, and find why an Agent stopped reordering.
+- [Negotiation](https://pluralintel.com/docs/tutorials/negotiation): Rank an Agent at a game for two, haggling against a fixed opponent from both sides of the table, with each seat's surplus charted, then run a cooperative Task where it plays with itself.
+
+## Reference
+
+- [CLI reference](https://pluralintel.com/docs/cli/evaluation): Every plural command and option, exactly as the CLI prints its help.
+- [Python API](https://pluralintel.com/docs/reference/api): Supported public Python API signatures from the current source.
+- [YAML and serialization](https://pluralintel.com/docs/interfaces/yaml): Describe Environments, Tasks, Verifiers, Harnesses, Agents, and Benchmarks as short YAML files in a project, with Python files supplying any behavior.
+- [Field catalog](https://pluralintel.com/docs/reference/fields): Post-resolution constructor schemas generated from the current Plural models.
+- [Glossary](https://pluralintel.com/docs/reference/glossary): Short definitions for every word Plural uses, from the pieces you build to the records a run produces.
+- [Providers and integrations](https://pluralintel.com/docs/reference/integrations): How Plural reaches AI models and where it runs your code, plus how to use your results to pick a model for each kind of work in your own app.
+- [Known limitations](https://pluralintel.com/docs/reference/limitations): What Plural does not do yet, or does only with extra setup: hosting, execution providers, Harnesses, checkpoints, training, and routing.
+- [Troubleshooting](https://pluralintel.com/docs/operations/troubleshooting): Find what you are seeing and the fix for it, from missing commands and refused pushes to key errors and surprising scores.
+- [Security](https://pluralintel.com/docs/operations/security): What Plural keeps private, where your keys live, what the Agent never sees, and how to choose isolation and data access for your evaluations.
+- [Integrity](https://pluralintel.com/docs/operations/integrity): How Plural checks that a Benchmark measures the work, not a shortcut. Probe the Verifiers, scan for leaks, and flag Trials that look like exploits.

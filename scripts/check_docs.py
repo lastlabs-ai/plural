@@ -31,6 +31,7 @@ PACKAGE_NAV = [
     ("Start", "/docs/getting-started/concepts", "getting-started/concepts.md"),
     ("Start", "/docs/tutorials/support-queue", "tutorials/support-queue.md"),
     ("Start", "/docs/guides/connect-external-agent", "guides/connect-external-agent.md"),
+    ("Start", "/docs/how-plural-works", "how-plural-works.md"),
     ("Build", "/docs/concepts/apps", "concepts/apps.md"),
     ("Build", "/docs/project/environments", "project/environments.md"),
     ("Build", "/docs/guides/connect-mcp-server", "guides/connect-mcp-server.md"),

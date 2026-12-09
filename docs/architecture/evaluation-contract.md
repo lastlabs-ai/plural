@@ -103,7 +103,7 @@ a Verifier's `hindsight` function may later credit a step, turn, or span of a
 finished trajectory. Both run only in training Jobs. `Trial.step_reward_total` is the episode's
 total, and `None` in an evaluation. Verifiers assess completed Trials and are the only source of a
 score, and a reward never contributes to one. They do not share lifecycle hooks or result types. An episode's stop reason
-is one of `plural.STOP_REASONS`.
+is one of `plural.verifiers.STOP_REASONS`.
 
 ## Model catalog
 

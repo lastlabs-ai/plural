@@ -10,7 +10,11 @@ After changing package models, commands, or public APIs, run from this repositor
 python scripts/generate_docs_fields.py
 python scripts/generate_docs_api.py
 python scripts/generate_cli_reference.py
+python scripts/generate_llms.py
 ```
+
+`generate_llms.py` writes `docs/llms.txt` and `docs/llms-full.txt` from the nav. Run it
+after editing any nav page.
 
 The first-project tutorial walks through `examples/first-project`, a project in the
 standard layout. After changing any file in it, refresh the download:
@@ -24,6 +28,8 @@ Verify before synchronizing the site:
 ```bash
 python scripts/check_docs.py
 python scripts/lint_docs.py
+python scripts/check_doc_examples.py
+python scripts/generate_llms.py --check
 python scripts/generate_cli_reference.py --check
 python scripts/sync_docs_starter.py --check
 python scripts/check_docs_starter.py

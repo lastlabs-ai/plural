@@ -9,30 +9,33 @@ nav_group: Reference
 ---
 # CLI reference
 
-The `plural` command-line tool works on a project folder. Commands are grouped by the
-resource they act on: `plural env`, `task`, `verifier`, `harness`, `agent`, and
-`benchmark` each have `init`, `validate`, `show`, `push`, and `pull`. `plural run`
-starts a Job, and `plural job` and `plural trial` inspect, rerun, and export what it
-recorded. A resource command given no name acts on the resource folder you are in, and
-commands that print data accept `--json`.
+The `plural` tool works on a project folder, with commands grouped by resource. Each of `plural env`, `task`, `verifier`, `harness`, `agent`, and `benchmark`
+has `init`, `validate`, `show`, `push`, and `pull`. `plural run` starts a Job, and
+`plural job` and `plural trial` inspect, rerun, and export it. A resource command with
+no name acts on the resource folder you are in. Commands that print data accept
+`--json`.
 
-`plural --help` lists the core groups; `plural --help-all` lists every group,
-including `project`, `secret`, and `runtime`. For a walkthrough of running and reading
-an evaluation, see [Run an evaluation](../running/jobs.md).
+`plural --help` lists the core groups. `plural --help-all` lists every group, including
+`project`, `secret`, and `runtime`. For a walkthrough, read
+[Run an evaluation](../running/jobs.md).
 
 ## Hosted projects
 
-Local runs need no hosted project. `plural auth login` signs in, `plural init NAME
---push` creates a private hosted project and binds this folder to it, and
-`plural run --record` or `plural job record` records a Job there. See
-[Record a Job in the hosted project](../running/jobs.md#record-a-job-in-the-hosted-project)
+Local runs need no hosted project. To record a Job in one:
+
+1. Run `plural auth login` to sign in.
+2. Run `plural init NAME --push` to create a private hosted project and bind this
+   folder to it.
+3. Run `plural run`. It records the Job by default, and `--no-record` keeps it local.
+
+Read [Record a Job in the hosted project](../running/jobs.md#record-a-job-in-the-hosted-project)
 and [Push and pull](../guides/hosted-sync.md).
 
 ## Command reference
 
-The full help text of every command and option, exactly as the CLI prints it.
-Renamed commands and options keep their old names for one release, print a note
-naming the new form, and are left out of this reference.
+The full help text of every command and option, as the CLI prints it. A renamed command
+or option keeps its old name for one release, and prints the new form. This reference
+leaves out old names.
 
 <!-- generated-cli-reference -->
 This section is generated from the Typer application. Run `uv run python scripts/generate_cli_reference.py` after changing the CLI.
@@ -1599,7 +1602,8 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  The Job runs from this machine. Its Trials execute in the Runtime each
  Environment declares: local, docker, or a cloud sandbox such as daytona.
- It stays local unless you pass --record.
+ In a bound project you're signed in to, it is recorded there; --no-record keeps it
+ local.
 
  NAME@REF runs that exact pushed revision even after your files have
  moved on. It is restored under .plural/versions without touching them.

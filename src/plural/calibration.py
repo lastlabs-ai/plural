@@ -46,7 +46,7 @@ class CheckAgreement(FrozenModel):
     """The Wilson 95% interval's low end: the agreement is likely at least this."""
     high: float | None = None
     kappa: float | None = None
-    """Cohen's kappa on the exact answers: agreement beyond chance. Stored, never shown."""
+    """Cohen's kappa on the exact answers: agreement beyond chance. Only --json shows it."""
 
     @property
     def text(self) -> str:

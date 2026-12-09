@@ -85,6 +85,30 @@ def test_a_sentence_starting_with_a_lowercase_term_is_fine(tmp_path: Path) -> No
     assert _problems(tmp_path, "Score is the mean of the checks. Reward is credit.\n") == []
 
 
+def test_a_sentence_can_start_with_code() -> None:
+    assert lint.sentences(lint._plain("It ends here. `initial()` starts the next.")) == [
+        "It ends here.",
+        "Ƈ starts the next.",
+    ]
+
+
+def test_named_exceptions_keep_their_case(tmp_path: Path) -> None:
+    markdown = "Bring your own agent. Their agent opens the web app.\n\nThe agent runs.\n"
+    assert _problems(tmp_path, markdown) == [(3, "term-case", "error")]
+
+
+def test_a_report_only_page_never_fails(tmp_path: Path, capsys) -> None:
+    page = tmp_path / "docs" / "reference" / "api.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("The agent runs.\n")
+    lint.ROOT = tmp_path
+    try:
+        assert lint.main([str(page)]) == 0
+    finally:
+        lint.ROOT = ROOT
+    assert "0 errors, 0 warnings, and 1 report-only problems" in capsys.readouterr().out
+
+
 def test_a_term_without_a_glossary_entry_is_reported(tmp_path: Path) -> None:
     glossary = tmp_path / "glossary.md"
     entries = [*RULES.capitalized, *RULES.lowercase]

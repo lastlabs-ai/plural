@@ -261,7 +261,8 @@ def run(
 
     The Job runs from this machine. Its Trials execute in the Runtime each
     Environment declares: local, docker, or a cloud sandbox such as daytona.
-    It stays local unless you pass --record.
+    In a bound project you're signed in to, it is recorded there; --no-record keeps it
+    local.
 
     NAME@REF runs that exact pushed revision even after your files have
     moved on. It is restored under .plural/versions without touching them.

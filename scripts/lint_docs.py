@@ -54,11 +54,11 @@ LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}")
 DIRECTIVE = re.compile(r"^\s*:::(\w+)?\s*(.*)$")
 GLOSSARY_ENTRY = re.compile(r"^\s*-\s+\*\*(.+?):\*\*", re.MULTILINE)
-# A sentence ends at . ! or ? followed by space and something that can start one.
-SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[A-Z0-9\"'(\[`$<])")
-WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’-]*")
 # Stands in for a code span, so it counts as one word and never matches a rule.
 CODE = "Ƈ"
+# A sentence ends at . ! or ? followed by space and something that can start one.
+SENTENCE_END = re.compile(rf"(?<=[.!?])[\"')\]]*\s+(?=[A-Z0-9\"'(\[`$<{CODE}])")
+WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’-]*")
 
 
 @dataclass(frozen=True)

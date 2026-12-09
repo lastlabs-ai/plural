@@ -8,18 +8,22 @@ nav: true
 nav_group: Start
 outcome: Your agent, still running as your own service, is scored on a Benchmark of your Tasks, and plural job report shows pass^k for each category of Task.
 ---
+<!-- examples: walkthrough -->
+
 # Bring your own agent
 
-Use this page to score an agent that you already run as a web service. The agent can
-use any framework, and it stays where it is. For each episode, Plural sends the agent
-one signed request. A Verifier then compares the agent's answer with an answer key
-that the agent never sees.
+Use this page to score your agent when it already runs as a web service. Your agent
+can use any framework, and it stays where it is. Once you connect it to a project, it
+is an **External Agent**.
 
-The example agent is `support-bot`. It reads a support ticket and replies with the team
-that handles it. The finished project is
+For each episode, Plural sends your agent one signed request. A Verifier then compares
+its answer with an answer key that your agent never sees.
+
+The example is `support-bot`. It reads a support ticket and replies with the team that
+handles it. The finished project is
 [`examples/bring-your-own-agent`](https://github.com/lastlabs-ai/plural/tree/main/examples/bring-your-own-agent).
 
-There are two sides. The agent's side is your service. The project's side holds the
+There are two sides. Your agent's side is your service. The project's side holds the
 Tasks, the answer keys, the Verifier, and the Benchmark.
 
 ## 1. Install Plural and create a project
@@ -29,15 +33,17 @@ pip install "plural[external]" uvicorn
 plural init triage-project
 ```
 
-## 2. Serve the agent
+## 2. Serve your agent
 
-Do this step in a separate folder, on the agent's side. Write the agent's config:
+Do this step on your agent's side, in a separate folder. Write your agent's config:
 
 ```bash
+mkdir support-bot
+cd support-bot
 plural agent init support-bot --config --external http://localhost:8765/plural
 ```
 
-Wrap the agent in the episode endpoint. Whatever `work` returns is the answer. This
+Wrap your agent in the episode endpoint. Whatever `work` returns is the answer. This
 stand-in routes by keyword. Replace the body of `work` with a call to your agent:
 
 ```python
@@ -58,7 +64,7 @@ app = serve.app(work)
 ```
 
 Make a signing key, and start the service with it. The service refuses any request
-that is not signed with this key.
+that isn't signed with this key.
 
 ```bash
 plural agent key
@@ -72,6 +78,7 @@ Do the remaining steps in `triage-project`. Create the Agent from the service's 
 and give it the same key:
 
 ```bash
+cd ../triage-project
 plural agent init support-bot --external http://localhost:8765/plural
 export SUPPORT_BOT_SIGNING_KEY=whsec_...
 plural agent test support-bot
@@ -83,7 +90,7 @@ plural agent test support-bot
 
 ## 4. Make an Environment and a Verifier
 
-The agent only answers, so its Environment has no Apps:
+Your agent only answers, so its Environment has no Apps:
 
 ```bash
 plural env init answers --no-apps
@@ -93,6 +100,7 @@ plural verifier init right-team --type code
 Replace `verifiers/right-team/verifier.yaml` with one check:
 
 ```yaml
+# verifiers/right-team/verifier.yaml
 name: right-team
 type: code
 run: verify.py
@@ -100,13 +108,14 @@ checks:
   - name: right_team
     pass_fail: true
     gate: true
-    description: The agent named the team in the answer key.
+    description: The Agent named the team in the answer key.
 ```
 
-Replace `verifiers/right-team/verify.py`. It reads the answer as `episode.answer` and
+Replace `verifiers/right-team/verify.py`. It reads the answer as `episode.answer`, and
 the answer key as `episode.expected`:
 
 ```python
+# verifiers/right-team/verify.py
 from plural import Episode, VerifierOutput
 
 
@@ -120,32 +129,31 @@ def check(episode: Episode) -> VerifierOutput:
 
 ## 5. Write the Tasks
 
+Create the first Task, and write its ticket:
+
 ```bash
 plural task init duplicate-charge --environment answers --verifier right-team
-```
-
-Write the ticket in `tasks/duplicate-charge/instruction.md`:
-
-```text
+cat > tasks/duplicate-charge/instruction.md <<'EOF'
 A customer was charged twice for invoice INV-102. Reply with the team that should
 handle it: billing, shipping, or support.
+EOF
 ```
 
 In `tasks/duplicate-charge/task.yaml`, set the answer key:
 
 ```yaml
+# part of tasks/duplicate-charge/task.yaml
 expected: billing
 ```
 
-Plural never sends `expected` to the agent. Add two more Tasks as copies of this one.
-Put one Task on each line of `cases.jsonl`:
-
-```json
-{"name": "lost-parcel", "instructions": "A customer says their parcel never arrived. Reply with the team that should handle it: billing, shipping, or support.", "expected": "shipping"}
-{"name": "password-reset", "instructions": "A customer can't sign in after resetting their password. Reply with the team that should handle it: billing, shipping, or support.", "expected": "support"}
-```
+Plural never sends `expected` to the Agent. Add two more Tasks as copies of this one.
+Put one Task on each line of `cases.jsonl`, then write the Tasks:
 
 ```bash
+cat > cases.jsonl <<'EOF'
+{"name": "lost-parcel", "instructions": "A customer says their parcel never arrived. Reply with the team that should handle it: billing, shipping, or support.", "expected": "shipping"}
+{"name": "password-reset", "instructions": "A customer can't sign in after resetting their password. Reply with the team that should handle it: billing, shipping, or support.", "expected": "support"}
+EOF
 plural task cases duplicate-charge cases.jsonl
 ```
 
@@ -160,6 +168,7 @@ In `benchmarks/triage/benchmark.yaml`, fill in `description`, `purpose`, and
 `scoring.description`. Then group the Tasks into categories:
 
 ```yaml
+# part of benchmarks/triage/benchmark.yaml
 categories:
   - id: billing
     name: Billing
@@ -189,19 +198,19 @@ plural job report JOB_ID
 ```
 
 pass^3 is the share of Tasks where all three attempts reached the success threshold.
-It shows which kinds of Task the agent handles reliably. The report also lists every
-number with the Trials it came from. `plural trial show TRIAL_ID` gives one Trial's
-evidence, such as `answered 'billing', expected 'support'`.
+It shows which kinds of Task the Agent handles reliably. The report also lists every
+number with the Trials that it came from. `plural trial show TRIAL_ID` gives the
+evidence for one Trial, such as `answered 'billing', expected 'support'`.
 
 The run is Not verified yet. Step 8 shows how to make it Verified.
 
 ## 8. Optional: make it Verified
 
 An External Agent's run is Verified when its model calls go through Plural's gateway.
-The agent already runs as its own service, so the answer key, the State and the
+Your agent already runs as its own service. So the answer key, the State, and the
 Verifier never leave Plural's side.
 
-Sign in, and register the project with pluralintel.com. Then each run is recorded:
+Sign in, and register the project with pluralintel.com. Then Plural records each run:
 
 ```bash
 plural auth login
@@ -231,9 +240,11 @@ app = serve.app(work)
 ```
 
 Restart the service, and run the Benchmark again. When pluralintel.com has checked the
-run, `plural job show JOB_ID` shows Verified. If the agent calls its provider
-directly, the run shows "Not verified: model calls went directly to your provider
-(route them through Plural's gateway to verify)".
+run, `plural job show JOB_ID` shows Verified.
+
+Your agent may call its provider directly instead. Then the run shows this reason:
+"Not verified: model calls went directly to your provider (route them through
+Plural's gateway to verify)".
 
 ## Troubleshooting
 
@@ -252,6 +263,6 @@ directly, the run shows "Not verified: model calls went directly to your provide
 - [Hold Tasks out](../project/benchmarks.md#hold-tasks-out): keep Tasks back to
   confirm a fix.
 - [Find out why an Agent fails](../running/inspector.md): inspect the failed Trials.
-- [External Agents](../project/external-agents.md) and
-  [Trace an External Agent](../project/external-tracing.md): agents that act on Apps,
-  services on another machine, and the agent's own trace.
+- [External Agents](../project/external-agents.md): External Agents that act on Apps,
+  and services on another machine.
+- [Trace an External Agent](../project/external-tracing.md): the Agent's own trace.

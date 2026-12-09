@@ -7,16 +7,17 @@ audience: all
 nav: true
 nav_group: Reference
 ---
+<!-- examples: first-project -->
+
 # YAML and serialization
 
-Most of a Plural project is plain settings, written in short YAML files; anything that
-has to *do* something lives in a Python file beside them. The CLI and the Python SDK
-read the same files and build the same objects from them.
+A Plural project keeps its settings in short YAML files. Code that must *do*
+something is in Python files beside them. The CLI and the Python SDK build the same objects
+from these files.
 
 ## One manifest per resource
 
-Each resource is a folder named after it, holding one YAML file named after its kind:
-the resource's **manifest**.
+Each resource is a folder with one YAML file named after its kind: the **manifest**.
 
 ```text
 project.yaml                  project name and description
@@ -29,35 +30,35 @@ agents/<name>/                agent.yaml
 benchmarks/<name>/            benchmark.yaml, README.md
 ```
 
-`plural <kind> init <name>` writes each folder from a template, with a comment on every
-field and a `PLURAL-TODO` marker wherever you must fill something in; `push` and
-`run --record` refuse until none are left.
+`plural <kind> init <name>` writes each folder from a template. It adds a comment on
+each field, and a `PLURAL-TODO` marker where you must fill something in. `push` and
+`run --record` refuse until no marker is left.
 
 Every manifest follows the same rules:
 
 - `name` must match the folder name.
-- `version` is optional. It asks for a release version on the next push; the hosted
+- `version` is optional, and asks for a release version on the next push. The hosted
   project numbers each pushed revision itself.
-- Other resources are referenced by name, such as `environment: support-queue`.
-- Python behaviour is referenced as `file.py:Object`, relative to the manifest.
-- File paths are relative to the manifest and must stay inside the resource folder.
-- Unknown keys are errors. Optional fields use the same defaults as the Python SDK.
-- Credentials never belong in a manifest; supply them when the run starts.
+- Other resources are named, such as `environment: support-queue`.
+- Python code is named as `file.py:Object`, relative to the manifest.
+- File paths are relative to the manifest, and must stay inside the resource folder.
+- Unknown keys are errors. Optional fields have the Python SDK's defaults.
+- Credentials never belong in a manifest. Supply them when the run starts.
 
-Download the JSON Schema for every manifest from
-[project-schemas.json](../assets/project-schemas.json) for completion and validation in
-your editor. The [field catalog](../reference/fields.md) lists every field.
+For completion and validation in your editor, download the JSON Schema: [project-schemas.json](../assets/project-schemas.json). The
+[field catalog](../reference/fields.md) lists every field.
 
 ## Agents
 
-An `agent.yaml` holds only the values you set, such as `model`, `instructions`, and
-`harness`; see [Agents](../project/agents.md#create-your-agent).
+An `agent.yaml` holds only the values you set, such as `model` and `instructions`.
+Read [Agents](../project/agents.md#create-your-agent).
 
 ## Tasks and Benchmarks
 
-A Task names its one Environment and its Verifiers. `tasks/ticket-1/task.yaml`:
+A [Task](../project/tasks.md) names its one Environment and its Verifiers:
 
 ```yaml
+# tasks/ticket-1/task.yaml
 name: ticket-1
 version: 0.1.0
 instructions: instruction.md
@@ -70,10 +71,11 @@ initial_state:
   ticket_id: ticket-1
 ```
 
-A Benchmark lists its Tasks by name, with the rules for ranking results. It needs a
-`README.md` beside `benchmark.yaml`, and unset `scoring` fields take their defaults:
+A [Benchmark](../project/benchmarks.md) lists its Tasks, with the rules for ranking
+results, and needs a `README.md` beside it. Unset `scoring` fields take defaults:
 
 ```yaml
+# benchmarks/support-triage/benchmark.yaml
 name: support-triage
 version: 1.0.0
 description: Categorize and resolve support tickets according to policy.
@@ -83,62 +85,70 @@ scoring:
   description: Share of tickets resolved with the expected category and a drafted reply.
 ```
 
-There is no Job file: choose what to run with [`plural run`](../cli/evaluation.md), or
-construct a `Job` in Python. With three Tasks and one Agent,
-`plural run --benchmark support-triage --agent careful --attempts 2` plans six Trials.
+There is no Job file. Choose what to run with [`plural run`](../cli/evaluation.md), or
+build a `Job` in Python. This command plans six Trials, two for each Task:
+
+```bash
+plural run --benchmark support-triage --agent careful --attempts 2 --dry-run
+```
 
 ## Environments, Harnesses, and Verifiers
 
-An Environment is a set of [Apps](../concepts/apps.md). With several Apps, or one that
-connects an existing system, list them under `apps`; each is a Python App or a named
-`mcp`, `openapi`, or `replay` App. With a single Python App, `python:
-environment.py:SupportQueue` replaces the list.
+An Environment is a set of [Apps](../concepts/apps.md). With one Python App, `python:`
+names its class:
 
 ```yaml
-name: support-desk
-apps:
-  - python: apps/queue.py:SupportQueue
-  - name: crm
-    mcp:
-      url: https://sandbox.mcp.example.com/v1
-      headers:
-        Authorization: Bearer ${CRM_TOKEN}
-      credentials: [CRM_TOKEN]
+# environments/support-queue/environment.yaml
+name: support-queue
+python: environment.py:SupportQueue
+resources:
+  - resources/policy.md
 runtime:
   provider: local
 ```
 
-A Harness names its subclass and the `config` it reads; a deterministic Verifier names
-its function:
+With several Apps, or one that connects an existing system, list them under `apps:`.
+Each is a Python App, or a named `mcp`, `openapi`, or `replay` App. A Task then keys
+its `initial_state` by App name. Read
+[Compose Apps](../concepts/apps.md#compose-apps-into-an-environment).
+
+A Harness names its subclass and the `config` it reads:
 
 ```yaml
-# harnesses/support-loop/harness.yaml
-name: support-loop
-python: harness.py:SupportHarness
+# harnesses/scripted-triage/harness.yaml
+name: scripted-triage
+version: 0.1.0
+python: harness.py:ScriptedTriageHarness
 config:
-  max_turns: 12
+  keywords:
+    billing: [charged, refund, invoice]
+    technical: [crash, error, bug]
 ```
+
+A code Verifier names its file, its functions, and its checks:
 
 ```yaml
 # verifiers/correct-category/verifier.yaml
 name: correct-category
 type: code
 run: verify.py
+reward: verify.py:reward
 checks:
   - name: correct_category
     pass_fail: true
     gate: true
+  - name: response_drafted
+    pass_fail: true
 ```
 
-Plural hashes the whole resource folder, so helper modules and data files beside the
-referenced object are part of the content hash.
+Plural hashes the whole resource folder, so helper modules and data files are part of
+the content hash.
 [Environments](../project/environments.md#save-the-environment-in-a-project) lists every
 Environment manifest field.
 
 ## Load manifests from Python
 
-`plural.project` loads the same manifests, validates them with their dependencies, and
-returns ordinary SDK objects:
+`plural.project` loads and validates manifests, and returns SDK objects:
 
 ```python
 from plural import Job
@@ -146,19 +156,22 @@ from plural.project import Project, Workspace
 
 workspace = Workspace(Project.find())
 benchmark = workspace.get("benchmark", "support-triage")
-agent = workspace.get("agent", "careful")
+agent = workspace.get("agent", "scripted")
 result = Job(benchmark, agents=[agent]).run()
 ```
 
-`Project.find()` walks up to the nearest `project.yaml`. `workspace.get` takes a kind
-name or its CLI noun, such as `"env"`. An invalid resource raises `ProjectError`
-listing every problem. Such a Job uses the same content hashes as the equivalent
-`plural run`, but is not recorded under `.plural/jobs/`.
+`Project.find()` finds the nearest `project.yaml` in this folder or a parent.
+`workspace.get` takes a kind name or its CLI noun, such as `"env"`. An invalid resource
+raises `ProjectError`, which lists every problem. The Job has the same content hashes
+as the same `plural run`, but isn't recorded under `.plural/jobs/`.
 
 ## Inspect the resolved resource
 
-`plural task validate ticket-1` loads a resource and its dependencies, after names are
-resolved and defaults filled in, and prints its version and content hash;
-`plural task show ticket-1 --json` adds its dependencies and whether it has been
-pushed. The same verbs exist for `env`, `verifier`, `harness`, `agent`, and
-`benchmark`.
+```bash
+plural task validate ticket-1
+plural task show ticket-1 --json
+```
+
+`validate` loads a resource and its dependencies, resolves names, and fills in defaults.
+It prints the version and content hash. `show --json` adds the dependencies, and
+whether the resource is pushed. The same commands work for every kind.

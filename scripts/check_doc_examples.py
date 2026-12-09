@@ -2,7 +2,12 @@
 
 Each nav page's examples run in order inside a scratch copy of one project: the one
 the page names with ``<!-- examples: NAME -->`` (from ``examples/`` or
-``tests/fixtures/``), or an empty project. docs/STYLE.md describes the conventions.
+``tests/fixtures/``), or an empty project. A page that builds its project from nothing
+says ``<!-- examples: walkthrough -->``: its shell blocks then run as written, in one
+scratch folder, and its file blocks are written where the shell stands. Shims stand in
+for what needs the network or would change this install: ``plural`` commands other
+than scaffolding, validation, and ``--dry-run``, and ``pip``, ``uv``, ``npx``,
+``curl``, ``docker`` and ``uvicorn``. docs/STYLE.md describes the conventions.
 
 - ``yaml``: the first line names the file, as ``# tasks/ticket-1/task.yaml``, or
   ``# part of tasks/ticket-1/task.yaml`` for a fragment merged into the project's
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import enum
 import importlib
 import importlib.util
 import json
@@ -39,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import typing
 from dataclasses import dataclass, field
 from importlib.metadata import metadata
 from pathlib import Path
@@ -68,6 +75,7 @@ RUNNABLE = re.compile(
     r"|run\b.*--dry-run\b)"
 )
 # A placeholder, a recorded id, or a hosted version: the command can only be parsed.
+PLACEHOLDER = re.compile(r"<[a-z][a-z-]*>")
 UNRUNNABLE = re.compile(r"\b[A-Z][A-Z_]{2,}\b|\b(?:trl|job|run)_[0-9a-f]{6,}|@|<")
 TIMEOUT = 180
 
@@ -133,8 +141,83 @@ def read_page(name: str) -> Page:
     return page
 
 
+WALKTHROUGH = "walkthrough"
+SAFE_PLURAL = re.compile(
+    r"^(?:init(?!.*--(?:push|connect))|(?:env|task|verifier|harness|agent|benchmark) "
+    r"(?:init|validate|show|list)|task cases|benchmark add|run\b.*--dry-run)\b"
+)
+PLURAL_SHIM = """#!{python}
+import os, re, shlex, sys
+command = " ".join(shlex.quote(item) for item in sys.argv[1:])
+if re.search({safe!r}, command):
+    os.execv({plural!r}, [{plural!r}, *sys.argv[1:]])
+print(f"(docs check: not run: plural {{command}})")
+"""
+PYTHON_SHIM = """#!{python}
+import os, sys
+if sys.argv[1:3] == ["-m", "pip"]:
+    print("(docs check: not run: pip)")
+    sys.exit(0)
+os.execv({python!r}, [{python!r}, *sys.argv[1:]])
+"""
+SKIPPED_TOOLS = ("uv", "pip", "pip3", "npx", "curl", "docker", "uvicorn")
+
+
+def _shims(scratch: Path) -> Path:
+    shims = scratch / "shims"
+    shims.mkdir()
+    plural = str(Path(sys.executable).with_name("plural"))
+    scripts = {
+        "plural": PLURAL_SHIM.format(
+            python=sys.executable, safe=SAFE_PLURAL.pattern, plural=plural
+        ),
+        "python": PYTHON_SHIM.format(python=sys.executable),
+        "python3": PYTHON_SHIM.format(python=sys.executable),
+        **{tool: f"#!/bin/sh\necho '(docs check: not run: {tool})'\n" for tool in SKIPPED_TOOLS},
+    }
+    for name, text in scripts.items():
+        (shims / name).write_text(text, encoding="utf-8")
+        (shims / name).chmod(0o755)
+    return shims
+
+
+def _root(directory: Path) -> Path:
+    for candidate in (directory, *directory.parents):
+        if (candidate / "project.yaml").is_file():
+            return candidate
+    return directory
+
+
+def _run_shell(block: Block, cwd: Path, shims: Path) -> tuple[Path, str | None]:
+    """Run a walkthrough's shell block as written, from ``cwd``.
+
+    Returns:
+        The folder the block ends in, and what went wrong, if anything.
+    """
+    where = cwd.parent / ".cwd"
+    script = f"set -e\ncd {shlex.quote(str(cwd))}\n{block.body}\npwd > {shlex.quote(str(where))}\n"
+    env = {key: value for key, value in os.environ.items() if not key.startswith("PLURAL_")}
+    env["PLURAL_CONFIG_HOME"] = str(cwd.parent / "config")
+    env["PATH"] = f"{shims}{os.pathsep}{env.get('PATH', '')}"
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=False,
+    )
+    if result.returncode:
+        output = (result.stderr or result.stdout).strip().splitlines()[-3:]
+        return cwd, "the block failed: " + " / ".join(output)
+    return Path(where.read_text(encoding="utf-8").strip()), None
+
+
 def _project(name: str | None, scratch: Path) -> Path:
     target = scratch / "project"
+    if name == WALKTHROUGH:
+        target.mkdir()
+        return target
     if name is None:
         target.mkdir()
         (target / "project.yaml").write_text("schema_version: 1\nname: docs\n", encoding="utf-8")
@@ -349,7 +432,7 @@ def _check_plural_command(tokens: list[str], root: Any) -> str | None:
                 position += 1
             if value is None:
                 return f"`{' '.join(path)} {name}` needs a value"
-            choices_allowed = getattr(param.type, "choices", None)
+            choices_allowed = _choices(param)
             if choices_allowed and value not in choices_allowed and "<" not in value:
                 choices = ", ".join(map(str, choices_allowed))
                 return f"`{' '.join(path)} {name} {value}`: choose one of {choices}"
@@ -358,6 +441,18 @@ def _check_plural_command(tokens: list[str], root: Any) -> str | None:
     allowed = sum(param.nargs if param.nargs > 0 else 10_000 for param in arguments)
     if len(positional) > allowed:
         return f"`{' '.join(path)}` takes at most {allowed} arguments, got {positional}"
+    return None
+
+
+def _choices(param: Any) -> list[Any] | None:
+    kind = getattr(param, "type", None)
+    if kind is not None:
+        return getattr(kind, "choices", None)
+    annotation = getattr(getattr(param, "type_descriptor", None), "annotation", None)
+    if isinstance(annotation, type) and issubclass(annotation, enum.Enum):
+        return [member.value for member in annotation]
+    if typing.get_origin(annotation) is typing.Literal:
+        return list(typing.get_args(annotation))
     return None
 
 
@@ -375,7 +470,7 @@ def _check_install(tokens: list[str]) -> str | None:
     return None
 
 
-def _check_bash(block: Block, project: Path, root: Any) -> list[str]:
+def _check_bash(block: Block, project: Path, root: Any, *, run: bool) -> list[str]:
     failures = []
     for command in _commands(block.body):
         try:
@@ -385,7 +480,8 @@ def _check_bash(block: Block, project: Path, root: Any) -> list[str]:
             continue
         if tokens[:1] == ["plural"]:
             problem = _check_plural_command(tokens, root)
-            if problem is None and RUNNABLE.search(command) and not UNRUNNABLE.search(command):
+            runnable = RUNNABLE.search(command) and not UNRUNNABLE.search(command)
+            if problem is None and run and runnable:
                 problem = _run_cli(tokens, project)
         elif tokens[:2] in (["uv", "add"], ["pip", "install"]) or tokens[:3] == [
             "uv",
@@ -428,11 +524,20 @@ def check_page(page: Page, root: Any) -> tuple[list[str], list[str]]:
     failures: list[str] = []
     skipped: list[str] = []
     with tempfile.TemporaryDirectory(prefix="plural-docs-") as scratch:
-        project = _project(page.project, Path(scratch))
+        walkthrough = page.project == WALKTHROUGH
+        cwd = _project(page.project, Path(scratch))
+        shims = _shims(Path(scratch)) if walkthrough else None
         runnable: list[Block] = []
         for block in page.blocks:
             problem: str | None = None
-            if block.language in ("yaml", "yml"):
+            project = _root(cwd) if walkthrough else cwd
+            if block.language in ("yaml", "yml") and block.reason is not None:
+                try:
+                    yaml.safe_load(block.body)
+                except yaml.YAMLError as exc:
+                    problem = f"invalid YAML ({exc})"
+                skipped.append(f"{block.where}: {block.reason}")
+            elif block.language in ("yaml", "yml"):
                 problem = _validate_yaml(block, project)
             elif block.language == "python":
                 problem = _check_python(block, project)
@@ -452,10 +557,20 @@ def check_page(page: Page, root: Any) -> tuple[list[str], list[str]]:
                 except tomllib.TOMLDecodeError as exc:
                     problem = f"invalid TOML ({exc})"
             elif block.language in ("bash", "sh", "shell", "console"):
-                failures.extend(_check_bash(block, project, root))
+                if block.reason is not None:
+                    failures.extend(_check_bash(block, project, root, run=False))
+                    skipped.append(f"{block.where}: {block.reason}")
+                elif shims is None:
+                    failures.extend(_check_bash(block, project, root, run=True))
+                else:
+                    failures.extend(_check_bash(block, project, root, run=False))
+                    if PLACEHOLDER.search(block.body):
+                        skipped.append(f"{block.where}: it has placeholders")
+                    else:
+                        cwd, problem = _run_shell(block, cwd, shims)
             if problem:
                 failures.append(f"{block.where}: {problem}")
-        failures.extend(_run_python(runnable, project))
+        failures.extend(_run_python(runnable, _root(cwd) if walkthrough else cwd))
     return failures, skipped
 
 
@@ -494,7 +609,7 @@ def main(argv: list[str] | None = None) -> int:
     version = metadata("plural")["Version"]
     print(
         f"{blocks} examples on {len(names)} pages against plural {version}: "
-        f"{len(failures)} failures, {len(skipped)} Python blocks not run."
+        f"{len(failures)} failures, {len(skipped)} blocks not run."
     )
     return 1 if failures else 0
 

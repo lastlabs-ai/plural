@@ -92,8 +92,14 @@ at the top of the page, after the frontmatter. Use a project from `examples/`, o
 <!-- examples: quoting -->
 ```
 
-A page without this line runs in an empty project. Follow these rules for each kind of
-example:
+A page without this line runs in an empty project. A page that builds its project from
+nothing, such as the Quickstart, says `<!-- examples: walkthrough -->`. Then its shell
+blocks run as written, in one scratch folder, and `cd` carries over between blocks.
+Commands that need an account, a model, or the network print a note instead of
+running. These include `plural auth login`, `plural run` without `--dry-run`, `pip`,
+`uv`, and `npx`.
+
+Follow these rules for each kind of example:
 
 - **YAML:** Put the file's path on the first line, such as
   `# tasks/quote-001/task.yaml`. Plural loads and validates the resource. For part of a
@@ -105,6 +111,7 @@ example:
 - **Commands:** Every `plural` command must use real commands and options. In the
   page's project, `validate`, `show`, and `list` on a resource run, and so does
   `plural run` with `--dry-run`. Write placeholders in capitals, such as `TRIAL_ID`.
+  A walkthrough block with a placeholder like `<job-id>` is only parsed.
 - **Output:** Put output in a `text` block. The test doesn't run it.
 
 A Python block that calls a model or the hosted platform can't run in CI. Put this line
@@ -114,8 +121,9 @@ before it, with the reason:
 <!-- example: not run, calls a model -->
 ```
 
-The test still compiles the block and checks its imports, and lists it as not run.
-Keep these blocks few.
+The line works before a YAML or shell block too. The test still parses a block that
+isn't run: it compiles Python and checks its imports, loads YAML, and checks every
+`plural` command. It lists the block as not run. Keep these blocks few.
 
 Make each example complete. Don't put `...` in code that a reader would copy. Use the
 names in the page's project, such as `quote-bot` or `quote-001`. Use small, cheap
