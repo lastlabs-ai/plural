@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-09
+
 ### Added
 
 - `plural job report` reports pass^k for each Agent: the share of Tasks where every attempt reached the success threshold, with a failed attempt counting as a miss. When the Benchmark has `categories`, it also reports pass^k for each category, so you can see which kinds of Task an Agent handles reliably.
@@ -1210,7 +1212,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/lastlabs-ai/plural/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/lastlabs-ai/plural/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/lastlabs-ai/plural/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/lastlabs-ai/plural/compare/v0.35.0...v0.36.0
