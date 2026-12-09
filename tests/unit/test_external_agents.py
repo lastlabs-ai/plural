@@ -157,6 +157,26 @@ def _task(root: Path, *, max_seconds: float = 20, info: dict[str, Any] | None = 
     )
 
 
+def _answer_task(*, max_seconds: float) -> Task:
+    """A Task with no Apps, so nothing but the agent spends its time."""
+
+    def answered(episode: Any) -> VerifierOutput:
+        return VerifierOutput(checks={"answered": episode.answer is not None})
+
+    return Task(
+        name="answer",
+        instructions="Reply with the number of doors on A-201.",
+        environment=Environment(
+            name="answers", runtime=Runtime.local(), limits={"max_seconds": max_seconds}
+        ),
+        verifiers=[
+            CodeVerifier(
+                name="answered", run=answered, checks=(Check(name="answered", pass_fail=True),)
+            )
+        ],
+    )
+
+
 def _count_doors(episode: Episode) -> None:
     drawing = episode.read("task-resources/A-201.pdf")
     doors = int(drawing.split(b"doors=")[1])
@@ -365,12 +385,12 @@ def test_an_agent_that_refuses_or_never_finishes_fails_the_trial(
 
     refused = Job(_task(tmp_path), agents=[_agent(service)]).run().trials[0]
     _Service.status = 202
-    silent = Job(_task(tmp_path, max_seconds=3), agents=[_agent(service)]).run().trials[0]
+    silent = Job(_answer_task(max_seconds=3), agents=[_agent(service)]).run().trials[0]
 
-    assert refused.status == "failed"
+    assert refused.status == "failed", refused.error_message
     assert "refused the episode with HTTP 503" in (refused.error_message or "")
-    assert silent.status == "failed"
-    assert silent.stop_reason == "harness_timeout"
+    assert silent.status == "failed", silent.error_message
+    assert silent.stop_reason == "harness_timeout", silent.error_message
 
 
 def test_a_wrong_signing_key_is_refused_by_the_agent(
