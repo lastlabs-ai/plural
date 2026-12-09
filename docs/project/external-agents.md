@@ -156,8 +156,36 @@ async def plural(request: Request, background: BackgroundTasks) -> Response:
   [`episode.answer`](verifiers.md#check-the-final-answer).
 
 An agent that speaks MCP can use the server at `episode.start.urls.mcp` instead, with
-the same token. With `--record`, `episode.start.gateway` carries a gateway URL and a
-key for this episode only.
+the same token.
+
+## Make it Verified
+
+An External Agent's isolation is `external`: it runs as its own service, so the
+answer key, the State and the Verifiers never leave Plural's side. Its Trial is
+Verified when its model calls also go through Plural's gateway, and pluralintel.com
+attests the record. A recorded run sends each episode the gateway's URL and a key for
+that Trial alone, as `episode.gateway`. `episode.gateway.env()` gives them as
+`PLURAL_GATEWAY_URL` and `PLURAL_GATEWAY_KEY`:
+
+```python
+from openai import OpenAI
+
+
+def work(episode, run):
+    gateway = episode.gateway
+    client = OpenAI(base_url=gateway.url, api_key=gateway.key)
+    reply = client.chat.completions.create(
+        model="openai/gpt-5.6-luna",
+        messages=[{"role": "user", "content": episode.task.instructions}],
+    )
+    return reply.choices[0].message.content
+```
+
+The key calls chat completions only. It lasts as long as the Trial, at most 48 hours,
+and is revoked when the Trial ends. A run that isn't recorded sends no key, so
+`episode.gateway` is `None`. A Trial whose agent called its provider directly shows
+"Not verified: model calls went directly to your provider (route them through Plural's
+gateway to verify)".
 
 ## Run it
 
@@ -208,5 +236,6 @@ Benchmark results.
 - The Apps, their State, the Verifiers, secrets, and the answer key (`expected`) stay
   in the Runtime your Job owns. A Task whose `info` has a key such as `expected` or
   `score` is refused, since `info` is sent to the agent.
-- A recorded run gives the agent a gateway key for that execution alone, revoked when
-  it finishes; without `--record`, it gets none.
+- A recorded run gives the agent a gateway key for that Trial alone. It calls chat
+  completions only, lasts at most 48 hours, and is revoked when the Trial ends. A run
+  that isn't recorded gets none.

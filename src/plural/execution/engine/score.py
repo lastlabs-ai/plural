@@ -65,6 +65,7 @@ from plural.sandbox import (
 )
 from plural.tasks import TaskDefinition
 from plural.trust import (
+    AWAITING,
     FALLBACK_PLACEMENT,
     ConformanceStatus,
     TrustFacts,
@@ -93,11 +94,15 @@ def _integrity(
     )
 
 
-def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels | None:
+def _trust(
+    self: TrialRunner, provider: str, attempt: _Attempt, metered: GatewayUsage | None
+) -> TrustLabels | None:
     """The Trial's labels from what the engine observed.
 
     None when no episode started: before a sandbox, or before the App host. An
     External Agent with no Apps has no App host, so its episode starts without one.
+    An External Agent calls models itself, so the gateway has its calls only
+    when it logged some on the Trial's key.
     """
     handle, requirements = attempt.sandbox, attempt.sandbox_requirements
     if handle is None or requirements is None:
@@ -117,6 +122,9 @@ def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels |
         and not self._job_environ.get("PLURAL_API_KEY")
     ):
         own = "key"
+    gateway_log = self._gateway_key is not None
+    if agent.external is not None:
+        gateway_log = gateway_log and metered is not None and metered.calls > 0
     return trust_labels(
         TrustFacts(
             provider=provider,
@@ -128,7 +136,7 @@ def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels |
             conformance=cast(ConformanceStatus, status),
             conformance_failures=failures,
             host_report_signed=attempt.host_signed,
-            gateway_log=self._gateway_key is not None,
+            gateway_log=gateway_log,
             own_endpoint=agent.endpoint is not None,
             external=agent.external is not None,
             custom_harness=agent.harness_package is not None
@@ -137,7 +145,8 @@ def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels |
             and self.task.environment.runtime.placement.get(FALLBACK_PLACEMENT) == "docker",
             own_credentials=own,
             model_vendor=self.spec.model.catalog_model_id.partition("/")[0] or None,
-        )
+        ),
+        record=(AWAITING,) if self._gateway_key is not None and not gateway_log else (),
     )
 
 
@@ -579,7 +588,7 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
         seat_isolation=attempt.seat_isolation,
         seed=attempt.seed,
         integrity=integrity,
-        trust=_trust(self, provider.sandbox_provider, attempt),
+        trust=_trust(self, provider.sandbox_provider, attempt, metered),
         model_identity=self.model_identity,
         metrics=metrics,
         metric_failures=metric_failures(host_report.metric_failures),
@@ -646,7 +655,7 @@ async def _failed(self: TrialRunner, attempt: _Attempt, exc: BaseException) -> T
         else (),
         seat_isolation=attempt.seat_isolation,
         seed=attempt.seed,
-        trust=_trust(self, provider.sandbox_provider, attempt),
+        trust=_trust(self, provider.sandbox_provider, attempt, metered),
         model_identity=self.model_identity,
         metrics=trial_metrics(
             self.task,

@@ -108,12 +108,12 @@ gives.
 
 | Fact | Values | Top value when |
 | --- | --- | --- |
-| Isolation | `sandbox`, `os_user`, `none` | `sandbox`: a provider that passed conformance ran the App host as its own OS user, with the network enforced. `os_user` keeps the separate users without the rest; `none` is the `local` Runtime, or an App host that shared the Agent's user |
-| Model calls | `plural_gateway`, `direct` | `plural_gateway`: every call went through Plural's gateway, on a key minted for the Trial, so Plural has its own copy. Your own keys or endpoint, a local model, an External Agent, an unrecorded run, or a custom Harness on an open network are `direct` |
+| Isolation | `sandbox`, `os_user`, `external`, `none` | `sandbox`: a provider that passed conformance ran the App host as its own OS user, with the network enforced. `os_user` keeps the separate users without the rest. `external` is an External Agent, which runs as its own service, so the answer key, the State and the Verifiers never leave Plural's side. `none` is the `local` Runtime, or an App host that shared the Agent's user |
+| Model calls | `plural_gateway`, `direct` | `plural_gateway`: every call went through Plural's gateway, on a key minted for the Trial, so Plural has its own copy. Your own keys or endpoint, a local model, an External Agent that calls its provider itself, an unrecorded run, or a custom Harness on an open network are `direct` |
 | Record | `attested`, `unattested`, `unreported` | `attested`: pluralintel.com registered the Trial when its Job started, matched its model calls call for call against the gateway's hash-chained log, and re-ran its code Verifiers in a sandbox with no network and no secrets, with the Plural version the Trial ran, and got the same result. A planned Trial that never reported is `unreported`, counted on its Job |
 
-A Trial is Verified when it is `sandbox` or `os_user`, `plural_gateway`, and
-`attested`. The hosted checks run once the Job finishes, and until then the Trial
+A Trial is Verified when it is `sandbox`, `os_user` or `external`, `plural_gateway`,
+and `attested`. The hosted checks run once the Job finishes, and until then the Trial
 says "waiting for Plural's checks". A whole Job is re-scored in one sandbox, each Trial
 with its own Plural release, which pluralintel.com fetches from PyPI and checks against
 PyPI's digest. A release it can't install, such as a development build, or a server

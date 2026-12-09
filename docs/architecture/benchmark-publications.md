@@ -71,7 +71,7 @@ recorded (`trials.usage.models_used`).
 
 A result counts only Trials whose [three facts](../project/runtimes.md#verified)
 are all at their top value: isolation `sandbox`, model calls `plural_gateway`, and
-record `attested`. That is stricter than Verified, which also accepts `os_user`. A
+record `attested`. That is stricter than Verified, which also accepts `os_user` and `external`. A
 named Job with any other Trial can't be published, and the preview lists each such
 Trial with its reasons. Where the Job ran, on Plural or on
 the submitter's machine and recorded, doesn't matter; how it ran does.

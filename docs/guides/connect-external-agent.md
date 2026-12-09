@@ -193,8 +193,47 @@ It shows which kinds of Task the agent handles reliably. The report also lists e
 number with the Trials it came from. `plural trial show TRIAL_ID` gives one Trial's
 evidence, such as `answered 'billing', expected 'support'`.
 
-The run is not Verified, and an External Agent run never is. The agent runs as its
-own service and calls its models itself, so Plural sees only its answers.
+The run is Not verified yet. Step 8 shows how to make it Verified.
+
+## 8. Optional: make it Verified
+
+An External Agent's run is Verified when its model calls go through Plural's gateway.
+The agent already runs as its own service, so the answer key, the State and the
+Verifier never leave Plural's side.
+
+Sign in, and register the project with pluralintel.com. Then each run is recorded:
+
+```bash
+plural auth login
+plural init triage-project --push
+```
+
+In a recorded run, each episode carries the gateway's URL and a key for that Trial
+alone, as `episode.gateway`. Call your model through it:
+
+```python
+# service.py
+from openai import OpenAI
+from plural.external import serve
+
+
+def work(episode, run):
+    gateway = episode.gateway
+    client = OpenAI(base_url=gateway.url, api_key=gateway.key)
+    reply = client.chat.completions.create(
+        model="openai/gpt-5.6-luna",
+        messages=[{"role": "user", "content": episode.task.instructions}],
+    )
+    return reply.choices[0].message.content.strip().lower()
+
+
+app = serve.app(work)
+```
+
+Restart the service, and run the Benchmark again. When pluralintel.com has checked the
+run, `plural job show JOB_ID` shows Verified. If the agent calls its provider
+directly, the run shows "Not verified: model calls went directly to your provider
+(route them through Plural's gateway to verify)".
 
 ## Troubleshooting
 

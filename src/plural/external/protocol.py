@@ -214,10 +214,22 @@ class EpisodeURLs(_Model):
 
 
 class EpisodeGateway(_Model):
-    """A model gateway key that is valid for this episode only."""
+    """Plural's model gateway, with a key for this Trial alone.
+
+    The key calls chat completions only, and is revoked when the Trial ends.
+    Model calls made with it are logged on the Trial, so it can be Verified.
+    """
 
     url: str
     key: str
+
+    def env(self) -> dict[str, str]:
+        """The gateway as ``PLURAL_GATEWAY_URL`` and ``PLURAL_GATEWAY_KEY``.
+
+        Returns:
+            The two variables, for a framework or a subprocess that reads them.
+        """
+        return {"PLURAL_GATEWAY_URL": self.url, "PLURAL_GATEWAY_KEY": self.key}
 
 
 class EpisodeResume(_Model):

@@ -21,3 +21,7 @@ plural agent test support-bot
 plural run --benchmark triage --agent support-bot --attempts 3
 plural job report JOB_ID                           # pass^3 by category
 ```
+
+In a recorded run, the service asks a small model through Plural's gateway, with the
+key each episode carries (`episode.gateway`), so the run can be Verified. Unrecorded,
+it routes by keyword.
