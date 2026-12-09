@@ -46,7 +46,7 @@ jobs:
         run: |
           docker run --rm plural-sandbox:$TAG sh -c \
             'command -v sudo && command -v useradd && command -v git && command -v curl \
-             && python -c "import httpx, pydantic, typer, yaml"'
+             && python -c "import click, httpx, pydantic, typer, yaml"'
       - name: Check the pinned vendor CLIs
         if: matrix.target == 'vendor'
         run: |
