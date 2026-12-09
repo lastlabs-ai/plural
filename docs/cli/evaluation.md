@@ -924,9 +924,10 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ *    name      <str>  Environment name. [required]                                               │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --python          Start from a Python App class instead of a FastMCP server.                     │
-│ --bare            Create only the Environment, without the starter Task and Verifier.            │
-│ --help            Show this message and exit.                                                    │
+│ --python           Start from a Python App class instead of a FastMCP server.                    │
+│ --bare             Create only the Environment, without the starter Task and Verifier.           │
+│ --no-apps          Create an Environment with no Apps, for an Agent that only answers.           │
+│ --help             Show this message and exit.                                                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

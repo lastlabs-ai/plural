@@ -187,7 +187,9 @@ plural job report job_7e9fb7741358c5191bc0e413 --compare job_31c0... --findings
 A report has four sections:
 
 1. **How the Agent performs**: pass rate, success rate, mean score, and every metric,
-   each with its 95% interval, on dev and held-out Tasks.
+   each with its 95% interval, on dev and held-out Tasks. pass^k is the share of
+   Tasks where all *k* attempts reached the success threshold. When the Benchmark
+   has `categories`, pass^k is also given for each category.
 2. **Why it fails**: the breakdown by cause, and with `--findings`, each Finding.
 3. **What changed**: with `--compare`, a paired comparison of pass rate and success
    rate on the Tasks both Jobs ran, for dev and held-out Tasks separately, each with a

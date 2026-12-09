@@ -6,6 +6,13 @@ tasks:
   - duplicate-charge
   - lost-parcel
   - password-reset
+categories:
+  - id: billing
+    name: Billing
+    tasks: [duplicate-charge]
+  - id: accounts
+    name: Accounts and orders
+    tasks: [lost-parcel, password-reset]
 scoring:
   metric: Success rate
   description: Share of tickets sent to the right team.

@@ -1,70 +1,64 @@
 ---
 route: /docs/guides/connect-external-agent
-title: Connect an External Agent
+title: Bring your own agent
 order: 23
-description: Benchmark an agent you built with any framework and run yourself. Serve it to Plural, write Tasks with answer keys in an Environment with no Apps, and run a Benchmark against it.
+description: Score an agent that runs as your own service on a Benchmark of your Tasks, and read how reliably it answers each category.
 audience: all
 nav: true
 nav_group: Start
-outcome: An agent running as your own service is scored on a Benchmark of your Tasks, with what Plural observed and what the agent reported side by side on each Trial.
+outcome: Your agent, still running as your own service, is scored on a Benchmark of your Tasks, and plural job report shows pass^k for each category of Task.
 ---
-# Connect an External Agent
+# Bring your own agent
 
-This guide benchmarks an agent you already run, built with any framework, without
-moving it: the agent stays a web service, Plural sends it one signed request per episode, and Verifiers score its
-answers against answer keys it never sees.
+Use this page to score an agent that you already run as a web service. The agent can
+use any framework, and it stays where it is. For each episode, Plural sends the agent
+one signed request. A Verifier then compares the agent's answer with an answer key
+that the agent never sees.
 
-The example is `support-bot`, which reads a ticket and replies with the team that
-should handle it, the same triage as [Your first project](../tutorials/support-queue.md).
-Its Environment has no Apps, so each Task is scored on the answer alone. The finished
-project is
-[`examples/bring-your-own-agent`](https://github.com/lastlabs-ai/plural/tree/main/examples/bring-your-own-agent),
-with a keyword stand-in for your agent in `service/`. For agents that act on real
-systems, see
-[External Agents](../project/external-agents.md#a-worked-example-counting-doors-on-a-drawing).
+The example agent is `support-bot`. It reads a support ticket and replies with the team
+that handles it. The finished project is
+[`examples/bring-your-own-agent`](https://github.com/lastlabs-ai/plural/tree/main/examples/bring-your-own-agent).
 
-There are two sides, often owned by different people: the agent's service, and the
-project that holds the Tasks, answer keys, Verifier, and Benchmark.
+There are two sides. The agent's side is your service. The project's side holds the
+Tasks, the answer keys, the Verifier, and the Benchmark.
 
-## 1. Serve the agent
-
-On the agent's side, install the package and generate its config:
+## 1. Install Plural and create a project
 
 ```bash
-pip install "plural[external]"
-plural agent init support-bot --config --model support-bot/v1 \
-  --external http://localhost:8765/plural
+pip install "plural[external]" uvicorn
+plural init triage-project
 ```
 
-`plural-agent.yaml` holds the agent's name, version, model label, URL, and tracing
-settings; with `production: false` under `tracing`, the service needs no Plural API
-key. See [Trace an External Agent](../project/external-tracing.md).
+## 2. Serve the agent
 
-Wrap the agent in the episode endpoint. Whatever `work` returns is its answer:
+Do this step in a separate folder, on the agent's side. Write the agent's config:
+
+```bash
+plural agent init support-bot --config --external http://localhost:8765/plural
+```
+
+Wrap the agent in the episode endpoint. Whatever `work` returns is the answer. This
+stand-in routes by keyword. Replace the body of `work` with a call to your agent:
 
 ```python
 # service.py
 from plural.external import serve
-from plural.external.langchain import PluralCallbackHandler
-
-from support_bot import graph
 
 
 def work(episode, run):
-    state = graph.invoke(
-        {"messages": [("user", episode.task.instructions)]},
-        config={"callbacks": [PluralCallbackHandler()]},
-    )
-    return state["messages"][-1].content
+    ticket = episode.task.instructions.lower()
+    if "charged" in ticket:
+        return "billing"
+    if "parcel" in ticket:
+        return "shipping"
+    return "support"
 
 
 app = serve.app(work)
 ```
 
-The callback handler records the agent's own trace; use the
-[adapter for your framework](../project/external-tracing.md#3-trace-the-agent), or
-none. Make a signing key and start the service with it; the endpoint refuses any
-request not signed with this key:
+Make a signing key, and start the service with it. The service refuses any request
+that is not signed with this key.
 
 ```bash
 plural agent key
@@ -72,9 +66,10 @@ export PLURAL_SIGNING_KEY=whsec_...
 uvicorn service:app --port 8765
 ```
 
-## 2. Add the Agent to the project
+## 3. Add the Agent to the project
 
-On the project's side, create the Agent from the service's URL, with the same key:
+Do the remaining steps in `triage-project`. Create the Agent from the service's URL,
+and give it the same key:
 
 ```bash
 plural agent init support-bot --external http://localhost:8765/plural
@@ -86,42 +81,32 @@ plural agent test support-bot
 ✓ support-bot answered the signed ping with 200 in 0.03s over plain http.
 ```
 
-`agent.yaml` names the secret holding the key, never the key; `plural secret set
-SUPPORT_BOT_SIGNING_KEY` keeps it out of your shell. Bump
-`external.version` with each release of the service. If the owner already
-[registered the agent](../project/external-tracing.md#2-register-the-agent) in a hosted
-project, run `plural agent pull support-bot` instead.
+## 4. Make an Environment and a Verifier
 
-## 3. Make an Environment with no Apps
-
-The Environment needs only a Runtime and limits. `environments/answers/environment.yaml`:
-
-```yaml
-name: answers
-description: The agent replies with its answer. There are no Apps to act on.
-readme: README.md
-runtime:
-  provider: local
-limits:
-  max_seconds: 120
-```
-
-Write a `README.md` saying what the agent is asked to do, and check both with
-`plural env validate answers`.
-
-## 4. Score the answer
-
-A Verifier compares the agent's answer, `episode.answer`, with the Task's answer key,
-`episode.expected`:
+The agent only answers, so its Environment has no Apps:
 
 ```bash
+plural env init answers --no-apps
 plural verifier init right-team --type code
 ```
 
-Rename the starter check in `verifiers/right-team/verifier.yaml` to `right_team`, then:
+Replace `verifiers/right-team/verifier.yaml` with one check:
+
+```yaml
+name: right-team
+type: code
+run: verify.py
+checks:
+  - name: right_team
+    pass_fail: true
+    gate: true
+    description: The agent named the team in the answer key.
+```
+
+Replace `verifiers/right-team/verify.py`. It reads the answer as `episode.answer` and
+the answer key as `episode.expected`:
 
 ```python
-# verifiers/right-team/verify.py
 from plural import Episode, VerifierOutput
 
 
@@ -133,33 +118,27 @@ def check(episode: Episode) -> VerifierOutput:
     )
 ```
 
-For answers that can be right in more than one way, use a
-[judge Verifier](../project/verifiers.md#what-a-judge-sees) whose check sets
-`uses_expected: true`, so that check is shown the answer key as the reference.
-
 ## 5. Write the Tasks
 
 ```bash
 plural task init duplicate-charge --environment answers --verifier right-team
 ```
 
-Put the question in `tasks/duplicate-charge/instruction.md`:
+Write the ticket in `tasks/duplicate-charge/instruction.md`:
 
 ```text
 A customer was charged twice for invoice INV-102. Reply with the team that should
 handle it: billing, shipping, or support.
 ```
 
-Add the answer key to `tasks/duplicate-charge/task.yaml`:
+In `tasks/duplicate-charge/task.yaml`, set the answer key:
 
 ```yaml
 expected: billing
 ```
 
-`expected` is never sent to the agent. `info` and `metadata` are, so a Job with an
-External Agent refuses a Task whose `info` has a key such as `expected` or `score`.
-
-Write the other two as copies of `duplicate-charge`, one line of `cases.jsonl` each:
+Plural never sends `expected` to the agent. Add two more Tasks as copies of this one.
+Put one Task on each line of `cases.jsonl`:
 
 ```json
 {"name": "lost-parcel", "instructions": "A customer says their parcel never arrived. Reply with the team that should handle it: billing, shipping, or support.", "expected": "shipping"}
@@ -170,39 +149,70 @@ Write the other two as copies of `duplicate-charge`, one line of `cases.jsonl` e
 plural task cases duplicate-charge cases.jsonl
 ```
 
-## 6. Make a Benchmark
+## 6. Make a Benchmark with categories
 
 ```bash
 plural benchmark init triage
 plural benchmark add duplicate-charge lost-parcel password-reset --benchmark triage
 ```
 
-Fill in its purpose and scoring in `benchmark.yaml`; see
-[Benchmarks](../project/benchmarks.md).
+In `benchmarks/triage/benchmark.yaml`, fill in `description`, `purpose`, and
+`scoring.description`. Then group the Tasks into categories:
 
-## 7. Run it
-
-```bash
-plural run --benchmark triage --agent support-bot
+```yaml
+categories:
+  - id: billing
+    name: Billing
+    tasks: [duplicate-charge]
+  - id: accounts
+    name: Accounts and orders
+    tasks: [lost-parcel, password-reset]
 ```
 
-`plural trial show` gives each Trial's evidence, such as
-`answered 'billing', expected 'support'`. With `--record`, each Trial page in the
-hosted project shows **Observed by Plural** beside the **Agent's own trace**, and where
-they disagree. The Job serves episodes on `127.0.0.1`; for a service on another
-machine, see [Run it](../project/external-agents.md#run-it).
+Replace the `PLURAL-TODO` in `benchmarks/triage/README.md`. Then check the Benchmark
+with `plural benchmark validate triage`.
+
+## 7. Run it and read the report
+
+Run each Task three times:
+
+```bash
+plural run --benchmark triage --agent support-bot --attempts 3
+plural job report JOB_ID
+```
+
+```text
+- pass^3: 100% (3 of 3 Tasks)
+- pass^3 by category:
+  - Billing: 100% (1 of 1 Task)
+  - Accounts and orders: 100% (2 of 2 Tasks)
+```
+
+pass^3 is the share of Tasks where all three attempts reached the success threshold.
+It shows which kinds of Task the agent handles reliably. The report also lists every
+number with the Trials it came from. `plural trial show TRIAL_ID` gives one Trial's
+evidence, such as `answered 'billing', expected 'support'`.
+
+The run is not Verified, and an External Agent run never is. The agent runs as its
+own service and calls its models itself, so Plural sees only its answers.
 
 ## Troubleshooting
 
 | Message | What to do |
 | --- | --- |
-| `Could not reach the external Agent` | Start the service at `external.url`, reachable from the Job. |
-| `refused the episode with HTTP 401` | The two sides have different signing keys. |
-| `The Task's info has 'expected'` | Move the answer from `info` to the Task's `expected`. |
+| `Could not reach the external Agent` | Start the service at `external.url`. |
+| `refused the episode with HTTP 401` | Give both sides the same signing key. |
+| `The Task's info has 'expected'` | Move the answer from `info` to `expected`. |
 | `did not finish within max_seconds` | Raise `limits.max_seconds`, or make `work` return sooner. |
-| A score of 0 with `answered ''` | `work` returned nothing. Return the answer, or call `run.finish(answer)`. |
+| A score of 0 with `answered ''` | Return the answer from `work`. |
 
-## Next
+## Where to go next
 
-For long episodes, follow [Vending machine for a year](../tutorials/vending-sim.md);
-for several Agents in one episode, [Negotiation](../tutorials/negotiation.md).
+- [Start from traces](../start/from-traces.md): turn your agent's real conversations
+  into Tasks.
+- [Hold Tasks out](../project/benchmarks.md#hold-tasks-out): keep Tasks back to
+  confirm a fix.
+- [Find out why an Agent fails](../running/inspector.md): inspect the failed Trials.
+- [External Agents](../project/external-agents.md) and
+  [Trace an External Agent](../project/external-tracing.md): agents that act on Apps,
+  services on another machine, and the agent's own trace.

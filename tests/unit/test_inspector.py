@@ -662,6 +662,8 @@ def test_the_report_computes_every_number_with_its_trials(failed_job: dict[str, 
     assert facts[row.pass_rate or ""].display == "50% (1 of 2)"
     assert facts[row.success_rate or ""].display == "50% (1 of 2)"
     assert set(facts[row.success_rate or ""].trial_ids) == set(failed_job["trials"].values())
+    assert row.k == 1 and facts[row.pass_k or ""].display == "50% (1 of 2 Tasks)"
+    assert row.categories == {}
     assert report.failures and report.failures.findings[0].cause == "instructions"
     assert report.changes is not None
     dev = report.changes.splits["dev"]

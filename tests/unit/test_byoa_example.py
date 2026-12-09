@@ -1,4 +1,9 @@
-"""The bring-your-own-agent example: its service answers a Benchmark run by the CLI."""
+"""The bring-your-own-agent example, end to end through the CLI.
+
+`plural agent init --external` points an Agent at the running service, `plural
+run` scores it on the Benchmark, and `plural job report` reports pass^k by Task
+category.
+"""
 
 from __future__ import annotations
 
@@ -42,33 +47,47 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
         time.sleep(0.05)
-    agent = project / "agents/support-bot/agent.yaml"
-    manifest = yaml.safe_load(agent.read_text())
-    manifest["external"]["url"] = f"http://127.0.0.1:{port}/plural"
-    agent.write_text(yaml.safe_dump(manifest, sort_keys=False))
+    shutil.rmtree(project / "agents/support-bot")
+    project.joinpath(".port").write_text(str(port))
     try:
         yield project
     finally:
         server.should_exit = True
 
 
-def test_the_served_agent_is_scored_against_answer_keys_it_never_sees(project: Path) -> None:
+def test_the_served_agent_is_scored_and_reported(project: Path) -> None:
     env = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("PLURAL_", "OPENAI_", "ANTHROPIC_"))
     }
     env.update(PLURAL_CONFIG_HOME=str(project.parent / "config"), SUPPORT_BOT_SIGNING_KEY=KEY)
-    run = subprocess.run(
-        [str(CLI), "run", "-b", "triage", "-a", "support-bot", "--yes", "--json"],
-        cwd=project,
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
+
+    def plural(*args: str) -> str:
+        done = subprocess.run(
+            [str(CLI), *args], cwd=project, env=env, text=True, capture_output=True, check=False
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    url = f"http://127.0.0.1:{project.joinpath('.port').read_text()}/plural"
+    plural("agent", "init", "support-bot", "--external", url)
+    manifest = yaml.safe_load((project / "agents/support-bot/agent.yaml").read_text())
+    assert manifest["external"]["signing_key"] == "SUPPORT_BOT_SIGNING_KEY"
+
+    job = json.loads(
+        plural("run", "-b", "triage", "-a", "support-bot", "--attempts", "2", "--yes", "--json")
     )
-    assert run.returncode == 0, run.stdout + run.stderr
-    job = json.loads(run.stdout)
     assert job["status"] == "succeeded"
-    scores = {trial["task"]: trial["score"] for trial in job["trials"]}
-    assert scores == {"duplicate-charge": 1.0, "lost-parcel": 1.0, "password-reset": 1.0}
+    scores = {(trial["task"], trial["score"]) for trial in job["trials"]}
+    assert scores == {("duplicate-charge", 1.0), ("lost-parcel", 1.0), ("password-reset", 1.0)}
+
+    report = json.loads(plural("job", "report", job["job_id"], "--json"))
+    facts = {fact["fact_id"]: fact["display"] for fact in report["facts"]}
+    (row,) = report["performance"]
+    assert row["k"] == 2
+    assert facts[row["pass_k"]] == "100% (3 of 3 Tasks)"
+    assert {name: facts[fact] for name, fact in row["categories"].items()} == {
+        "Billing": "100% (1 of 1 Task)",
+        "Accounts and orders": "100% (2 of 2 Tasks)",
+    }
