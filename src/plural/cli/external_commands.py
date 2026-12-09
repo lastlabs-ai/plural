@@ -55,18 +55,20 @@ def write_config(
     path.write_text(text, encoding="utf-8")
     success(f"Wrote {path}.")
     config = AgentConfig.model_validate(yaml.safe_load(text))
-    steps = [
-        "Edit it: the capture section decides what leaves this service.",
-        "Export PLURAL_API_KEY, a key for the project the traces go to, or set "
-        "tracing.production to false to trace only Plural Jobs.",
-    ]
+    steps = []
     if url:
         steps += [
+            "Serve the agent: `app = plural.external.serve.app(work)`, where `work` "
+            "returns its answer.",
             "Make a signing key with `plural agent key`. Export it here as "
             f"PLURAL_SIGNING_KEY; the project that runs Jobs keeps it as "
             f"{config.agent.signing_key}.",
-            "`plural agent register`, then `plural agent check`.",
         ]
+    steps += [
+        "Edit the capture section: it decides what leaves this service.",
+        "To trace runs outside Plural Jobs too, set tracing.production to true and "
+        "export PLURAL_API_KEY; then `plural agent register` and `plural agent check`.",
+    ]
     typer.echo("Next:")
     for number, step in enumerate(steps, start=1):
         typer.echo(f"  {number}. {step}")

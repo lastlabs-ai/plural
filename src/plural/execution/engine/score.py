@@ -96,10 +96,13 @@ def _integrity(
 def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels | None:
     """The Trial's labels from what the engine observed.
 
-    None when no episode started: before a sandbox, or before the App host.
+    None when no episode started: before a sandbox, or before the App host. An
+    External Agent with no Apps has no App host, so its episode starts without one.
     """
     handle, requirements = attempt.sandbox, attempt.sandbox_requirements
-    if handle is None or requirements is None or attempt.app_isolation is None:
+    if handle is None or requirements is None:
+        return None
+    if attempt.app_isolation is None and self._hosted:
         return None
     status, failures = attempt.conformance
     binding = self.agent

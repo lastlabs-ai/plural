@@ -115,6 +115,8 @@ SANDBOXED = {
         ),
         ({"provider": "docker", "app_isolation": "none"}, "isolation", "none", "shared an OS user"),
         ({"provider": "daytona"}, "isolation", "none", "never started"),
+        ({"provider": "docker", "external": True}, "isolation", "none", "its own service"),
+        ({"provider": "docker", "external": True}, "record", "unattested", "to record it"),
         (
             {"provider": "docker", "app_isolation": "os_user"},
             "isolation",

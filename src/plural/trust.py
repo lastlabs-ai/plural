@@ -45,7 +45,8 @@ class TrustFacts(FrozenModel):
     Attributes:
         provider: Sandbox provider name, such as ``"daytona"``.
         app_isolation: ``"os_user"`` or ``"none"``; ``None`` when the App
-            host never started.
+            host never started, or never runs: an External Agent in an
+            Environment with no Apps.
         network: The network mode the sandbox was created with.
         image_identity: The image or snapshot the sandbox started from, as the
             provider reported it.
@@ -121,6 +122,10 @@ def _isolation(facts: TrustFacts) -> tuple[Isolation, list[str]]:
         shared.append(
             "the Agent shared an OS user with the Apps and Verifiers "
             "(remove isolation: best_effort to verify)"
+        )
+    elif facts.app_isolation is None and facts.external:
+        shared.append(
+            "an External Agent runs as its own service, so Plural can't see what it reads"
         )
     elif facts.app_isolation is None:
         shared.append("the Apps never started, so Plural couldn't check isolation")
@@ -221,9 +226,14 @@ def trust_labels(facts: TrustFacts, *, record: tuple[str, ...] = ()) -> TrustLab
     unattested = list(record)
     if facts.host_report_signed is False:
         unattested.append("the App host's report wasn't signed, so the results could be edited")
-    elif facts.host_report_signed is None:
+    elif facts.host_report_signed is None and not (facts.external and facts.app_isolation is None):
         unattested.append("the App host didn't finish its report")
-    if not unattested:
+    if not unattested and facts.external and not facts.gateway_log:
+        unattested.append(
+            "not recorded (run plural auth login in a project bound to pluralintel.com "
+            "to record it)"
+        )
+    elif not unattested:
         unattested.append(AWAITING if facts.gateway_log else NOT_RECORDED)
     return TrustLabels(
         isolation=isolation,

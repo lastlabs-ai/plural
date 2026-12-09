@@ -16,7 +16,7 @@ episode, and the service works the Task through the same actions any Agent gets.
 
 For framework adapters, see [Trace an External Agent](external-tracing.md). For an
 agent that only answers, on Tasks with answer keys and no Apps, see
-[Connect an External Agent](../guides/connect-external-agent.md).
+[Bring your own agent](../guides/connect-external-agent.md).
 
 ## How an episode runs
 

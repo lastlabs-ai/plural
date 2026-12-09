@@ -107,7 +107,7 @@ model. See [Harnesses](../project/harnesses.md).
 
 An agent that runs as its own service is an **External Agent**, with no Harness: the
 Job sends it each episode and runs its actions through the Apps. See
-[Connect an External Agent](../guides/connect-external-agent.md).
+[Bring your own agent](../guides/connect-external-agent.md).
 
 Model calls go through the Plural gateway and need a Plural API key, unless the Agent
 calls no model or its own OpenAI-compatible endpoint. See [Agents](../project/agents.md).
