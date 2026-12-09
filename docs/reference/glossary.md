@@ -215,4 +215,5 @@ meanings above.
 How some of these terms are implemented, for contributors and reviewers:
 [the evaluation contract](../architecture/evaluation-contract.md),
 [revision identity](../architecture/revision-identity.md), and
-[Benchmark publications](../architecture/benchmark-publications.md).
+[Benchmark publications](../architecture/benchmark-publications.md). The
+[documentation style](../STYLE.md) says how these pages use every term.

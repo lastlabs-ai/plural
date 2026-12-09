@@ -1,0 +1,174 @@
+# Rules for scripts/lint_docs.py. docs/STYLE.md explains each one.
+
+sentence:
+  target: 20 # a longer sentence is a warning
+  max: 25 # a longer sentence is an error
+
+# Pages in mkdocs.yml's nav that the lint skips. Their prose is generated from
+# docstrings and field descriptions, so it is fixed in the code, not here.
+skip:
+  - reference/api.md
+  - reference/fields.md
+
+# Words and phrases never to use, each with what to write instead.
+banned:
+  # Marketing and filler
+  simply: delete it
+  just: delete it, or write "only"
+  easily: delete it
+  easy: say what the reader does instead
+  obviously: delete it
+  clearly: delete it
+  of course: delete it
+  basically: delete it
+  actually: delete it
+  really: delete it
+  very: delete it, or use a more exact word
+  quite: delete it
+  seamless: say what works
+  seamlessly: say what works
+  powerful: say what it does
+  robust: say what it survives
+  leverage: write "use"
+  utilize: write "use"
+  effortless: delete it
+  magic: say what happens
+  best-in-class: delete it
+  cutting-edge: delete it
+  state-of-the-art: delete it
+  world-class: delete it
+  please: delete it
+  note that: delete it, and state the fact
+  it's worth noting: delete it, and state the fact
+  in order to: write "to"
+  # Idioms and phrasal verbs
+  out of the box: write "by default"
+  under the hood: write "inside" or say what happens
+  behind the scenes: say what happens
+  on the fly: write "while it runs"
+  a breeze: delete it
+  heavy lifting: say what it does
+  rule of thumb: write "as a rule"
+  at a glance: write "in one view"
+  in a nutshell: delete it
+  up and running: write "running"
+  spin up: write "start"
+  kick off: write "start"
+  boils down to: write "is"
+  # Latin abbreviations
+  e.g.: write "for example" or "such as"
+  i.e.: write "that is", or start a new sentence
+  etc.: list the items, or write "and others"
+  via: write "through" or "with"
+  vs.: write "against" or "or"
+  # References that break when a page is read alone
+  as mentioned: link to the section instead
+  as described above: link to the section instead
+  as shown above: link to the section instead
+  see above: link to the section instead
+  see below: link to the section instead
+
+# British spellings, with the American spelling to use.
+spelling:
+  behaviour: behavior
+  behaviours: behaviors
+  colour: color
+  favour: favor
+  honour: honor
+  labour: labor
+  organisation: organization
+  organisations: organizations
+  organise: organize
+  recognise: recognize
+  realise: realize
+  initialise: initialize
+  initialised: initialized
+  serialise: serialize
+  serialised: serialized
+  normalise: normalize
+  normalised: normalized
+  prioritise: prioritize
+  summarise: summarize
+  summarised: summarized
+  customise: customize
+  analyse: analyze
+  analysed: analyzed
+  catalogue: catalog
+  cancelled: canceled
+  cancelling: canceling
+  labelled: labeled
+  labelling: labeling
+  modelled: modeled
+  modelling: modeling
+  travelled: traveled
+  centre: center
+  defence: defense
+  licence: license
+  judgement: judgment
+  artefact: artifact
+  artefacts: artifacts
+  whilst: while
+  amongst: among
+  learnt: learned
+  grey: gray
+
+terms:
+  # Always capitalized. A lowercase "task" or "tasks" is an error.
+  capitalized:
+    - App
+    - Environment
+    - Runtime
+    - Harness
+    - Agent
+    - Task
+    - Verifier
+    - Benchmark
+    - Job
+    - Trial
+    - State
+    - Checkpoint
+    - Fork
+    - Finding
+    - Inspector
+    - Metric
+  # Always lowercase inside a sentence. "the Score" is an error.
+  lowercase:
+    - score
+    - reward
+    - gate
+    - episode
+    - check
+  # Other words for a glossary term, each with the term to use.
+  synonyms:
+    test case: Task
+    test cases: Tasks
+    eval: Job
+    evals: Jobs
+    eval run: Job
+    eval runs: Jobs
+    evaluation run: Job
+    evaluation runs: Jobs
+    rollout: Trial
+    rollouts: Trials
+    scorer: Verifier
+    scorers: Verifiers
+    grader: Verifier
+    graders: Verifiers
+    evaluator: Verifier
+    evaluators: Verifiers
+    test suite: Benchmark
+    sandbox provider: SandboxProvider
+  # Phrases where a term's word means something else, so the term rules skip it.
+  allowed:
+    - environment variable
+    - environment variables
+    - runtime dependency
+    - runtime dependencies
+    - runtime error
+    - CI job
+    - CI jobs
+    - cron job
+    - user agent
+    - multi-agent
+    - state machine
+    - fork point

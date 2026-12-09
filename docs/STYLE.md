@@ -1,0 +1,133 @@
+---
+route: /docs/STYLE
+title: Documentation style
+order: 1960
+description: The rules every Plural documentation page follows, and the lint that checks them in CI.
+audience: maintainers
+nav: false
+---
+
+# Documentation style
+
+People and AI coding tools both learn Plural from these docs. Every page follows the rules on
+this page. A lint checks most of them in CI:
+
+```bash
+uv run python scripts/lint_docs.py
+```
+
+The lint prints each problem with its page and line. The rules it applies are in
+`scripts/docs_lint.yml`. Reviewers check the rules that the lint can't check.
+
+## 1. Write simplified technical English
+
+Write in the spirit of ASD-STE100, in American English.
+
+- Keep sentences short. Aim for 20 words or fewer. The lint warns above 20 words and
+  fails above 25.
+- Use the active voice. Write "The Verifier scores the Trial", not "The Trial is
+  scored".
+- Give one instruction in each sentence.
+- Write each step as a command: "Run `plural run`", not "You can now run `plural run`".
+- Use American spelling: "behavior", "canceled", "labeled".
+- Don't use idioms, phrasal verbs, or marketing words. Write "start", not "spin up".
+  Write "by default", not "out of the box". Delete "simply", "just", "easily", and
+  "powerful".
+- Don't use Latin abbreviations. Write "for example", not "e.g.". Write "through",
+  not "via".
+- Use the present tense. Write "Plural records the Job", not "Plural will record the
+  Job".
+- Say "you" to the reader.
+
+## 2. Use one word for one thing
+
+Each word in the [glossary](reference/glossary.md) means exactly what the glossary
+says, on every page. Don't use another word for it, and don't use it for anything
+else.
+
+- **Capitalize the primitive names:** App, Environment, Runtime, Harness, Agent, Task,
+  Verifier, Benchmark, Job, and Trial. Also capitalize State, Checkpoint, Fork,
+  Finding, Inspector, and Metric. A lowercase "task" is an error.
+- **Keep these words lowercase:** score, reward, gate, episode, and check.
+- **Don't use synonyms.** Write "Task", not "test case". Write "Verifier", not
+  "grader" or "scorer". Write "Trial", not "rollout". `docs_lint.yml` lists every
+  banned synonym.
+- **Find another word for a general meaning.** If you mean a web app, write "website".
+  If you mean a customer's own service, write "service".
+- **Put literal values in code format.** Write commands, file names, fields, and
+  values such as `eval` or `grader` as code. The lint ignores code.
+- **Add new terms to the glossary first.** Every term the lint checks needs a
+  glossary entry.
+
+## 3. Put the short path first
+
+A reader can stop after the first screen and succeed. Build each page in this order:
+
+1. The H1, then one or two sentences that say what the page is for.
+2. The smallest example that works: a command, a YAML file, or a Python snippet.
+3. One or two sentences that say what the example did.
+4. The details, under clear headings, from the most common case to the rarest.
+
+Put details that most readers skip in a `:::details` block.
+
+## 4. Make every example run
+
+CI tests every command, YAML file, and Python snippet in the docs against the released
+version of Plural.
+
+- Make each example complete. Don't put `...` in code that a reader would copy.
+- Use real names from the example projects, such as `quote-bot` or `support-queue`.
+- Use small, cheap models, such as `openai/gpt-5.6-luna`.
+- Show the output when the reader must check it.
+
+## 5. Make every page stand on its own
+
+Agents often read one page without the others. People arrive from search.
+
+- Link to a term's page or glossary entry the first time a page uses it.
+- Don't write "as mentioned above" or "see below". Link to the section.
+- Don't assume the reader has read the previous page in the nav.
+
+## Format
+
+- Write headings in sentence case: "Fork a Trial", not "Fork A Trial".
+- Use a numbered list for steps that happen in order. Use bullets for everything else.
+- Use a table only for short facts. Put explanations in the text around it.
+- Keep the docs within about 51,000 words. Before you add a section, look for one to
+  shorten or remove.
+
+## Before and after
+
+This is the opening of "Checkpoints and forks" before the rewrite. It has sentences of
+31 and 25 words. Its example comes after two paragraphs.
+
+> A **Fork** continues a finished Trial from the moment after one of its steps. The
+> world is put back exactly as it stood (every App's State and random number
+> generators, the step and turn counters, and the Agent's workspace files) and an
+> Agent carries on. You can ask "if the Agent had known the rounding rule at step 4,
+> would it have quoted correctly?" without rerunning steps 1 to 4.
+>
+> A **Checkpoint** is that moment, everything needed to restart the Trial after step
+> *k*. Plural builds one from the Trial's record whenever you fork.
+
+This is the same opening after the rewrite. Its longest sentence has 15 words, and the
+command comes second.
+
+> A **Fork** is a new Trial that starts after one step of a finished Trial. Use Forks
+> to test a cause without running the earlier steps again.
+>
+> ```bash
+> plural trial fork trl_5adfefe943e4 --step 4 --agent quote-bot-v2 --attempts 3
+> ```
+>
+> This command starts three Trials of `quote-bot-v2` after step 4. It also starts three
+> control Trials of the original Agent from the same point.
+>
+> A **Checkpoint** holds everything that a Fork needs:
+>
+> - the State of each App, with its random number generators;
+> - the turn counter and the elapsed time;
+> - the files in the Agent's workspace;
+> - the Agent's context, such as its messages so far.
+>
+> Plural builds the Checkpoint from the Trial's record.

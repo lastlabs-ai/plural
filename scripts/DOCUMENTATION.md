@@ -23,11 +23,16 @@ Verify before synchronizing the site:
 
 ```bash
 python scripts/check_docs.py
+python scripts/lint_docs.py
 python scripts/generate_cli_reference.py --check
 python scripts/sync_docs_starter.py --check
 python scripts/check_docs_starter.py
 mkdocs build --strict
 ```
+
+Write every page to [`docs/STYLE.md`](../docs/STYLE.md). `scripts/lint_docs.py` checks
+sentence length, banned words, American spelling, and glossary terms; its rules are in
+`scripts/docs_lint.yml`.
 
 Keep each page's main path short and fold the rest into blocks a reader expands:
 
