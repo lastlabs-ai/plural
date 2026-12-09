@@ -63,7 +63,8 @@ def test_a_bare_environment_gets_plural_and_an_app_host_on_a_remote_runtime(
     # because the Environment is bare and its episode needs a host to sign it.
     assert not needs_plural(task, package)
     for external, hosted in ((None, True), (object(), False)):
-        runner = SimpleNamespace(task=task, agent=SimpleNamespace(external=external), environ={})
+        agent = SimpleNamespace(external=external, harness_config={})
+        runner = SimpleNamespace(task=task, agent=agent, environ={})
         runner._wants_host = lambda runner=runner: TrialRunner._wants_host(runner)
         remote = SimpleNamespace(name=provider)
         assert runner._wants_host() is hosted

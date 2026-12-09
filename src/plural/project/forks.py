@@ -43,11 +43,13 @@ from plural.project.layout import AGENT, TASK, ProjectError, ResourceRef
 from plural.project.manifests import ProjectBinding
 from plural.project.resources import Workspace
 from plural.project.runs import (
+    DEFAULT_HARNESS,
     RUN_RECORD,
     RunRecord,
     RunRequest,
     Tracking,
     _agent,
+    _agents,
     _execute,
     _load_local,
     _now,
@@ -565,15 +567,13 @@ def plan_fork(
     candidates: list[AgentBinding] = []
     refs: list[ResourceRef] = []
     for name in request.agents:
-        agent, agent_ref, harness_ref = _agent(workspace, RunRequest(agent=name))
-        candidates.append(AgentBinding(agent=agent._definition()))
-        refs += [ref for ref in (agent_ref, harness_ref) if ref is not None]
+        saved, agent_ref, _ = _agents(workspace, RunRequest(agent=name))
+        candidates.append(AgentBinding(agent=saved[0]._definition()))
+        refs += [ref for ref in (agent_ref,) if ref is not None]
     for model in request.models:
-        agent, agent_ref, harness_ref = _agent(
-            workspace, RunRequest(model=model, harness=request.harness)
-        )
+        agent, harness_ref = _agent(workspace, model, request.harness or DEFAULT_HARNESS)
         candidates.append(AgentBinding(agent=agent._definition()))
-        refs += [ref for ref in (agent_ref, harness_ref) if ref is not None]
+        refs += [ref for ref in (harness_ref,) if ref is not None]
     candidates.extend(request.candidates)
     change = (
         ForkChange(name=request.change, payload=request.payload)

@@ -182,7 +182,11 @@ folders:
 `plural.mcp.environment_resources()` and `plural.mcp.task_resources()` return the two
 folders, from a Python App or a [FastMCP server](../guides/connect-mcp-server.md); a
 custom Harness finds them under `PLURAL_RESOURCES_DIR`. Files are not added to the
-model's prompt: the Agent sees only what `reset` and the actions return. A custom
+model's prompt: the Agent sees only what `reset` and the actions return, unless its
+Harness attaches them with
+[`files: attach`](harnesses.md#show-the-model-files-and-images), which puts the
+Task's files in the first message. Then `plural task validate` warns about each file
+of a kind no model reads, since it won't reach the model. A custom
 Harness with filesystem access may read every staged file, so keep case-specific files
 out of the Environment.
 

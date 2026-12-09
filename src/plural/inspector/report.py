@@ -263,6 +263,70 @@ class TrustSection(FrozenModel):
     judges: dict[str, str] = Field(default_factory=dict)
 
 
+class GridCell(FrozenModel):
+    """One model with one Harness in a grid.
+
+    Attributes:
+        model: The model.
+        harness: The Harness, as the run named it.
+        agent: The Agent the pair ran as.
+        trials: How many Trials finished.
+        measure: The mean of what the Job ranks on.
+        cost: The Agent's mean cost per Trial.
+        turns: The mean model turns per Trial.
+    """
+
+    model: str
+    harness: str
+    agent: str
+    trials: FactId
+    measure: FactId | None = None
+    cost: FactId | None = None
+    turns: FactId | None = None
+
+
+class GridVerdict(FrozenModel):
+    """One cell against the first cell of its row or column, paired by Task.
+
+    Attributes:
+        within: The row's model, or the column's Harness.
+        candidate: The Harness, in a row, or the model, in a column, compared.
+        baseline: The row's first Harness, or the column's first model.
+        verdict: What the paired comparison concluded.
+        shared_tasks: How many Tasks both ran.
+        delta: The change, when there is one.
+        interval: Its 95% interval, when there is one.
+    """
+
+    within: str
+    candidate: str
+    baseline: str
+    verdict: str
+    shared_tasks: FactId
+    delta: FactId | None = None
+    interval: FactId | None = None
+
+
+class GridSection(FrozenModel):
+    """A ``plural run`` grid: every model with every Harness, on dev Tasks.
+
+    Attributes:
+        measure: What each cell's ``measure`` is: ``score`` or a metric.
+        models: The rows.
+        harnesses: The columns.
+        cells: Each pair's numbers.
+        rows: Per model, each Harness against the first.
+        columns: Per Harness, each model against the first.
+    """
+
+    measure: str
+    models: list[str]
+    harnesses: list[str]
+    cells: list[GridCell] = Field(default_factory=list)
+    rows: list[GridVerdict] = Field(default_factory=list)
+    columns: list[GridVerdict] = Field(default_factory=list)
+
+
 class JobReport(FrozenModel):
     """A Job's report: its sections, the facts they cite, and an optional summary.
 
@@ -272,6 +336,7 @@ class JobReport(FrozenModel):
         primary_metric: What the Benchmark ranks on: ``score`` or a metric's name.
         generated_at: When.
         performance: Per Agent: pass and success rates, score, every metric.
+        grid: For a run of several models or Harnesses, the grid.
         failures: The breakdown by cause and the Findings, when inspected.
         changes: The paired comparison, on dev and held-out Tasks.
         trust: Trust tiers, Task checks, and integrity findings.
@@ -285,6 +350,7 @@ class JobReport(FrozenModel):
     primary_metric: str = "score"
     generated_at: datetime
     performance: list[PerformanceRow]
+    grid: GridSection | None = None
     failures: FailuresSection | None = None
     changes: ChangesSection | None = None
     trust: TrustSection
@@ -376,6 +442,7 @@ def build_report(
         _performance(job, agent, trials, facts)
         for agent, trials in _by_agent(job, job.finished()).items()
     ]
+    grid = _grid(job, facts)
     failures = _failures(job, facts, include=findings)
     changes = None
     if compare is not None:
@@ -387,6 +454,7 @@ def build_report(
         primary_metric=job.primary_metric,
         generated_at=datetime.now(timezone.utc),
         performance=performance,
+        grid=grid,
         failures=failures,
         changes=changes,
         trust=trust,
@@ -520,6 +588,147 @@ def _interval(
             trials,
         ),
     }
+
+
+def _grid(job: _Loaded, facts: _Facts) -> GridSection | None:
+    """The grid a run of several models or Harnesses made, from its Agents' ``grid`` labels.
+
+    Returns:
+        The grid, or ``None`` when the Job's Agents aren't one.
+    """
+    pairs: dict[tuple[str, str], str] = {}
+    for binding in job.spec.agents:
+        label = binding.agent.metadata.get("grid")
+        if isinstance(label, Mapping):
+            pairs[(str(label.get("model")), str(label.get("harness")))] = binding.name
+    if len(pairs) < 2 or len(pairs) != len(job.spec.agents):
+        return None
+    models = list(dict.fromkeys(model for model, _ in pairs))
+    harnesses = list(dict.fromkeys(harness for _, harness in pairs))
+    spec = job.metrics().get(job.primary_metric)
+    measure = spec.name if spec is not None else "score"
+    unit = spec.unit if spec is not None else None
+    higher = spec is None or spec.direction == "higher"
+    trials = _by_agent(job, [item for item in job.finished() if job.task(item) not in job.heldout])
+
+    def read(item: TrialResult) -> float | None:
+        return item.score if spec is None else item.metrics.get(measure)
+
+    def values(agent: str) -> dict[str, list[float]]:
+        return _grouped(job, trials.get(agent, []), read)
+
+    def mean(label: str, numbers: list[float], ids: list[str], show: Any) -> str | None:
+        if not numbers:
+            return None
+        value = sum(numbers) / len(numbers)
+        return facts.add(label, value, show(value), ids)
+
+    cells = []
+    for (model, harness), agent in pairs.items():
+        members = trials.get(agent, [])
+        ids = [item.receipt.trial_id for item in members]
+        costs = [item.receipt.cost_usd for item in members if item.receipt.cost_usd is not None]
+        cells.append(
+            GridCell(
+                model=model,
+                harness=harness,
+                agent=agent,
+                trials=facts.add(f"{agent}: dev Trials", len(ids), str(len(ids)), ids),
+                measure=mean(
+                    f"{agent}: mean {measure}",
+                    [value for items in values(agent).values() for value in items],
+                    ids,
+                    lambda value: in_unit(value, unit),
+                ),
+                cost=mean(f"{agent}: cost per Trial", costs, ids, lambda value: f"${value:.4f}"),
+                turns=mean(
+                    f"{agent}: turns per Trial",
+                    [float(item.turns) for item in members],
+                    ids,
+                    lambda value: f"{value:.1f}",
+                ),
+            )
+        )
+
+    def verdicts(lines: list[tuple[str, list[tuple[str, str]]]]) -> list[GridVerdict]:
+        found = []
+        for within, members in lines:
+            (base_name, baseline), *others = members
+            for name, candidate in others:
+                comparison = paired_bootstrap(
+                    values(candidate),
+                    values(baseline),
+                    metric=measure,
+                    higher_is_better=higher,
+                    seed=seed_for(job.job_id, candidate, baseline, measure),
+                )
+                ids = [
+                    item.receipt.trial_id
+                    for agent in (candidate, baseline)
+                    for item in trials.get(agent, [])
+                ]
+                label = f"{measure}, {candidate} against {baseline}"
+                found.append(
+                    GridVerdict(
+                        within=within,
+                        candidate=name,
+                        baseline=base_name,
+                        verdict=comparison.verdict,
+                        shared_tasks=facts.add(
+                            f"Tasks both ran ({label})",
+                            comparison.shared_tasks,
+                            str(comparison.shared_tasks),
+                            ids,
+                        ),
+                        delta=None
+                        if comparison.delta is None
+                        else facts.add(
+                            f"change in {label}",
+                            comparison.delta,
+                            in_unit(comparison.delta, unit, signed=True),
+                            ids,
+                        ),
+                        interval=None
+                        if comparison.low is None or comparison.high is None
+                        else facts.add(
+                            f"change in {label}, 95% interval",
+                            None,
+                            " to ".join(
+                                in_unit(end, unit, signed=True)
+                                for end in (comparison.low, comparison.high)
+                            ),
+                            ids,
+                        ),
+                    )
+                )
+        return found
+
+    row_lines = [
+        (
+            model,
+            [
+                (harness, pairs[(model, harness)])
+                for harness in harnesses
+                if (model, harness) in pairs
+            ],
+        )
+        for model in models
+    ]
+    column_lines = [
+        (
+            harness,
+            [(model, pairs[(model, harness)]) for model in models if (model, harness) in pairs],
+        )
+        for harness in harnesses
+    ]
+    return GridSection(
+        measure=measure,
+        models=models,
+        harnesses=harnesses,
+        cells=cells,
+        rows=verdicts(row_lines),
+        columns=verdicts(column_lines),
+    )
 
 
 def _failures(job: _Loaded, facts: _Facts, *, include: bool) -> FailuresSection | None:
@@ -1002,6 +1211,9 @@ def render_markdown(report: JobReport) -> str:
                 f"{v(metric.get('gate_pass_rate')) if metric['gate'] else ''} |"
             )
         lines.append("")
+    grid = data["grid"]
+    if grid is not None:
+        lines += _grid_lines(grid, v)
     lines += ["## Why it fails", ""]
     failures = data["failures"]
     if failures is None:
@@ -1095,6 +1307,46 @@ def render_markdown(report: JobReport) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def _grid_lines(grid: Mapping[str, Any], v: Any) -> list[str]:
+    """The grid as a table of cells, then each row's and column's paired verdicts.
+
+    Returns:
+        Markdown lines.
+    """
+    cells = {(cell["model"], cell["harness"]): cell for cell in grid["cells"]}
+    lines = [
+        "## The grid",
+        "",
+        f"Each cell: mean {grid['measure']}, cost per Trial, and turns per Trial on dev Tasks.",
+        "",
+        "| Model | " + " | ".join(grid["harnesses"]) + " |",
+        "| --- |" + " --- |" * len(grid["harnesses"]),
+    ]
+    for model in grid["models"]:
+        row = []
+        for harness in grid["harnesses"]:
+            cell = cells.get((model, harness))
+            row.append(
+                ""
+                if cell is None
+                else f"{v(cell['measure'])} · {v(cell['cost'])} · {v(cell['turns'])} turns"
+            )
+        lines.append(f"| {model} | " + " | ".join(row) + " |")
+    lines.append("")
+    for heading, entries in (("By model", grid["rows"]), ("By Harness", grid["columns"])):
+        if not entries:
+            continue
+        lines += [f"{heading}, paired by Task:", ""]
+        lines += [
+            f"- {entry['within']}: {entry['candidate']} against {entry['baseline']}: "
+            f"**{entry['verdict'].replace('_', ' ')}**, change {v(entry.get('delta'))} "
+            f"(95% {v(entry.get('interval'))}), over {v(entry['shared_tasks'])} shared Tasks"
+            for entry in entries
+        ]
+        lines.append("")
+    return lines
 
 
 def save_report(directory: Path, report: JobReport) -> Path:

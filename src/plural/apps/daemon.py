@@ -902,6 +902,8 @@ def _report_tool(root: Path, rest: list[str], timeout: float | None) -> Any:
 
 
 _ENVIRONMENT_TOOLS = ("mcp__environment__", "mcp__plural-environment__")
+_TOOLKIT_TOOLS = ("mcp__pdf_viewer__",)
+"""Tool kits' MCP tools, which their servers report themselves."""
 """The Environment's MCP tools, as Claude Code names them now and in older Trials."""
 _NO_SUCH_TOOL = "No such tool available"
 
@@ -910,9 +912,10 @@ def claude_hook_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """The tool call a Claude Code PostToolUse or PostToolUseFailure hook describes.
 
     Calls of the Environment's own MCP tools are left out: the host recorded
-    those as actions already. So is a call to a tool that doesn't exist: Claude
-    Code fires no hook for one, and the vendor adapter reports it from Claude
-    Code's event stream as an ``unknown_action`` step.
+    those as actions already. So are a tool kit's, which its server reports. So
+    is a call to a tool that doesn't exist: Claude Code fires no hook for one,
+    and the vendor adapter reports it from Claude Code's event stream as an
+    ``unknown_action`` step.
 
     Returns:
         Fields for the ``tool`` operation, or ``None`` to skip this call.
@@ -940,7 +943,11 @@ def claude_hook_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
         error = response
     if payload.get("hook_event_name") == "PostToolUseFailure":
         error = str(payload.get("error") or error or "tool failed")
-    if (error is not None and _NO_SUCH_TOOL in error) or name.startswith(_ENVIRONMENT_TOOLS):
+    if (
+        (error is not None and _NO_SUCH_TOOL in error)
+        or name.startswith(_ENVIRONMENT_TOOLS)
+        or name.startswith(_TOOLKIT_TOOLS)
+    ):
         return None
     return {
         "name": name,

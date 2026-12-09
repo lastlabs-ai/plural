@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-08
+
+### Added
+
+- **Tools return images.** An App action or a Harness tool may return image and file parts beside its text (`FileContent`, a list of them, or an `Observation` with `parts`; at most 16). They reach the model through the native loop, the MCP bridge for Claude Code and Codex, and the External Agent protocol. Traces, the journal, checkpoints and ATIF keep each part by hash; the bytes go to `blobs/<sha256>` in the Trial's artifacts. The native loop's `read_file` returns an image or PDF as a part.
+- **The `pdf_viewer` tool kit:** `open`, `go_to_page`, `zoom`, `pan`, `search` and `screenshot` (a 1024 × 768 PNG) over a workspace PDF, rendered with pypdfium2 5.15.2 (in the `files` extra). A built-in Harness carries it with `toolkits: [pdf_viewer]`; Claude Code and Codex get it over MCP. The same view is the same image on every Linux Runtime.
+- **`files: attach`, `pdf_as: images` and `dpi`** put the Task's files in the native loop's first message, PDF pages as images if asked. A file of a kind no model reads is left out and named, and `plural task validate` warns about it when the project attaches files. Only the native loop takes them; `claude-code` and `codex` refuse them.
+- **`loop:` Harnesses.** A project `harness.yaml` may name a built-in loop with its options instead of a class. It is folded into each Agent that names it, and its options are part of that Agent's hash. `plural run --model M --harness viewer` names its Agent `<model>-viewer` in every run, detached or hosted.
+- **The model × Harness grid.** `plural run` with several `--model` and `--harness` makes one Agent per pair in one Job, recorded hosted as each Agent; `plural job report` shows the grid with cost, turns and paired verdicts on dev Tasks. `plural run --json` names each Trial's Agent.
+- The `drawings` example: a floor plan's door schedule, raw pages against `pdf_viewer`, on two models.
+
+### Removed
+
+- A second `--model` is no longer refused; it makes a grid. `RunRequest.model`/`harness` are now `models`/`harnesses`, and `RunPlan.agent` is `agents`.
+
 ## [0.36.0] - 2026-12-08
 
 ### Added
@@ -1155,7 +1170,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/lastlabs-ai/plural/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/lastlabs-ai/plural/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/lastlabs-ai/plural/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/lastlabs-ai/plural/compare/v0.33.0...v0.34.0

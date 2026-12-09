@@ -1,0 +1,20 @@
+# Task: list every door on the sheet with its fire rating.
+name: door-schedule
+version: 1.0.0
+instructions: instruction.md
+environment: sheet
+verifiers:
+  - door-check
+# Copied to the workspace's resources folder; a Harness with files: attach also puts
+# them in the first message.
+resources:
+  - resources/A-201.pdf
+# The answer key: only the Verifier reads it, never the Agent.
+expected:
+  doors:
+    D201: 90 MIN
+    D202: 60 MIN
+    D203: 20 MIN
+    D204: NONE
+    D205: 45 MIN
+    D206: 90 MIN

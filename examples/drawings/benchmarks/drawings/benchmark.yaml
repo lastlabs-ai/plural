@@ -1,0 +1,17 @@
+# Benchmark: one sheet, to compare models and how each is shown the drawing.
+name: drawings
+version: 1.0.0
+description: Read every door tag and fire rating off one floor plan.
+purpose: >-
+  Compares raw pages in the first message with a viewer the model can zoom, across
+  models. The tags are too small to read on a whole page at screen resolution.
+tasks:
+  - door-schedule
+scoring:
+  metric: Doors right
+  description: Share of the sheet's doors listed with the right fire rating.
+  aggregation: weighted_mean
+  score_range: [0.0, 1.0]
+  success_threshold: 1.0
+  agent_failure: zero
+  infrastructure_error: exclude

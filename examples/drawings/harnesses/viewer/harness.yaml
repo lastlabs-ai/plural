@@ -1,0 +1,7 @@
+# Harness: the native loop with the pdf_viewer tool kit: open, go_to_page, zoom, pan,
+# search and screenshot. The model looks closer where it needs to.
+name: viewer
+version: 1.0.0
+description: The native loop, with a PDF viewer it can zoom and pan.
+loop: native
+toolkits: [pdf_viewer]

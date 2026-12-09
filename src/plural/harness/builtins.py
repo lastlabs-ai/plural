@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from plural.common import (
     CONTEXT_STRATEGIES,
@@ -49,8 +50,144 @@ _ORCHESTRATED_ENVIRONMENT = (
 )
 
 
+class FileOptions(FrozenModel):
+    """How a built-in loop shows the Agent files: tool kits, and attaching the Task's files.
+
+    The native loop takes all four; Claude Code and Codex take ``toolkits``.
+    """
+
+    toolkits: tuple[Literal["pdf_viewer"], ...] = Field(
+        default=(),
+        description=(
+            "Tool kits the loop carries: pdf_viewer opens a workspace PDF, pages, zooms, "
+            "pans, searches its text, and takes screenshots the model sees."
+        ),
+    )
+    files: Literal["workspace", "attach"] = Field(
+        default="workspace",
+        description=(
+            "workspace leaves the Task's files in the workspace for the Agent's tools; "
+            "attach also puts them in the first message."
+        ),
+    )
+    pdf_as: Literal["file", "images"] = Field(
+        default="file",
+        description=(
+            "With files: attach, file sends a PDF as a PDF, which the gateway converts for "
+            "models that don't read one; images sends each page as an image, for every model."
+        ),
+    )
+    dpi: int = Field(
+        default=100, ge=36, le=300, description="With pdf_as: images, the page images' resolution."
+    )
+
+    @model_validator(mode="after")
+    def _attach_options(self) -> FileOptions:
+        if self.files != "attach" and ({"pdf_as", "dpi"} & self.model_fields_set):
+            raise ValueError("pdf_as and dpi apply only with files: attach")
+        if len(set(self.toolkits)) != len(self.toolkits):
+            raise ValueError("toolkits lists a tool kit twice")
+        return self
+
+
+FILE_OPTIONS = frozenset(FileOptions.model_fields)
+"""The ``harness_config`` keys :class:`FileOptions` reads."""
+
+
+def file_options(config: Mapping[str, Any] | None) -> FileOptions:
+    """The file options in a ``harness_config``.
+
+    Returns:
+        The options, defaults for any not set.
+
+    Raises:
+        ValueError: An option has a value it doesn't take.
+    """
+    given = {key: value for key, value in dict(config or {}).items() if key in FILE_OPTIONS}
+    try:
+        return FileOptions.model_validate(given)
+    except ValidationError as exc:
+        problems = [
+            f"{'.'.join(str(part) for part in error['loc']) or 'harness_config'}: "
+            + str(error["msg"]).removeprefix("Value error, ")
+            for error in exc.errors()
+        ]
+        raise ValueError("; ".join(problems)) from None
+
+
+@dataclass(frozen=True)
+class LoopHarness:
+    """A project Harness that names a built-in loop with its options (``loop:``).
+
+    It has no code of its own, so it is never pushed: each Agent that names it
+    runs the loop with these options, which are part of the Agent's hash.
+    """
+
+    name: str
+    version: str
+    description: str
+    loop: Literal["native", "claude-code", "codex"]
+    options: dict[str, Any]
+
+    @property
+    def content_hash(self) -> str:
+        """The digest of the loop and its options.
+
+        Returns:
+            ``sha256:...``.
+        """
+        from plural.common import content_hash
+
+        return content_hash({"loop": self.loop, "options": self.options})
+
+    def check(self) -> None:
+        """Validate the options as the loop reads them.
+
+        Raises:
+            ValueError: When the loop doesn't take an option, or one is out of range.
+        """
+        if self.loop == "native":
+            unknown = sorted(set(self.options) - FILE_OPTIONS)
+            if unknown:
+                raise ValueError(
+                    f"the native loop takes {', '.join(sorted(FILE_OPTIONS))}, not "
+                    f"{', '.join(unknown)}"
+                )
+            file_options(self.options)
+            return
+        native_only = sorted(set(self.options) & (FILE_OPTIONS - {"toolkits"}))
+        if native_only:
+            raise ValueError(
+                f"{', '.join(native_only)} apply to the native loop; {self.loop} reads the "
+                "Task's files from the workspace"
+            )
+        try:
+            BUILTIN_HARNESSES[self.loop].options_model.model_validate(self.options)
+        except ValidationError as exc:
+            raise ValueError("; ".join(str(error["msg"]) for error in exc.errors())) from None
+
+    def agent_fields(self, config: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """The ``harness`` and ``harness_config`` of an Agent that names it.
+
+        Args:
+            config: The Agent's own ``harness_config``, which wins over these options.
+
+        Returns:
+            The two fields.
+        """
+        return {
+            "harness": None if self.loop == "native" else self.loop,
+            "harness_config": {**self.options, **dict(config or {})},
+        }
+
+
 class BuiltinHarnessOptions(FrozenModel):
     """Shared options accepted by every built-in Harness."""
+
+    toolkits: tuple[Literal["pdf_viewer"], ...] = Field(
+        default=(),
+        description="Tool kits the CLI gets over MCP, such as pdf_viewer.",
+    )
 
     version: str | None = Field(
         default=None,

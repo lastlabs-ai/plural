@@ -7,6 +7,8 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, Field
 
+from plural.types import FileContent
+
 # JSON Schema flag: a Task may supply this State field as initial_state.
 INITIAL_STATE_KEY = "x-plural-initial"
 
@@ -24,6 +26,8 @@ class Observation(BaseModel):
     Attributes:
         text: Default rendered view. Structured subclasses may ignore this.
         metadata: Extra visible fields that do not need a typed attribute.
+        parts: Images and files the Agent sees beside the text, each a
+            :class:`plural.types.FileContent`.
     """
 
     text: str = Field(
@@ -33,6 +37,13 @@ class Observation(BaseModel):
     metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Extra visible fields that do not need a typed attribute.",
+    )
+    parts: list[FileContent] = Field(
+        default_factory=list,
+        description=(
+            "Images and files the Agent sees beside the text, such as a screenshot. "
+            "Records keep each one by its hash."
+        ),
     )
 
     def render(self) -> str:

@@ -147,7 +147,10 @@ async def plural(request: Request, background: BackgroundTasks) -> Response:
   actions, and the file names; `episode.tools()` describes the actions as model tool
   definitions.
 - `episode.act(name, **arguments)` takes one action and returns what it observed;
-  `episode.done` turns true after the action that ends the episode.
+  `episode.done` turns true after the action that ends the episode. An action that
+  returns images or files is observed as `{"text": ..., "parts": [...]}`, each part with
+  its `name`, `media_type`, `sha256` and base64 `data`; over MCP they arrive as MCP
+  images and embedded resources.
 - `episode.trace(document)` reports the agent's own trace as an ATIF document.
 - `episode.finish(answer)` ends the episode, once. Verifiers read the answer as
   [`episode.answer`](verifiers.md#check-the-final-answer).

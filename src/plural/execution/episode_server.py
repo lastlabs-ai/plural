@@ -27,6 +27,7 @@ from plural.atif import validate_atif
 from plural.blobs import content_type_for
 from plural.common import FrozenModel
 from plural.external.protocol import EpisodeAction, EpisodeURLs, is_loopback
+from plural.parts import parts_of
 
 MAX_ACTION_BYTES = 1024 * 1024
 MAX_FINISH_BYTES = 4 * 1024 * 1024
@@ -277,7 +278,7 @@ class EpisodeServer:
         from fastmcp import FastMCP
         from fastmcp.tools import Tool
         from fastmcp.tools.base import ToolResult
-        from mcp.types import TextContent
+        from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, TextContent
 
         class _Action(Tool):
             async def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -287,8 +288,25 @@ class EpisodeServer:
                     return ToolResult(
                         content=[TextContent(type="text", text=str(exc))], is_error=True
                     )
+                observation = reply.get("observation")
+                parts = parts_of(observation)
+                shown = (
+                    {key: value for key, value in observation.items() if key != "parts"}
+                    if parts and isinstance(observation, dict)
+                    else observation
+                )
+                content: list[Any] = [TextContent(type="text", text=_text(shown))]
+                for part in parts:
+                    media_type = str(part.get("media_type") or "application/octet-stream")
+                    data = str(part.get("data") or "")
+                    if media_type.startswith("image/"):
+                        content.append(ImageContent(type="image", data=data, mime_type=media_type))
+                    else:
+                        uri = f"file:///{part.get('name') or part['sha256']}"
+                        resource = BlobResourceContents(uri=uri, mime_type=media_type, blob=data)
+                        content.append(EmbeddedResource(type="resource", resource=resource))
                 return ToolResult(
-                    content=[TextContent(type="text", text=_text(reply.get("observation")))],
+                    content=content,
                     structured_content={"done": bool(reply.get("done"))},
                 )
 

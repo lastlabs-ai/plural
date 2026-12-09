@@ -1,0 +1,10 @@
+# Harness: the native loop, with the sheet's pages as images in the first message.
+# pdf_as: images renders each page even for a model that reads PDFs itself, so "raw
+# pages" means the same thing for every model.
+name: pages
+version: 1.0.0
+description: The native loop, shown every page of the Task's files up front.
+loop: native
+files: attach
+pdf_as: images
+dpi: 100

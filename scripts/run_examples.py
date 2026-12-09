@@ -11,6 +11,7 @@ EXAMPLES = {
     "first-project": ("tests/unit/test_documentation.py::test_support_tutorial_integration",),
     "quoting": ("tests/unit/test_quoting_example.py",),
     "bare-files": ("tests/unit/test_native_workspace.py",),
+    "drawings": ("tests/unit/test_drawings_grid.py", "tests/unit/test_toolkits.py"),
     "vending-sim": ("tests/unit/test_vending_example.py",),
     "negotiation": ("tests/unit/test_negotiation_example.py",),
     "bring-your-own-agent": ("tests/unit/test_byoa_example.py",),

@@ -92,6 +92,80 @@ Agent that writes files sets `permission_mode: acceptEdits` or
   `harness_timeout`.
 :::
 
+## Show the model files and images
+
+What an App action or a Harness tool returns may include images and files, not only
+text, and they reach the model as images: in the native loop, through the MCP server
+Claude Code and Codex use, and in an [External Agent](external-agents.md)'s episode.
+Traces and checkpoints keep each one by its SHA-256, with the bytes under `blobs/` in
+the Trial's artifacts.
+
+Two options decide how the model sees a Task's files. They are `harness_config` keys
+on any built-in, or fields of a [`loop:` Harness](#name-a-built-in-loop-in-a-project):
+
+| Key | Type | Allowed values |
+| --- | --- | --- |
+| `toolkits` | list | `pdf_viewer`: tools Plural ships, beside the Harness's own. Claude Code and Codex get each kit as an MCP server. |
+| `files` | string | `workspace` (the default): the files are in the workspace for the Agent to open. `attach`: they are also in the first message. Native loop only. |
+| `pdf_as` | string | With `files: attach`. `file` (the default) sends a PDF as a PDF; `images` sends each page as a PNG, even to a model that reads PDFs, so "raw pages" means the same thing for every model. |
+| `dpi` | integer | With `pdf_as: images`: 36 to 300, default 100. |
+
+`pdf_viewer` is a viewer over a PDF in the workspace that keeps its place between
+calls: `open` (a path relative to the working folder), `go_to_page`, `zoom` (1 shows
+the whole page, up to 16, centred at `x` and `y` as fractions of the page), `pan` (by
+fractions of the screen), `search` (each hit's page and position, as fractions of the
+page) and `screenshot` (what's on screen, a 1024 by 768 PNG). The native loop names
+them `pdf_viewer_open` and so on. It renders with a pinned PDFium, pypdfium2 5.15.2,
+so the same view is the same image on every Linux Runtime; macOS anti-aliases small
+text a little differently. It needs `plural[files]`, which Plural installs in a Runtime
+for an Agent that carries a kit.
+
+With `files: attach`, a file of a kind no model reads, such as a CAD drawing, is left
+out of the first message, and the message says so. `plural task validate` warns about
+each such file when an Agent or Harness in the project attaches files.
+
+### Name a built-in loop in a project
+
+A project Harness can name a built-in loop, with options, in place of a class. It has
+no code, so it is never pushed: each Agent that names it runs the loop with its
+options, which are part of the Agent's hash:
+
+```yaml
+# harnesses/viewer/harness.yaml
+name: viewer
+version: 1.0.0
+description: The native loop, with a PDF viewer it can zoom and pan.
+loop: native
+toolkits: [pdf_viewer]
+```
+
+`loop` is `native`, `claude-code` or `codex`; `config` holds the loop's other options,
+and an Agent's own `harness_config` wins over both. `files`, `pdf_as` and `dpi` are
+the native loop's; a `claude-code` or `codex` loop that sets them is refused, since
+those CLIs read the Task's files from the workspace.
+
+`plural run --model openai/gpt-5.6-luna --harness viewer` names its Agent
+`gpt-5.6-luna-viewer`, as a grid does. The name means the same Agent in every run: a
+detached run plans it from the same project files, and the hosted Job records it
+under that name with its options.
+
+### Compare models and Harnesses in one run
+
+Pass `--model` and `--harness` more than once, and `plural run` makes one Agent per
+pair, named for both, such as `gpt-5.6-luna-viewer`, and runs them all in one Job:
+
+```bash
+plural run -b drawings \
+  --model openai/gpt-5.6-luna --model anthropic/claude-haiku-4-5 \
+  --harness pages --harness viewer
+plural job report JOB_ID
+```
+
+`plural job report` then shows the grid: each cell's mean score (or the Benchmark's
+`primary_metric`), cost and turns per Trial on dev Tasks, and a paired verdict for each
+Harness against the row's first and each model against the column's first. The
+`examples/drawings` project compares raw pages with the viewer this way.
+
 ## Build a custom Harness
 
 A custom Harness is a Python class with one method, `run`.
@@ -175,7 +249,9 @@ the loop stops, and what each `config` key does. Unknown keys are errors:
 | `name` | Yes | string | | The folder name: lowercase letters, digits, and single hyphens, up to 63 characters. |
 | `version` | No | string | `0.1.0` | A semantic version, such as `2.0.0-beta.1`. |
 | `description` | No | string | `""` | One line on what the loop is for. |
-| `python` | Yes | string | | The class as `file.py:ClassName`, inside the folder. |
+| `python` | One of `python` or `loop` | string | | The class as `file.py:ClassName`, inside the folder. |
+| `loop` | One of `python` or `loop` | string | | `native`, `claude-code` or `codex`: a [built-in loop](#name-a-built-in-loop-in-a-project) with options, in place of a class. |
+| `toolkits`, `files`, `pdf_as`, `dpi` | No | | | With `loop`: see [Show the model files and images](#show-the-model-files-and-images). |
 | `config` | No | mapping | `{}` | JSON-compatible values, read as `self.config`. Part of the hash. |
 | `readme` | No | string or `null` | `README.md` | A Markdown file in the folder. A missing default is skipped; a missing named file is an error. `null` turns it off. |
 | `tools` | No | list | `[]` | The tools the loop brings itself, such as `bash`: each a name or `{name, description}`. Replaces the class's `tools()`. |

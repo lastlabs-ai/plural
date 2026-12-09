@@ -215,6 +215,12 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
                     refused,
                 )
         payload = _local_payload(space, resource)
+        unattached: list[str] = []
+        if kind in (TASK, BENCHMARK):
+            from plural.project.checks import unattached_task_files
+
+            unattached = unattached_task_files(space, ref)
+            payload = {**payload, "not_attached": unattached}
         apps = _app_summary(resource.value) if kind is ENVIRONMENT else None
         tools = _agent_tools(resource.value) if kind is ENVIRONMENT else []
         fork_problem = resource.value.definition().fork_problem if kind is ENVIRONMENT else None
@@ -237,6 +243,8 @@ def resource_app(kind: ResourceKind) -> typer.Typer:
 
         def text() -> None:
             typer.echo(f"{ref} is valid: {resource.content_hash}")
+            for line in unattached:
+                typer.echo(f"Warning: {line}.")
             if unfinished:
                 typer.echo(
                     "\nIt runs locally, but these places are unfinished. Finish each one and "

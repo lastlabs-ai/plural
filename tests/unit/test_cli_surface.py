@@ -254,16 +254,18 @@ def test_version_prints_the_installed_release() -> None:
     assert result.stdout.strip() == f"plural {__version__}"
 
 
-def test_a_second_model_is_refused_rather_than_dropped(
+def test_a_second_model_makes_a_grid_rather_than_being_dropped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
     project = write_project(tmp_path / "support-desk")
     monkeypatch.chdir(project.root)
-    result = CliRunner().invoke(
-        app, ["run", "-b", "basics", "-m", "openai/a", "-m", "openai/b", "--dry-run"]
-    )
+    models = ["-m", "openai/gpt-5.6-luna", "-m", "openai/gpt-5.6-terra"]
+    result = CliRunner().invoke(app, ["run", "-b", "basics", *models, "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "gpt-5.6-luna-native, gpt-5.6-terra-native" in result.output
+    result = CliRunner().invoke(app, ["run", "-b", "basics", "-a", "a", "-a", "b", "--dry-run"])
     assert result.exit_code == 1
-    assert "Pass --model once" in result.output
+    assert "Pass --agent once" in result.output
 
 
 def test_a_second_task_is_refused_rather_than_dropped(

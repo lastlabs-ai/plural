@@ -68,7 +68,23 @@ class Wordle(App[Game]):
 A Task may set the fields marked `initial()`. `reset(initial_state)` loads them, and
 what it returns is the Agent's first observation. `terminated()` returning true ends
 the episode. A returned string is shown as is; a dict, list, or Pydantic model as
-JSON; `None` as nothing; an `Observation` through its `render()` method. When an
+JSON; `None` as nothing; an `Observation` through its `render()` method, with its
+`parts` beside it. To show the model an image or a file, return a `FileContent`, a
+list of them, or an `Observation` with `parts`:
+
+```python
+from plural import action
+from plural.types import FileContent
+
+
+@action
+def photo(self, room: str) -> FileContent:
+    """A photo of one room."""
+    return FileContent.from_path(f"photos/{room}.jpg")
+```
+
+The model sees an image as an image, up to 16 per observation; the trace keeps each by
+its SHA-256. When an
 action raises `ValueError`, the Agent sees `Error: ` and the message, and the episode
 continues; any other exception is a bug in the App and fails the Trial.
 `read_only=True` says the action never changes state, and `timeout_seconds` limits

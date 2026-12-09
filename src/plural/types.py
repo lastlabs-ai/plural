@@ -15,8 +15,10 @@ Examples:
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping
 from enum import Enum
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -173,6 +175,59 @@ class FileContent(BaseModel):
     media_type: str | None = None
     data: str | None = None
     url: str | None = None
+
+    @classmethod
+    def from_bytes(
+        cls, data: bytes, *, media_type: str | None = None, name: str | None = None
+    ) -> FileContent:
+        """A part carrying ``data`` inline.
+
+        Args:
+            data: The file's bytes.
+            media_type: Its MIME type; taken from ``name`` when not given.
+            name: Its file name.
+
+        Returns:
+            The part.
+
+        Examples:
+            >>> FileContent.from_bytes(b"%PDF", name="A-201.pdf").media_type
+            'application/pdf'
+        """
+        if media_type is None and name:
+            from plural.blobs import content_type_for
+
+            media_type = content_type_for(name)
+        return cls(
+            name=name,
+            media_type=media_type or "application/octet-stream",
+            data=base64.b64encode(data).decode("ascii"),
+        )
+
+    @classmethod
+    def from_path(cls, path: str | Path, *, media_type: str | None = None) -> FileContent:
+        """A part carrying a file's bytes inline, named after it.
+
+        Returns:
+            The part.
+        """
+        location = Path(path)
+        return cls.from_bytes(location.read_bytes(), media_type=media_type, name=location.name)
+
+    def raw(self) -> bytes:
+        """The decoded bytes of an inline part.
+
+        Returns:
+            The bytes.
+
+        Raises:
+            ValueError: For a ``plural-blob:`` reference, which only the
+                hosted gateway resolves.
+        """
+        inline = self.inline()
+        if inline is None:
+            raise ValueError("this file part is a blob reference, not inline bytes")
+        return base64.b64decode(inline[1])
 
     @model_validator(mode="before")
     @classmethod

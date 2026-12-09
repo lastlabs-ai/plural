@@ -493,6 +493,58 @@ Examples:
     ('a.pdf', ('application/pdf', 'JVBE'))
 ```
 
+### plural.types.FileContent.from_bytes
+
+```python
+from_bytes(data: 'bytes', *, media_type: 'str | None' = None, name: 'str | None' = None) -> 'FileContent'
+```
+
+A part carrying ``data`` inline.
+
+```text
+Args:
+    data: The file's bytes.
+    media_type: Its MIME type; taken from ``name`` when not given.
+    name: Its file name.
+
+Returns:
+    The part.
+
+Examples:
+    >>> FileContent.from_bytes(b"%PDF", name="A-201.pdf").media_type
+    'application/pdf'
+```
+
+### plural.types.FileContent.from_path
+
+```python
+from_path(path: 'str | Path', *, media_type: 'str | None' = None) -> 'FileContent'
+```
+
+A part carrying a file's bytes inline, named after it.
+
+```text
+Returns:
+    The part.
+```
+
+### plural.types.FileContent.raw
+
+```python
+raw(self) -> 'bytes'
+```
+
+The decoded bytes of an inline part.
+
+```text
+Returns:
+    The bytes.
+
+Raises:
+    ValueError: For a ``plural-blob:`` reference, which only the
+        hosted gateway resolves.
+```
+
 ### plural.types.FileContent.inline
 
 ```python
@@ -1533,6 +1585,21 @@ Raises:
     ProjectError: When the manifest cannot be read.
 ```
 
+### plural.project.resources.Workspace.folded
+
+```python
+folded(self, ref: 'ResourceRef') -> 'bool'
+```
+
+Whether a resource is a ``loop:`` Harness, folded into each Agent that names it.
+
+```text
+Such a Harness is never pushed and is no Agent's dependency.
+
+Returns:
+    True for a ``loop:`` Harness.
+```
+
 ### plural.project.resources.Workspace.dependency_order
 
 ```python
@@ -2081,6 +2148,8 @@ when the prompt should not be a raw dump of the fields.
 Attributes:
     text: Default rendered view. Structured subclasses may ignore this.
     metadata: Extra visible fields that do not need a typed attribute.
+    parts: Images and files the Agent sees beside the text, each a
+        :class:`plural.types.FileContent`.
 ```
 
 ### plural.environments.types.Observation.render

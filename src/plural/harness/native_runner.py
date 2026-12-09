@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import ipaddress
 import json
 import math
+import mimetypes
 import os
 import shutil
 import subprocess
@@ -111,6 +114,8 @@ class _ToolOutcome:
     truncated: bool = False
     finished: bool = False
     summary: str | None = None
+    parts: list[dict[str, Any]] = field(default_factory=list)
+    """Images and files the call returned, which reach the model in the next user message."""
 
 
 def _now() -> str:
@@ -393,7 +398,7 @@ def _run(
         episode.messages.extend(
             [
                 {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
+                {"role": "user", "content": _opening(prompt, request, environment)},
             ]
         )
     messages = episode.messages
@@ -417,6 +422,8 @@ def _run(
     workspace = _WorkspaceTools(environment, denials) if profile in _WORKSPACE_PROFILES else None
     if workspace is not None:
         tools = workspace.declarations()
+    kits = _Toolkits(agent.get("toolkits"), environment)
+    tools = [*tools, *kits.declarations()]
     catalog_model = str(agent.get("model") or "")
     execution_model = _execution_model(request, catalog_model)
     total_cost: float | None = None
@@ -452,13 +459,18 @@ def _run(
             if view is not None and view != seen_view:
                 seen_view = view
                 messages.append(
-                    {"role": "user", "content": f"Your turn.\n\n{_observation_text(view)}"}
+                    {
+                        "role": "user",
+                        "content": _with_parts(
+                            f"Your turn.\n\n{_observation_text(view)}", _observation_parts(view)
+                        ),
+                    }
                 )
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             stop_reason = "max_seconds"
             break
-        offered = tools if profile not in _CHAT_PROFILES else []
+        offered = tools if profile not in _CHAT_PROFILES else kits.declarations()
         if policy:
             held = _assistant_turns(episode.messages)
             compaction_cost, paused = _compact(
@@ -521,7 +533,12 @@ def _run(
             if outcome.transition is not None:
                 episode.transitions.append(outcome.transition)
             messages.append(
-                {"role": "user", "content": f"(You waited.)\n{outcome.message.get('content')}"}
+                {
+                    "role": "user",
+                    "content": _with_parts(
+                        f"(You waited.)\n{outcome.message.get('content')}", outcome.parts
+                    ),
+                }
             )
             terminated = terminated or outcome.terminated
             truncated = truncated or outcome.truncated
@@ -530,23 +547,33 @@ def _run(
             elif outcome.truncated:
                 stop_reason = "environment_truncated"
             continue
-        if profile in _CHAT_PROFILES or not calls:
+        if not calls or (profile in _CHAT_PROFILES and not kits.offered):
             final_message = message
             stop_reason = "agent_response"
             break
+        returned: list[tuple[str, list[dict[str, Any]]]] = []
         for call in calls:
             started = _started()
+            if _call_name(call) in kits.offered:
+                outcome = kits.dispatch(call, deadline, turn)
+                if outcome.transition is not None:
+                    _record_outcome(episode, started, turn, call, outcome)
+                messages.append(outcome.message)
+                returned.append((_call_name(call), outcome.parts))
+                continue
             if workspace is not None:
                 outcome = workspace.dispatch(call, deadline, turn)
                 if outcome.transition is not None:
                     _record_outcome(episode, started, turn, call, outcome)
                 messages.append(outcome.message)
+                returned.append((_call_name(call), outcome.parts))
                 continue
             outcome = _dispatch_tool(
                 call, actions, environment, denials, deadline, turn, finish=finish_allowed
             )
             _record_outcome(episode, started, turn, call, outcome)
             messages.append(outcome.message)
+            returned.append((_call_name(call), outcome.parts))
             if outcome.transition is not None:
                 episode.transitions.append(outcome.transition)
             if outcome.finished:
@@ -560,6 +587,9 @@ def _run(
             truncated = truncated or outcome.truncated
             if stop_reason is not None:
                 break
+        files = _returned_files(returned)
+        if files is not None and stop_reason is None:
+            messages.append(files)
     if stop_reason is None:
         stop_reason = "max_turns"
     response_text = summary if summary is not None else _final_text(final_message, messages)
@@ -860,9 +890,57 @@ def _observation_text(observation: Any, rendered: Any = None) -> str:
     fields = {
         key: value
         for key, value in observation.items()
-        if key != "text" and value not in (None, "", {}, [])
+        if key not in ("text", "parts") and value not in (None, "", {}, [])
     }
     return json.dumps(fields, sort_keys=True) if fields else ""
+
+
+_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+
+
+def _observation_parts(observation: Any) -> list[dict[str, Any]]:
+    """The image and file parts an observation carries, with their bytes."""
+    raw = observation.get("parts") if isinstance(observation, dict) else None
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, dict) and isinstance(item.get("data"), str)]
+
+
+def _content_parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Parts as chat content: an image as an image, any other file as a file part."""
+    content: list[dict[str, Any]] = []
+    for part in parts:
+        media_type = str(part.get("media_type") or "application/octet-stream")
+        url = f"data:{media_type};base64,{part['data']}"
+        if media_type in _IMAGE_TYPES:
+            content.append({"type": "image_url", "image_url": {"url": url}})
+        else:
+            name = str(part.get("name") or "file")
+            content.append({"type": "file", "file": {"filename": name, "file_data": url}})
+    return content
+
+
+def _with_parts(text: str, parts: list[dict[str, Any]]) -> str | list[dict[str, Any]]:
+    """A user message's content: the text alone, or the text then the parts."""
+    if not parts:
+        return text
+    return (
+        [{"type": "text", "text": text}, *_content_parts(parts)] if text else _content_parts(parts)
+    )
+
+
+def _returned_files(outcomes: list[tuple[str, list[dict[str, Any]]]]) -> dict[str, Any] | None:
+    """The user message that shows the model what this turn's tool calls returned.
+
+    A tool message carries only text, so the images and files follow the turn's
+    tool results, labelled by the tool that returned them.
+    """
+    content: list[dict[str, Any]] = []
+    for name, parts in outcomes:
+        if parts:
+            content.append({"type": "text", "text": f"{name} returned:"})
+            content.extend(_content_parts(parts))
+    return {"role": "user", "content": content} if content else None
 
 
 def _parse_envelope(text: str) -> dict[str, Any] | None:
@@ -899,7 +977,9 @@ def _parse_envelope(text: str) -> dict[str, Any] | None:
 # test_native_workspace.py asserts they match.
 WORKSPACE_TOOLS: dict[str, dict[str, Any]] = {
     "read_file": {
-        "description": "Read a text file. Paths are relative to your working folder.",
+        "description": (
+            "Read a text file, or see an image or PDF. Paths are relative to your working folder."
+        ),
         "capability": "file_read",
         "parameters": {
             "type": "object",
@@ -945,6 +1025,7 @@ WORKSPACE_TOOLS: dict[str, dict[str, Any]] = {
     },
 }
 _WORKSPACE_OUTPUT_CHARS = 20_000
+_PART_BYTES = 16 * 1024 * 1024
 _HIDDEN = (".plural", ".apphost-")
 """Folders the workspace tools never show: Plural's own, and the App host's."""
 _WORKSPACE_LIST_LIMIT = 500
@@ -1005,23 +1086,10 @@ class _WorkspaceTools:
                 output, background = getattr(self, f"_{name}")(arguments, deadline)
             except (OSError, ValueError, UnicodeDecodeError, subprocess.SubprocessError) as exc:
                 error = str(exc) or type(exc).__name__
-        number = self._report(name, arguments, output, error, background)
-        visible = f"Error: {error}" if error else output
-        text = visible if isinstance(visible, str) else json.dumps(visible)
-        message = _tool_observation(call, name, text)
-        if number is None:
-            return _ToolOutcome(message=message)
-        return _ToolOutcome(
-            message=message,
-            transition={
-                "type": "step",
-                "turn": turn,
-                "action": name,
-                "arguments": arguments,
-                "observation": None if output is None else {"text": text},
-                "info": {"step": number, **({"error": error} if error else {})},
-            },
+        number = _report_tool(
+            self.environment, self.cwd, name, arguments, output, error, background
         )
+        return _harness_tool_outcome(call, name, arguments, output, error, number, turn)
 
     def _path(self, arguments: dict[str, Any], default: str | None = None) -> Path:
         raw = arguments.get("path", default)
@@ -1034,8 +1102,25 @@ class _WorkspaceTools:
             raise ValueError(f"{raw} is not readable")
         return path
 
-    def _read_file(self, arguments: dict[str, Any], deadline: float) -> tuple[str, bool]:
-        text = self._path(arguments).read_text(encoding="utf-8")
+    def _read_file(self, arguments: dict[str, Any], deadline: float) -> tuple[Any, bool]:
+        path = self._path(arguments)
+        media_type = mimetypes.guess_type(path.name)[0] or ""
+        if media_type in _IMAGE_TYPES or media_type == "application/pdf":
+            data = path.read_bytes()
+            if len(data) > _PART_BYTES:
+                raise ValueError(f"{arguments['path']} is over {_PART_BYTES} bytes")
+            part = {
+                "type": "file",
+                "name": path.name,
+                "media_type": media_type,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "data": base64.b64encode(data).decode("ascii"),
+            }
+            return {
+                "text": f"{arguments['path']} ({media_type}, {len(data)} bytes)",
+                "parts": [part],
+            }, False
+        text = path.read_text(encoding="utf-8")
         if len(text) > _WORKSPACE_OUTPUT_CHARS:
             text = text[:_WORKSPACE_OUTPUT_CHARS] + "\n[truncated]"
         return text, False
@@ -1090,34 +1175,155 @@ class _WorkspaceTools:
             text = text[-_WORKSPACE_OUTPUT_CHARS:]
         return f"exit code {completed.returncode}\n{text}", False
 
-    def _report(
-        self, name: str, arguments: dict[str, Any], output: Any, error: str | None, background: bool
-    ) -> int | None:
-        command = self.environment.get("tool_command")
-        if not command:
-            return None
-        payload = {
+
+def _report_tool(
+    environment: dict[str, Any],
+    cwd: Path,
+    name: str,
+    arguments: dict[str, Any],
+    output: Any,
+    error: str | None,
+    background: bool = False,
+) -> int | None:
+    """Report one Harness tool call to the App host, which numbers it as a step."""
+    command = environment.get("tool_command")
+    if not command:
+        return None
+    payload = {
+        "arguments": arguments,
+        "output": output,
+        "error": error,
+        "background": background,
+    }
+    try:
+        completed = subprocess.run(
+            [*_local_command(list(command)), name],
+            input=json.dumps(payload).encode(),
+            cwd=cwd,
+            env=_action_environment(environment),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        answer = json.loads(completed.stdout or b"null")
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        # A missing report loses the step, never the episode.
+        return None
+    number = answer.get("step") if isinstance(answer, dict) else None
+    return number if isinstance(number, int) and not isinstance(number, bool) else None
+
+
+def _harness_tool_outcome(
+    call: Any,
+    name: str,
+    arguments: dict[str, Any],
+    output: Any,
+    error: str | None,
+    number: int | None,
+    turn: int,
+) -> _ToolOutcome:
+    """What the model sees of a Harness tool's call, and the step the host numbered."""
+    parts = _observation_parts(output) if not error else []
+    visible = f"Error: {error}" if error else output
+    if isinstance(visible, dict) and parts:
+        visible = str(visible.get("text") or "")
+    text = visible if isinstance(visible, str) else json.dumps(visible)
+    message = _tool_observation(call, name, text)
+    if number is None:
+        return _ToolOutcome(message=message, parts=parts)
+    observation: dict[str, Any] | None = None if output is None else {"text": text}
+    if observation is not None and parts:
+        observation["parts"] = parts
+    return _ToolOutcome(
+        message=message,
+        parts=parts,
+        transition={
+            "type": "step",
+            "turn": turn,
+            "action": name,
             "arguments": arguments,
-            "output": output,
-            "error": error,
-            "background": background,
+            "observation": observation,
+            "info": {"step": number, **({"error": error} if error else {})},
+        },
+    )
+
+
+class _Toolkits:
+    """The tool kits the Harness carries, such as pdf_viewer.
+
+    Each call runs the kit's own command with the arguments on stdin and the
+    kit's state in a folder of the Harness's, and is reported to the App host
+    as a Harness tool step.
+    """
+
+    def __init__(self, declared: Any, environment: dict[str, Any]) -> None:
+        self.environment = environment
+        self.offered: dict[str, dict[str, Any]] = {
+            str(item["name"]): item
+            for item in declared or ()
+            if isinstance(item, dict) and item.get("name") and item.get("command")
         }
+        self.cwd = Path(
+            _workspace_path(str(environment.get("workspace") or "/workspace/environment"))
+        )
+        self.state = Path.cwd() / "toolkits"
+
+    def declarations(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": str(item.get("description") or name),
+                    "parameters": item.get("parameters") or {"type": "object"},
+                },
+            }
+            for name, item in self.offered.items()
+        ]
+
+    def dispatch(self, call: Any, deadline: float, turn: int) -> _ToolOutcome:
+        """Run one tool kit call and report it.
+
+        Returns:
+            The tool message, the images it returned, and its step.
+        """
+        name = _call_name(call)
         try:
+            arguments = _arguments(call["function"])
+        except (TypeError, ValueError):
+            arguments = {}
+        output: Any = None
+        error: str | None = None
+        timeout = min(_RUN_TIMEOUT_SECONDS, deadline - time.monotonic())
+        try:
+            if timeout <= 0:
+                raise TimeoutError("episode deadline expired")
+            self.state.mkdir(parents=True, exist_ok=True)
             completed = subprocess.run(
-                [*_local_command(list(command)), name],
-                input=json.dumps(payload).encode(),
+                _local_command(list(self.offered[name]["command"])),
+                input=json.dumps(arguments).encode(),
                 cwd=self.cwd,
-                env=_action_environment(self.environment),
+                env={
+                    **_action_environment(self.environment),
+                    "PLURAL_TOOLKIT_ROOT": _workspace_path("/workspace"),
+                    "PLURAL_TOOLKIT_STATE": str(self.state),
+                },
                 capture_output=True,
-                timeout=30,
+                timeout=timeout,
                 check=False,
             )
             answer = json.loads(completed.stdout or b"null")
-        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-            # A missing report loses the step, never the episode.
-            return None
-        number = answer.get("step") if isinstance(answer, dict) else None
-        return number if isinstance(number, int) and not isinstance(number, bool) else None
+            if not isinstance(answer, dict):
+                detail = completed.stderr.decode(errors="replace").strip()[-1000:]
+                raise ValueError(detail or "the tool kit gave no answer")
+            if answer.get("error"):
+                error = str(answer["error"])
+            else:
+                output = {"text": str(answer.get("text") or ""), "parts": answer.get("parts") or []}
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            error = str(exc) or type(exc).__name__
+        number = _report_tool(self.environment, self.cwd, name, arguments, output, error)
+        return _harness_tool_outcome(call, name, arguments, output, error, number, turn)
 
 
 def _dispatch_tool(
@@ -1175,6 +1381,11 @@ def _finish(call: dict[str, Any], function: dict[str, Any], turn: int) -> _ToolO
     )
 
 
+def _call_name(call: Any) -> str:
+    function = call.get("function") if isinstance(call, dict) else None
+    return str(function.get("name") or "") if isinstance(function, dict) else ""
+
+
 def _arguments(function: dict[str, Any]) -> dict[str, Any]:
     raw = function.get("arguments") or "{}"
     parsed = json.loads(raw) if isinstance(raw, str) else raw
@@ -1229,8 +1440,12 @@ def _run_action(
     error = envelope["info"].get("error")
     if error:
         visible = "\n\n".join(part for part in (f"Error: {error}", visible) if part)
+    parts = _observation_parts(envelope["observation"])
+    if parts and not visible:
+        visible = f"Returned {len(parts)} file(s), shown next."
     return _ToolOutcome(
         message=_tool_observation(call, name, visible),
+        parts=parts,
         transition={
             "type": "step",
             "turn": turn,
@@ -1288,6 +1503,36 @@ def _after_history(resume: dict[str, Any], reset: dict[str, Any]) -> str:
     if resume.get("note"):
         parts.append(str(resume["note"]))
     return "\n\n".join(parts)
+
+
+def _opening(
+    prompt: str, request: dict[str, Any], environment: dict[str, Any]
+) -> str | list[dict[str, Any]]:
+    """The first user message: the prompt, the first observation's parts, and any
+    files the Harness attaches, each after its name."""
+    raw_task = request.get("task")
+    task: dict[str, Any] = raw_task if isinstance(raw_task, dict) else {}
+    raw = task.get("attachments")
+    attached = (
+        [item for item in raw if isinstance(item, dict) and isinstance(item.get("data"), str)]
+        if isinstance(raw, list)
+        else []
+    )
+    skipped = [str(item) for item in task.get("not_attached") or ()]
+    text = prompt
+    if skipped:
+        text += (
+            "\n\nNot attached, since no model reads files of their kind: "
+            f"{', '.join(skipped)}. They are in your workspace."
+        )
+    content = _with_parts(text, _observation_parts(environment.get("observation")))
+    if not attached:
+        return content
+    parts = content if isinstance(content, list) else [{"type": "text", "text": content}]
+    for item in attached:
+        parts.append({"type": "text", "text": f"Attached: {item.get('name') or 'file'}"})
+        parts.extend(_content_parts([item]))
+    return parts
 
 
 def _prompt(request: dict[str, Any], environment: dict[str, Any]) -> str:

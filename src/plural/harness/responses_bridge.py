@@ -126,6 +126,7 @@ def to_chat(payload: dict[str, Any]) -> tuple[dict[str, Any], Tools]:
     for item in items if isinstance(items, list) else []:
         if isinstance(item, dict):
             _add_item(messages, item)
+    messages = _media_after_results(messages)
     declared = list(payload.get("tools") or [])
     for item in items if isinstance(items, list) else []:
         # Codex sends its tools as an input item, grouped in namespaces.
@@ -222,7 +223,11 @@ def _add_item(messages: list[dict[str, Any]], item: dict[str, Any]) -> None:
     if kind == "message":
         role = str(item.get("role") or "user")
         text = _text(item.get("content"))
-        if text:
+        media = _media(item.get("content"))
+        if media and role == "user":
+            parts = [*([{"type": "text", "text": text}] if text else []), *media]
+            messages.append({"role": role, "content": parts})
+        elif text:
             messages.append({"role": "system" if role == "developer" else role, "content": text})
         return
     call: tuple[str, str] | None = None
@@ -261,6 +266,57 @@ def _add_item(messages: list[dict[str, Any]], item: dict[str, Any]) -> None:
                 "content": output if isinstance(output, str) else _text(output),
             }
         )
+        media = _media(output)
+        if media:
+            messages.append({"role": "user", "content": media, _RETURNED: True})
+
+
+_RETURNED = "_returned"
+"""Marks the user message holding a tool result's images, until it is placed."""
+
+
+def _media(content: Any) -> list[dict[str, Any]]:
+    """``input_image`` and ``input_file`` parts as chat content parts.
+
+    Returns:
+        ``image_url`` and ``file`` parts.
+    """
+    found: list[dict[str, Any]] = []
+    for part in content if isinstance(content, list) else []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "input_image" and part.get("image_url"):
+            found.append({"type": "image_url", "image_url": {"url": str(part["image_url"])}})
+        elif part.get("type") == "input_file" and part.get("file_data"):
+            name = str(part.get("filename") or "file")
+            found.append(
+                {"type": "file", "file": {"filename": name, "file_data": part["file_data"]}}
+            )
+    return found
+
+
+def _media_after_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Move each tool result's images after the run of tool messages it sits in.
+
+    Chat wants every result of a turn's calls straight after the call, so the
+    images follow them all, in one user message.
+
+    Returns:
+        The messages, reordered.
+    """
+    result: list[dict[str, Any]] = []
+    held: list[dict[str, Any]] = []
+    for message in messages:
+        if message.get(_RETURNED):
+            held.extend(message["content"])
+            continue
+        if held and message.get("role") != "tool":
+            result.append({"role": "user", "content": held})
+            held = []
+        result.append(message)
+    if held:
+        result.append({"role": "user", "content": held})
+    return result
 
 
 def from_chat(payload: dict[str, Any], tools: Tools) -> dict[str, Any]:

@@ -82,7 +82,9 @@ def native_actions_v1() -> HarnessPackage:
 
 
 WORKSPACE_TOOLS = (
-    HarnessTool(name="read_file", description="Read a text file in the workspace."),
+    HarnessTool(
+        name="read_file", description="Read a text file, or see an image or PDF, in the workspace."
+    ),
     HarnessTool(name="write_file", description="Write a text file in the workspace."),
     HarnessTool(name="list_files", description="List the files under a workspace folder."),
     HarnessTool(name="run", description="Run a shell command in the workspace."),

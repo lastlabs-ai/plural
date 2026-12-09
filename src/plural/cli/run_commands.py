@@ -141,8 +141,13 @@ def run(
         "-b",
         help=f"Benchmark to run: {REF_HELP}.",
     ),
-    models: list[str] | None = typer.Option(None, "--model", "-m", help="Catalog model id."),
-    harness: str | None = typer.Option(
+    models: list[str] | None = typer.Option(
+        None,
+        "--model",
+        "-m",
+        help="Catalog model id. Repeat it, or --harness, to run one Agent per pair (a grid).",
+    ),
+    harnesses: list[str] | None = typer.Option(
         None,
         "--harness",
         help=f"Harness for --model. Default: {DEFAULT_HARNESS} (Plural's built-in tool loop).",
@@ -267,7 +272,7 @@ def run(
         raise ProjectError(HOSTED_RUNS)
     if runtime and not detach:
         raise ProjectError("--runtime picks where a detached run's sandbox starts; add --detach.")
-    model, agent = _one(models, "--model"), _one(agents, "--agent")
+    agent = _one(agents, "--agent")
     if tasks and len(tasks) > 1:
         raise ProjectError(
             "Pass --task once. To run several Tasks in one Job, list them in a Benchmark "
@@ -292,8 +297,8 @@ def run(
     request = RunRequest(
         task=task,
         benchmark=benchmark,
-        model=model,
-        harness=harness,
+        models=tuple(models or ()),
+        harnesses=tuple(harnesses or ()),
         agent=agent,
         attempts=attempts,
         concurrency=_concurrency(concurrency),
@@ -382,7 +387,7 @@ def run(
     revision = plan.pins[str(plan.source)]["revision"]
     typer.echo(
         f"Running {plan.source}{'' if revision == 'local' else f' {revision}'} "
-        f"with {plan.agent.name} ({plan.agent.model}) locally: "
+        f"with {plan.described} ({plan.model}) locally: "
         f"{counted(total, 'Trial')}, {_pace(plan)}."
         + (" Recording it in the hosted project as it runs." if tracking else ""),
         err=as_json,
@@ -468,8 +473,9 @@ def _detach(
             if request.task
             else ("--benchmark", str(request.benchmark))
         ),
-        *(("--agent", request.agent) if request.agent else ("--model", str(request.model))),
-        *(("--harness", request.harness) if request.harness else ()),
+        *(("--agent", request.agent) if request.agent else ()),
+        *(item for model in request.models for item in ("--model", model)),
+        *(item for harness in request.harnesses for item in ("--harness", harness)),
         "--attempts",
         str(plan.spec.attempts),
         "--concurrency",
@@ -483,7 +489,7 @@ def _detach(
         "--yes",
     ]
     typer.echo(
-        f"Detaching {plan.source} with {plan.agent.name} to a Daytona sandbox for Runtime "
+        f"Detaching {plan.source} with {plan.described} to a Daytona sandbox for Runtime "
         f"{sandboxes}: {counted(len(plan.job.plan.trials), 'Trial')}"
         + ", with a key that records this Job alone.",
         err=as_json,
@@ -1424,8 +1430,7 @@ def _carried(
     refs = []
     if request.agent:
         refs.append(ResourceRef(AGENT.name, request.agent))
-    if request.harness:
-        refs.append(ResourceRef(HARNESS.name, request.harness))
+    refs += [ResourceRef(HARNESS.name, harness) for harness in request.harnesses]
     return [ref for ref in refs if ref not in retained and space.project.has(ref)]
 
 
@@ -1663,8 +1668,8 @@ def _one(values: list[str] | None, flag: str) -> str | None:
     """The one value a repeatable flag was given, refusing several."""
     if values and len(values) > 1:
         raise ProjectError(
-            f"Pass {flag} once: a run is one Job with one Agent. To compare, run once per "
-            f"{flag.removeprefix('--')}; `plural job list` shows the Jobs side by side."
+            f"Pass {flag} once: a run is one Job with one saved Agent. To compare models or "
+            "Harnesses, pass --model and --harness several times instead."
         )
     return values[0] if values else None
 
@@ -1770,8 +1775,8 @@ def _plan_payload(plan: RunPlan) -> dict[str, Any]:
     return {
         "location": "local",
         "source": str(plan.source),
-        "agent": str(plan.agent_ref) if plan.agent_ref else plan.agent.name,
-        "model": plan.agent.model,
+        "agent": plan.described,
+        "model": plan.model,
         "harness": plan.harness,
         "concurrency": plan.spec.concurrency,
         "concurrency_reason": plan.concurrency_reason,

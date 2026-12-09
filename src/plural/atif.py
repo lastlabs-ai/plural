@@ -17,6 +17,7 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from plural.parts import BLOBS, parts_of
 from plural.usage import TokenUsage
 
 ATIF_VERSION = "ATIF-v1.7"
@@ -39,6 +40,59 @@ def _text(value: Any) -> str:
         if parts:
             return "\n".join(parts)
     return json.dumps(value, sort_keys=True, default=str)
+
+
+_BLOB = "plural-blob:sha256:"
+_IMAGES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
+
+
+def _media(media_type: str, digest: str, name: Any = None) -> dict[str, Any]:
+    """One image or file part as ATIF content, kept by hash in ``blobs/``.
+
+    Returns:
+        An ATIF image part, or a text line naming a file of another kind.
+    """
+    path = f"{BLOBS}/{digest}"
+    if media_type in _IMAGES:
+        return {"type": "image", "source": {"media_type": media_type, "path": path}}
+    return {"type": "text", "text": f"[{name or 'file'} ({media_type}) {path}]"}
+
+
+def _media_parts(value: Any) -> list[dict[str, Any]]:
+    """The images and files in chat content or an observation, by hash.
+
+    Returns:
+        ATIF content parts, in order.
+    """
+    found: list[dict[str, Any]] = []
+    if isinstance(value, Mapping):
+        for part in parts_of(value):
+            found.append(
+                _media(str(part.get("media_type") or ""), str(part["sha256"]), part.get("name"))
+            )
+        return found
+    for item in value if isinstance(value, list) else ():
+        if not isinstance(item, Mapping):
+            continue
+        nested = _mapping(item.get("image_url") or item.get("file"))
+        url = str(nested.get("url") or nested.get("file_data") or "")
+        if url.startswith(_BLOB):
+            media_type = str(item.get("media_type") or "application/octet-stream")
+            found.append(_media(media_type, url.removeprefix(_BLOB), nested.get("filename")))
+    return found
+
+
+def _content(value: Any, parts: Any = None) -> str | list[dict[str, Any]]:
+    """ATIF message content: text, or text and the images by path (ATIF 1.6+).
+
+    Returns:
+        The text alone, or a list of the text and the parts.
+    """
+    text = _text(value.get("text") if isinstance(value, Mapping) and parts_of(value) else value)
+    media = _media_parts(parts if parts is not None else value)
+    if not media:
+        return text
+    return [*([{"type": "text", "text": text}] if text else []), *media]
 
 
 def _list(value: Any) -> list[Any]:
@@ -102,7 +156,7 @@ def _result(record: Mapping[str, Any], call_id: str | None) -> dict[str, Any]:
         "error": error,
         "duration_ms": record.get("duration_ms"),
     }
-    result: dict[str, Any] = {"content": _text(content)}
+    result: dict[str, Any] = {"content": _content(content, record.get("observation"))}
     if call_id:
         result["source_call_id"] = call_id
     result["extra"] = {key: value for key, value in extra.items() if value is not None}
@@ -161,7 +215,7 @@ def episode_to_atif(
                         {
                             "timestamp": record.get("started_at"),
                             "source": "user" if role == "user" else "system",
-                            "message": _text(message.get("content")),
+                            "message": _content(message.get("content")),
                         }
                     )
             seen_messages = max(seen_messages, int(record.get("message_count") or 0))

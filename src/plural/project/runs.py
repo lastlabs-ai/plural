@@ -100,8 +100,9 @@ class RunRequest:
 
     task: str | None = None
     benchmark: str | None = None
-    model: str | None = None
-    harness: str | None = None
+    models: tuple[str, ...] = ()
+    harnesses: tuple[str, ...] = ()
+    """With ``models``: one Agent per model and Harness pair, a grid when either has several."""
     agent: str | None = None
     attempts: int | None = None
     concurrency: int | Literal["auto"] = 1
@@ -119,7 +120,8 @@ class RunPlan:
     """A validated run: the Job to execute and every input it pins."""
 
     source: ResourceRef
-    agent: Agent
+    agents: tuple[Agent, ...]
+    """One saved Agent, or one per model and Harness the run named."""
     agent_ref: ResourceRef | None
     inputs: list[ResourceRef]
     job: Job
@@ -137,8 +139,25 @@ class RunPlan:
 
     @property
     def harness(self) -> str:
-        """The Harness the Agent runs with; ``native`` when none is named."""
-        return _harness_name(self.agent)
+        """The Harnesses the Agents run with, as the run named them; ``native`` by default."""
+        return ", ".join(
+            dict.fromkeys(
+                str((agent.metadata.get("grid") or {}).get("harness") or _harness_name(agent))
+                for agent in self.agents
+            )
+        )
+
+    @property
+    def model(self) -> str:
+        """The models the Agents call."""
+        return ", ".join(dict.fromkeys(str(agent.model) for agent in self.agents))
+
+    @property
+    def described(self) -> str:
+        """The Agents, by name, for messages and the run record."""
+        if self.agent_ref is not None:
+            return str(self.agent_ref)
+        return ", ".join(str(agent.name) for agent in self.agents)
 
 
 CredentialSource = Callable[[JobSpec, str | None], Mapping[str, Mapping[str, CredentialValue]]]
@@ -254,12 +273,12 @@ def plan_run(
     """
     if bool(request.task) == bool(request.benchmark):
         raise ProjectError("Name exactly one of --task or --benchmark.")
-    if request.agent and (request.model or request.harness):
+    if request.agent and (request.models or request.harnesses):
         raise ProjectError(
             "--agent already names a model and Harness. Use --agent alone, or --model with an "
             "optional --harness."
         )
-    if not request.agent and not request.model:
+    if not request.agent and not request.models:
         raise ProjectError("Name a model with --model, or a saved Agent with --agent.")
     source = (
         ResourceRef(TASK.name, str(request.task))
@@ -269,18 +288,24 @@ def plan_run(
     loaded = workspace.load(source)
     if source.kind == TASK.name:
         loaded = _graded(workspace, loaded)
-    agent, agent_ref, harness_ref = _agent(workspace, request)
+    agents, agent_ref, harness_refs = _agents(workspace, request)
     tasks = [loaded.value] if source.kind == TASK.name else list(loaded.value.tasks)
     for task in tasks:
         policy = task._environment_definition().harness_policy
-        harness_name = _harness_name(agent)
-        if policy.mode == "allowlist" and harness_name not in policy.allowed_harnesses:
-            allowed = ", ".join(policy.allowed_harnesses) or "none"
-            raise ProjectError(
-                f"Environment {task._environment_definition().name!r} does not allow Harness "
-                f"{harness_name!r}. Allowed: {allowed}. Pass --harness <name>."
-            )
+        for harness_name in dict.fromkeys(_harness_name(agent) for agent in agents):
+            if policy.mode == "allowlist" and harness_name not in policy.allowed_harnesses:
+                allowed = ", ".join(policy.allowed_harnesses) or "none"
+                raise ProjectError(
+                    f"Environment {task._environment_definition().name!r} does not allow "
+                    f"Harness {harness_name!r}. Allowed: {allowed}. Pass --harness <name>."
+                )
     shared = [task.name for task in tasks if task._environment_definition().party is not None]
+    if shared and len(agents) > 1:
+        raise ProjectError(
+            f"{', '.join(shared)} {'is' if len(shared) == 1 else 'are'} played by a party of "
+            "Agents, so a grid can't run it: each Agent would need its own seating. Run one "
+            "--model and --harness at a time."
+        )
     if shared and source.kind == TASK.name:
         raise ProjectError(
             f"{', '.join(shared)} {'is' if len(shared) == 1 else 'are'} played by a party of "
@@ -288,6 +313,7 @@ def plan_run(
             "Agent against its opponents, or run it from Python with Job(task, agents=[...])."
         )
     opponents, opponent_refs = _opponents(workspace, loaded.value if shared else None)
+    agent = agents[0]
     if agent.name and agent.name in {opponent.name for opponent in opponents}:
         raise ProjectError(
             f"{agent.name} is one of Benchmark {source.name}'s fixed opponents, so it can't "
@@ -306,7 +332,7 @@ def plan_run(
         refuse_used_heldout(workspace, source.name, loaded.value.heldout)
     job = Job(
         loaded.value,
-        agents=[agent],
+        agents=list(agents),
         opponents=opponents,
         attempts=attempts,
         concurrency=1 if auto else request.concurrency,
@@ -330,14 +356,14 @@ def plan_run(
         [
             source,
             *([agent_ref] if agent_ref else []),
-            *([harness_ref] if harness_ref else []),
+            *harness_refs,
             *opponent_refs,
         ]
     )
     pins = pinned_inputs(workspace, inputs)
     return RunPlan(
         source=source,
-        agent=agent,
+        agents=agents,
         agent_ref=agent_ref,
         inputs=inputs,
         job=job,
@@ -449,8 +475,8 @@ def planned_record(workspace: Workspace, plan: RunPlan) -> tuple[JobSpec, RunRec
         job_id=spec.job_id,
         created_at=_now(),
         source=str(plan.source),
-        agent=str(plan.agent_ref) if plan.agent_ref else plan.agent.name,
-        model=plan.agent.model,
+        agent=plan.described,
+        model=plan.model,
         harness=plan.harness,
         inputs=plan.pins,
         evaluation_track=plan.evaluation_track,
@@ -658,9 +684,11 @@ def run_roots(plan: RunPlan) -> list[ResourceRef]:
         The references, without their dependencies.
     """
     roots = [plan.source, *([plan.agent_ref] if plan.agent_ref else [])]
-    harness_ref = _harness_ref(plan.agent) if plan.agent_ref is None else None
-    if harness_ref is not None:
-        roots.append(harness_ref)
+    if plan.agent_ref is None:
+        for agent in plan.agents:
+            harness_ref = _harness_ref(agent)
+            if harness_ref is not None and harness_ref not in roots:
+                roots.append(harness_ref)
     return roots
 
 
@@ -731,9 +759,9 @@ def submit_client_job(
         else None
     )
     return _submit(
+        workspace,
         client,
         spec,
-        agent=None if agent_ref else _agent_value(workspace, spec.agents[0].agent),
         source=source,
         agent_ref=agent_ref,
         harness_ref=harness_ref,
@@ -1033,10 +1061,10 @@ def _agent_value(workspace: Workspace, definition: AgentDefinition) -> Agent:
 
 
 def _submit(
+    workspace: Workspace,
     client: Client,
     spec: JobSpec,
     *,
-    agent: Agent | None,
     source: ResourceRef,
     agent_ref: ResourceRef | None,
     harness_ref: ResourceRef | None,
@@ -1046,24 +1074,23 @@ def _submit(
     evaluation_track: str | None = None,
 ) -> ClientJob:
     binding = spec.agents[0]
+    agents: dict[str, tuple[str, str]] = {}
+    agent_revision_ids: list[str] = []
     if agent_ref is not None:
-        hosted = (binding.name, binding.agent.content_hash)
-        agent_revision_id = resolved[agent_ref].revision_id
+        agents[binding.content_hash] = (binding.name, binding.agent.content_hash)
+        agent_revision_ids.append(resolved[agent_ref].revision_id)
     else:
-        assert agent is not None, "a run without a saved Agent needs its Agent value"
-        name = slugify(
-            agent.model.replace("/", "-")
-            + (f"-{_harness_name(agent)}" if agent.harness is not None else "")
-        )
-        renamed = agent.model_copy(update={"name": name})
-        pushed = client.agents.push(
-            renamed,
-            harness_revision_id=resolved[harness_ref].revision_id if harness_ref else None,
-        )
-        hosted = (renamed.name, renamed.content_hash)
-        agent_revision_id = str(pushed["id"])
+        for ranked in spec.agents[: len(spec.agents) - len(spec.opponents)]:
+            agent = _agent_value(workspace, ranked.agent)
+            renamed = agent.model_copy(update={"name": _hosted_name(agent)})
+            pushed = client.agents.push(
+                renamed,
+                harness_revision_id=resolved[harness_ref].revision_id if harness_ref else None,
+            )
+            agents[ranked.content_hash] = (renamed.name, renamed.content_hash)
+            agent_revision_ids.append(str(pushed["id"]))
+    names = [name for name, _ in agents.values()]
     _stamp_harness(client, spec, resolved)
-    agents = {binding.content_hash: hosted}
     opponent_ids = []
     for opponent in spec.agents[len(spec.agents) - len(spec.opponents) :]:
         ref = ResourceRef(AGENT.name, opponent.name)
@@ -1074,14 +1101,31 @@ def _submit(
     record = client.jobs.submit(
         spec,
         source_revision_id=resolved[source].revision_id,
-        agent_revision_ids=[agent_revision_id],
+        agent_revision_ids=agent_revision_ids,
         opponent_revision_ids=opponent_ids,
         idempotency_key=idempotency_key,
-        name=f"{source.name} · {binding.name}",
+        name=f"{source.name} · {', '.join(names)}",
         client_job_id=client_job_id,
         evaluation_track=evaluation_track,
     )
     return ClientJob(record=record, agents=agents)
+
+
+def _hosted_name(agent: Agent) -> str:
+    """The hosted name of an Agent a ``--model`` run made.
+
+    One labelled with its model and Harness keeps its name, which says both;
+    any other is named for its full model id and built-in Harness.
+
+    Returns:
+        The name.
+    """
+    if isinstance(agent.metadata.get("grid"), Mapping):
+        return agent.name
+    return slugify(
+        agent.model.replace("/", "-")
+        + (f"-{_harness_name(agent)}" if agent.harness is not None else "")
+    )
 
 
 def refuse_used_heldout(workspace: Workspace, benchmark: str, heldout: Sequence[str]) -> None:
@@ -1160,7 +1204,7 @@ def local_job(workspace: Workspace, job_id: str) -> dict[str, Any]:
             **record,
             **({"detached": away} if away is not None else {}),
             "status": result.status,
-            "trials": [_trial_summary(item) for item in result.trials],
+            "trials": [_trial_summary(item, _names(result.aggregates)) for item in result.trials],
             "aggregates": [item.model_dump(mode="json") for item in result.aggregates],
             "summaries": job_summaries(
                 result.trials,
@@ -1192,7 +1236,7 @@ def local_job(workspace: Workspace, job_id: str) -> dict[str, Any]:
             "succeeded": progress.succeeded,
             "failed": progress.failed,
         },
-        "trials": [_trial_summary(item) for item in progress.trials],
+        "trials": [_trial_summary(item, _names(progress.aggregates)) for item in progress.trials],
         "aggregates": [item.model_dump(mode="json") for item in progress.aggregates],
         "summaries": job_summaries(
             progress.trials,
@@ -1451,24 +1495,69 @@ def local_trial(workspace: Workspace, trial_id: str) -> dict[str, Any]:
     }
 
 
-def _agent(
+def _agents(
     workspace: Workspace, request: RunRequest
-) -> tuple[Agent, ResourceRef | None, ResourceRef | None]:
+) -> tuple[tuple[Agent, ...], ResourceRef | None, list[ResourceRef]]:
+    """The run's Agents: a saved one, or one per ``--model`` and ``--harness`` pair.
+
+    In a grid, or with a project ``loop:`` Harness, each Agent is named for its
+    model and Harness, and its version is its content: the same pair with the
+    same Harness is the same Agent.
+
+    Returns:
+        The Agents, the saved Agent's reference, and the project Harnesses named.
+
+    Raises:
+        ProjectError: When two pairs would share a name.
+    """
     if request.agent:
         ref = ResourceRef(AGENT.name, request.agent)
-        return workspace.load(ref).value, ref, None
-    model = str(request.model)
-    harness_name = request.harness or DEFAULT_HARNESS
-    fields: dict[str, Any] = {"model": model, "name": model.rsplit("/", 1)[-1]}
+        return (workspace.load(ref).value,), ref, []
+    harnesses = request.harnesses or (DEFAULT_HARNESS,)
+    grid = len(request.models) > 1 or len(harnesses) > 1
+    agents: list[Agent] = []
+    refs: list[ResourceRef] = []
+    for model in dict.fromkeys(request.models):
+        for harness in dict.fromkeys(harnesses):
+            agent, harness_ref = _agent(workspace, model, harness, grid=grid)
+            agents.append(agent)
+            if harness_ref is not None and harness_ref not in refs:
+                refs.append(harness_ref)
+    names = [agent.name for agent in agents]
+    clashing = sorted({str(name) for name in names if names.count(name) > 1})
+    if clashing:
+        raise ProjectError(
+            f"Two models in the grid share a short name ({', '.join(clashing)}). Save one as "
+            "an Agent with its own name, or run them separately."
+        )
+    return tuple(agents), None, refs
+
+
+def _agent(
+    workspace: Workspace, model: str, harness_name: str, *, grid: bool = False
+) -> tuple[Agent, ResourceRef | None]:
+    short = model.rsplit("/", 1)[-1]
+    fields: dict[str, Any] = {"model": model, "name": short}
+    labelled = grid
     harness_ref = None
     if harness_name != DEFAULT_HARNESS:
-        from plural.harness.builtins import BUILTIN_HARNESS_NAMES
+        from plural.harness.builtins import BUILTIN_HARNESS_NAMES, LoopHarness
 
         if harness_name in BUILTIN_HARNESS_NAMES:
             fields["harness"] = harness_name
         else:
-            harness_ref = ResourceRef(HARNESS.name, harness_name)
-            fields["harness"] = workspace.load(harness_ref).value
+            loaded = workspace.load(ResourceRef(HARNESS.name, harness_name)).value
+            if isinstance(loaded, LoopHarness):
+                # Its options alone don't name it, so the Agent's name and label do,
+                # the same in every run, local or hosted.
+                fields.update(loaded.agent_fields())
+                labelled = True
+            else:
+                harness_ref = ResourceRef(HARNESS.name, harness_name)
+                fields["harness"] = loaded
+    if labelled:
+        fields["name"] = f"{short}-{harness_name}"
+        fields["metadata"] = {"grid": {"model": model, "harness": harness_name}}
     try:
         agent = Agent.model_validate(
             fields, context={"catalog": workspace.catalog, "root": workspace.project.root}
@@ -1476,7 +1565,7 @@ def _agent(
     except ValidationError as exc:
         messages = [str(error["msg"]).removeprefix("Value error, ") for error in exc.errors()]
         raise ProjectError(" ".join(messages)) from None
-    return agent, None, harness_ref
+    return agent, harness_ref
 
 
 def _harness_name(agent: Agent) -> str:
@@ -2003,10 +2092,15 @@ def _checkpoint_bundle(workspace: Workspace, task: TaskDefinition) -> str | None
     return str(bundle)
 
 
-def _trial_summary(result: TrialResult) -> dict[str, Any]:
+def _trial_summary(result: TrialResult, agents: Mapping[str, str] | None = None) -> dict[str, Any]:
     return {
         "trial_id": result.receipt.trial_id,
         "status": result.status,
+        **(
+            {"agent": agents.get(result.receipt.agent_digest, result.receipt.agent_digest)}
+            if agents is not None
+            else {}
+        ),
         "task": result.receipt.task_pin.name,
         "attempt": result.receipt.attempt,
         "model": result.receipt.model.catalog_model_id,

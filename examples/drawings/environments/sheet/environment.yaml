@@ -1,0 +1,14 @@
+# Environment: no Apps, only a workspace with the Task's drawing in it. How the Agent
+# sees the sheet is up to its Harness: whole pages in the first message, or a viewer.
+name: sheet
+version: 1.0.0
+description: A workspace with one architectural sheet, and no Apps.
+overview: The sheet is a PDF in the resources folder.
+readme: README.md
+
+runtime:
+  provider: local
+
+limits:
+  max_turns: 16
+  max_seconds: 300

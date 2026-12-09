@@ -1,0 +1,25 @@
+{
+  "about": "Model turns for examples/drawings' 2 x 2 grid, played back by tests/unit/test_drawings_grid.py. Written by hand in the shape of a recorded run; re-record it live before 1.0.",
+  "cells": {
+    "openai/gpt-5.6-luna pages": [
+      {"content": "D201: 90 MIN\nD202: 60 MIN\nD203: 90 MIN\nD204: NONE"}
+    ],
+    "anthropic/claude-haiku-4-5 pages": [
+      {"content": "The tags are too small to read at this resolution. D201: 90 MIN"}
+    ],
+    "openai/gpt-5.6-luna viewer": [
+      {"tool": "pdf_viewer_open", "arguments": {"path": "../resources/task-resources/resources/A-201.pdf"}},
+      {"tool": "pdf_viewer_search", "arguments": {"text": "MIN"}},
+      {"tool": "pdf_viewer_zoom", "arguments": {"level": 4, "x": 0.5, "y": 0.5}},
+      {"tool": "pdf_viewer_screenshot", "arguments": {}},
+      {"content": "D201: 90 MIN\nD202: 60 MIN\nD203: 20 MIN\nD204: NONE\nD205: 45 MIN\nD206: 90 MIN"}
+    ],
+    "anthropic/claude-haiku-4-5 viewer": [
+      {"tool": "pdf_viewer_open", "arguments": {"path": "../resources/task-resources/resources/A-201.pdf"}},
+      {"tool": "pdf_viewer_search", "arguments": {"text": "MIN"}},
+      {"tool": "pdf_viewer_zoom", "arguments": {"level": 4, "x": 0.5, "y": 0.5}},
+      {"tool": "pdf_viewer_screenshot", "arguments": {}},
+      {"content": "D201: 90 MIN\nD202: 60 MIN\nD203: 20 MIN\nD204: NONE\nD205: 15 MIN\nD206: 90 MIN"}
+    ]
+  }
+}

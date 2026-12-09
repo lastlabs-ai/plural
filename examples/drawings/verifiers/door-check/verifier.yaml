@@ -1,0 +1,18 @@
+# Verifier: compares the Agent's door list with the answer key.
+# doors_right is the share of doors listed with the right rating; every_door is a gate,
+# so a Trial passes only when every door is right and nothing else is listed.
+name: door-check
+version: 1.0.0
+type: code
+run: verify.py
+checks:
+  - name: doors_right
+    scale: [0, 1]
+    levels:
+      0: No door listed with its right rating.
+      1: Every door listed with its right rating.
+    description: The share of the sheet's doors listed with the right fire rating.
+  - name: every_door
+    pass_fail: true
+    gate: true
+    description: Every door is listed with its right rating, and no door that isn't there.
