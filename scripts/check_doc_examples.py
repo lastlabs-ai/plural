@@ -150,7 +150,12 @@ PLURAL_SHIM = """#!{python}
 import os, re, shlex, sys
 command = " ".join(shlex.quote(item) for item in sys.argv[1:])
 if re.search({safe!r}, command):
-    os.execv({plural!r}, [{plural!r}, *sys.argv[1:]])
+    # The real CLI sees the real docker and python, not these shims.
+    shims = os.path.dirname(os.path.abspath(__file__))
+    path = os.pathsep.join(
+        item for item in os.environ.get("PATH", "").split(os.pathsep) if item != shims
+    )
+    os.execve({plural!r}, [{plural!r}, *sys.argv[1:]], {{**os.environ, "PATH": path}})
 print(f"(docs check: not run: plural {{command}})")
 """
 PYTHON_SHIM = """#!{python}

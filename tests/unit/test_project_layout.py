@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from plural.cli.main import app
 from plural.project import Project, ProjectError, ResourceRef, Workspace, check_name
-from plural.project.runs import RunPlan, RunRequest, plan_run, without_docker
+from plural.project.runs import RunPlan, RunRequest, plan_run, tasks_without_docker, without_docker
 from plural.trust import FALLBACK_PLACEMENT
 
 runner = CliRunner()
@@ -145,6 +145,35 @@ def test_without_docker_an_unset_runtime_runs_here_and_a_named_one_stops(
         with pytest.raises(ProjectError, match="Start Docker") as stopped_with:
             without_docker(Workspace(Project.at(root)), plan(), docker_running=False)
         assert stopped_with.value.problems == ["queue"]
+
+
+def test_validate_probes_move_off_docker_by_the_same_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    invoke("init", "desk")
+    root = tmp_path / "desk"
+    monkeypatch.chdir(root)
+    invoke("env", "init", "queue")
+    workspace = Workspace(Project.at(root))
+    authored = workspace.load(ResourceRef("task", "queue-first")).value
+
+    same, moved = tasks_without_docker(workspace, [authored], docker_running=True)
+    assert (same, moved) == ([authored], [])
+
+    (task,), moved = tasks_without_docker(workspace, [authored], docker_running=False)
+    assert moved == ["queue"]
+    runtime = task._environment_definition().runtime
+    assert (runtime.provider, runtime.placement) == ("local", {FALLBACK_PLACEMENT: "docker"})
+    assert task.content_hash != authored.content_hash
+
+    manifest = root / "environments/queue/environment.yaml"
+    manifest.write_text(manifest.read_text() + "runtime:\n  provider: docker\n")
+    named = Workspace(Project.at(root))
+    with pytest.raises(ProjectError, match="Start Docker"):
+        tasks_without_docker(
+            named, [named.load(ResourceRef("task", "queue-first")).value], docker_running=False
+        )
 
 
 def test_unfinished_work_runs_locally_but_is_never_pushed(
