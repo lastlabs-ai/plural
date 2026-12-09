@@ -21,7 +21,7 @@ Evaluating an AI is like setting an exam, and Plural names each part:
 | A system the AI works with | **App** | The Wordle game |
 | The world | **Environment** | The game, and where it runs |
 | One assignment | **Task** | "The secret word is CRANE" |
-| The marking scheme | **Verifier** | Did the Agent guess the word? |
+| The grading rules | **Verifier** | Did the Agent guess the word? |
 | The contestant | **Agent** | A model plus its instructions |
 | The exam | **Benchmark** | Ten games and how to rank them |
 | One sitting | **Job** | Three Agents on this Benchmark |
@@ -90,8 +90,9 @@ checks are all numbers has no score, so its Benchmark ranks on one of the number
 A check marked `gate: true` is a **gate**. Only gates decide pass or fail: a Trial
 passes when every applicable gate passes. So there are two rates:
 
-- **Success rate**: the share of valid Trials whose score reached the success
-  threshold. A Trial that failed for an infrastructure reason isn't valid.
+- **Success rate**: the share of scored Trials whose score reached the Benchmark's
+  success threshold. A Trial with no score is left out: one that wasn't judged, or one
+  lost to an infrastructure error. An Agent's own failure scores 0, so it counts.
 - **Pass rate**: the share of judged Trials that passed every gate. A Trial is judged
   when at least one gate applies to it.
 
@@ -121,9 +122,11 @@ If your agent runs as its own service, connect it as an **External Agent**. An E
 Agent has no Harness. The Job sends it each episode and runs its actions through the
 Apps. See [Bring your own agent](../guides/connect-external-agent.md).
 
-Model calls go through the Plural gateway and need a Plural API key. There are two
-exceptions: an Agent that calls no model, and one that calls its own OpenAI-compatible
-endpoint. See [Agents](../project/agents.md).
+By default, model calls go through Plural's gateway, on your Plural account. Your own
+provider keys and local models work the same way. Point the Agent at an
+OpenAI-compatible `endpoint`: your provider's API, or a model server on your machine. Those runs need no Plural account. They show Not verified, because Plural
+has no copy of the model calls. See
+[Use your own endpoint](../project/agents.md#use-your-own-endpoint).
 
 ## Benchmark
 

@@ -125,7 +125,10 @@ def _isolation(facts: TrustFacts) -> tuple[Isolation, list[str]]:
     if facts.docker_missing:
         shared.append("Docker isn't running (start Docker to verify)")
     elif facts.provider == "local":
-        shared.append("ran with the local Runtime, as you (use Docker to verify)")
+        shared.append(
+            "ran on the local Runtime, under your own user account with no sandbox "
+            "(use Docker to verify)"
+        )
     if facts.app_isolation == "none" and facts.provider != "local":
         shared.append(
             "the Agent shared an OS user with the Apps and Verifiers "

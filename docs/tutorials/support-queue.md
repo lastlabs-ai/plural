@@ -44,7 +44,7 @@ parts:
 
 - **The world** (Environment): `support-queue`, the help desk and its rules.
 - **Three assignments** (Tasks): `ticket-1`, `ticket-2`, and `ticket-3`, one ticket each.
-- **The marking scheme** (Verifier): `correct-category`, which checks the team and the
+- **The grading rules** (Verifier): `correct-category`, which checks the team and the
   reply.
 - **The exam** (Benchmark): `support-triage`, the three tickets together.
 - **Three contestants** (Agents): `careful` and `concise` use a real model with
@@ -232,7 +232,7 @@ Running benchmark/support-triage with agent/scripted (openai/gpt-5.6-luna) local
   [1/3] trl_23e77316365462b67aa16bf7  ticket-2  succeeded  score=1.000  | 1 succeeded, 0 failed, mean 1.000
   ...
 Job job_7148633e89ef072cfabc59f2 succeeded.
-  scripted: score 1.00 (95% 1.00 to 1.00), success rate 100%, over 3 Tasks; Not verified: ran with the local Runtime, as you (use Docker to verify); ...
+  scripted: score 1.00 (95% 1.00 to 1.00), success rate 100%, over 3 Tasks; Not verified: ran on the local Runtime, under your own user account with no sandbox (use Docker to verify); ...
 ```
 
 Your ids will differ. The run is one **Job**, and each attempt at one ticket is a
@@ -277,7 +277,7 @@ Trial trl_1192d872a783e96b16469564 (local) succeeded
   Score:          1.0
   Stopped:        environment_terminated
   Artifacts:      .../.plural/jobs/job_7148.../trials/trl_1192.../executions/0/artifacts
-  Trust:          Not verified: ran with the local Runtime, as you (use Docker to verify); ...
+  Trust:          Not verified: ran on the local Runtime, under your own user account with no sandbox (use Docker to verify); ...
   Verifier correct-category: succeeded score=1.0
     - status=resolved
     - category=account

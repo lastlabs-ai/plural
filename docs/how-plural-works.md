@@ -56,9 +56,9 @@ runs have the same hash, and `plural job rerun` repeats a Job exactly, even afte
 you edit your files. `--dry-run` shows the plan and stops.
 
 **2. Choose where it runs.** The Job runs from your machine. Each Trial runs in the
-Runtime that its Environment names. An Environment may ask for Docker when Docker
-isn't running. Then Plural runs it locally, and says that those Trials can't be
-Verified. With `--detach`, the Job runs from a cloud sandbox instead of your machine.
+Runtime that its Environment names, or in Docker when it names none. When Docker
+isn't running, such an Environment runs on your machine instead, and Plural says that
+those Trials can't be Verified. With `--detach`, the Job runs from a cloud sandbox instead of your machine.
 
 **3. Run the episode.** One App host per Trial holds the Apps, their secrets, and the
 Verifiers' step hooks. In a sandbox, the App host runs as its own OS user. The Agent
@@ -68,7 +68,7 @@ signature outside the Runtime.
 
 After each action, the Agent receives only `observation`, `rendered`, `terminated`,
 and `truncated`. It also gets the step number, and the action's error, if any. It never
-receives a reward, State, a check, or a score.
+receives State, a check, or a score.
 
 The episode ends for one of the reasons in `plural.verifiers.STOP_REASONS`:
 
@@ -82,8 +82,8 @@ The episode ends for one of the reasons in `plural.verifiers.STOP_REASONS`:
 | `error` | Something failed. |
 
 **4. Grade it.** After the episode, each Verifier reads what happened, including the
-final State and the answer key. It gives each check a value, with evidence. Plural
-computes the score from the checks.
+final State and the answer key. It gives each check a value. Plural computes the score
+from the checks.
 
 **5. Keep the record.** Each Trial keeps its files in its own folder:
 
@@ -93,7 +93,7 @@ computes the score from the checks.
 - `state.json`: the final State;
 - `result.json`: the outcome, the score, and the trust facts.
 
-Rewards, observations, and outcomes come from the App host's `steps.jsonl`. They never
+Observations and outcomes come from the App host's `steps.jsonl`. They never
 come from files the Agent writes. A step that the App host never ran is marked as
 unverified.
 
@@ -165,7 +165,7 @@ Each reason names what happened and, in brackets, the fix. These are common ones
 
 | Reason | Fact |
 | --- | --- |
-| ran with the local Runtime, as you (use Docker to verify) | `isolation` |
+| ran on the local Runtime, under your own user account with no sandbox (use Docker to verify) | `isolation` |
 | Docker isn't running (start Docker to verify) | `isolation` |
 | model calls went directly to your provider (route them through Plural's gateway to verify) | `model_calls` |
 | your Harness could call models directly over the open internet (set network: allowlist to verify) | `model_calls` |
@@ -196,8 +196,16 @@ score.
 **Pass rate.** A Trial passes when every applicable gate passes. The pass rate is the
 share of judged Trials that passed. A Trial is judged when at least one gate applies.
 
-**Success rate.** The success rate is the share of Trials whose score reached the
-Benchmark's `success_threshold`, which is 1.0 by default.
+**Success rate.** The success rate is the share of scored Trials whose score reached
+the Benchmark's `success_threshold`, which is 1.0 by default. A Trial with no score is
+left out: one that wasn't judged, or one lost to an infrastructure error. An Agent's
+own failure scores 0, so it counts.
+
+**Numbers without a score.** A Task whose Verifiers declare only `number` checks has
+no score by design. Its Benchmark ranks on one of the numbers as `primary_metric`, such
+as a shop's profit in USD, in that check's `direction`. Such a Task has no success rate
+and no mean score. This differs from a Trial that isn't judged: there, the Task has
+`pass_fail` or `scale` checks, but none applied.
 
 **pass^k.** With several attempts per Task, pass^k is the share of Tasks where *every*
 attempt reached the success threshold. It shows reliability, not luck. Set the number
@@ -250,11 +258,10 @@ A Verifier declares **checks**. Each check is one of three kinds:
 - `pass_fail`: true or false.
 - `scale`: a level from a range, with a description for each level.
 - `number`: a measurement with a unit, such as `margin_usd`. It can also have a
-  `direction` and a `target`.
+  `direction` and a `target`. A `number` check with `over_time` is recorded after
+  each step, such as a shop's cash over a season.
 
-A check with `gate: true` is a gate. Plural turns each check into a metric with a kind:
-`binary`, `rating`, `number`, or `running`. A `running` metric is a number that a
-code Verifier's `measure` hook records after each step.
+A check with `gate: true` is a gate.
 
 Use a `code` Verifier whenever a program can check the result exactly. Use a `judge`
 when it can't. A judge is a model that answers each check as a question. `looks_at`
@@ -302,9 +309,14 @@ The model never chooses a finding's status. Plural computes it from the forks:
 | Status | When |
 | --- | --- |
 | `confirmed` | A fork did better than its controls. |
-| `refuted` | Every fork that decided did no better. |
+| `refuted` | Every fork that decided ruled out an improvement. |
 | `inferred` | There were no forks, or the cause lies outside the Agent. |
 | `inconclusive` | Anything else. |
+
+A fork **decided** when it ran enough attempts to compare: at least 3 forks and 3
+controls from the same point. It **ruled out an improvement** when the top of its 95%
+interval was at or below zero. Even the best case then showed no gain over its controls.
+A fork with fewer attempts doesn't count either way.
 
 A fix is a new revision of the Agent. `plural agent revise` writes one from a
 `confirmed` finding, and refuses anything less. Then prove the fix with a new Job on
@@ -325,7 +337,7 @@ computes every number in it. The report has these sections, in order:
 1. **How the Agent performs**: for each Agent, the Trials, the pass rate, and the
    success rate. Then the mean score with its interval, and pass^k. With Benchmark `categories`,
    it also gives pass^k for each category. A table follows, with one row for each
-   metric.
+   check, and for cost, latency, turns, tokens, and `succeeded`.
 2. **Why it fails**: the failed Trials by cause, and how many causes were confirmed.
    Add `--findings` to list each finding.
 3. **What changed**: with `--compare`, each verdict, the change, and its interval, on

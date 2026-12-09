@@ -429,9 +429,10 @@ supplies the values when it starts, so nothing secret is saved with the Environm
 A Job checks that every name has a value before it starts anything. Read about
 [credentials and secrets](../concepts/apps.md#credentials-and-secrets).
 
-Model calls go through the Plural gateway, so `plural run` needs a Plural API key.
-Get one from `plural auth login`, or export `PLURAL_API_KEY`. An Agent that calls its
-own OpenAI-compatible endpoint needs no key. Read [Agents](agents.md).
+By default, model calls go through Plural's gateway, which needs a Plural API key.
+Get one from `plural auth login`, or export `PLURAL_API_KEY`. An Agent with your own
+provider key or a local model needs no Plural key. Read
+[Use your own endpoint](agents.md#use-your-own-endpoint).
 
 ### Runtime variables
 

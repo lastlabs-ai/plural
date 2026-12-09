@@ -143,7 +143,7 @@ How Plural measures an Agent and finds out why it fails. Score and reward keep
 - **Pass:** pass and fail come only from gates. A Trial passes when every gate that
   applies passes (`TrialResult.passed`). With none applicable, the Trial
   neither passes nor fails, and `passed` is `None`.
-- **Success rate, pass rate:** the success rate is the share of judged Trials whose
+- **Success rate, pass rate:** the success rate is the share of scored Trials whose
   score reached the Benchmark's success threshold. A Task with no score has none. The pass
   rate is the share of Trials with an applicable gate that passed every one.
 - **Calibrated:** a judge that agreed with a person on 80% of at least 20 Trials the

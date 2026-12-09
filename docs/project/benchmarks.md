@@ -75,6 +75,9 @@ plural benchmark push support-triage --with-deps
 `validate` checks the Benchmark and everything it depends on. `push` saves an
 immutable, private revision, as for [Tasks](tasks.md#push-and-pull).
 
+`scoring.metric` is only the score's display name, "Score" by default. It never changes
+what the Benchmark ranks on.
+
 `primary_metric` is what the Benchmark ranks on. It defaults to `score`, and can name
 any [check](verifiers.md#checks) that its Verifiers declare, such as `net_worth_usd` in
 the `vending-sim` example. A named metric ranks on its mean over the Trials it applied
@@ -182,8 +185,8 @@ Read four numbers together, because one average hides the tradeoffs.
 - **Latency:** the mean seconds per attempt, over the attempts that reported it.
 - **Cost:** the measured model usage in USD, totaled per Agent.
 
-The run summary also shows the **success rate**: the share of attempts whose score
-reached `success_threshold`. When Verifiers declare
+The run summary also shows the **success rate**: the share of scored Trials whose
+score reached `success_threshold`. When Verifiers declare
 [gates](verifiers.md#gates-and-targets), it shows the **pass rate**: the share of
 judged attempts that passed every gate.
 

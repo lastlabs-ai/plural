@@ -116,16 +116,16 @@ the answer key as `episode.expected`:
 
 ```python
 # verifiers/right-team/verify.py
-from plural import Episode, VerifierOutput
+from plural import Episode
 
 
-def check(episode: Episode) -> VerifierOutput:
+def check(episode: Episode) -> dict[str, bool]:
     answer = str(episode.answer or "").strip().lower()
-    return VerifierOutput(
-        checks={"right_team": answer == episode.expected},
-        evidence=[f"answered {answer!r}, expected {episode.expected!r}"],
-    )
+    return {"right_team": answer == episode.expected}
 ```
+
+To also say what a value rests on, return a `VerifierOutput` with `evidence`. Read
+[Evidence and feedback](../project/verifiers.md#code).
 
 ## 5. Write the Tasks
 
@@ -199,8 +199,8 @@ plural job report JOB_ID
 
 pass^3 is the share of Tasks where all three attempts reached the success threshold.
 It shows which kinds of Task the Agent handles reliably. The report also lists every
-number with the Trials that it came from. `plural trial show TRIAL_ID` gives the
-evidence for one Trial, such as `answered 'billing', expected 'support'`.
+number with the Trials that it came from. `plural trial show TRIAL_ID` shows one
+Trial's answer and its checks.
 
 The run is Not verified yet. Step 8 shows how to make it Verified.
 
@@ -218,7 +218,9 @@ plural init triage-project --push
 ```
 
 In a recorded run, each episode carries the gateway's URL and a key for that Trial
-alone, as `episode.gateway`. Call your model through it:
+alone, as `episode.gateway`. A run that isn't recorded has no gateway, so there
+`episode.gateway` is `None`. Call your model through the gateway when there is one,
+and with your own provider key otherwise:
 
 ```python
 # service.py
@@ -228,9 +230,14 @@ from plural.external import serve
 
 def work(episode, run):
     gateway = episode.gateway
-    client = OpenAI(base_url=gateway.url, api_key=gateway.key)
+    if gateway is not None:
+        client = OpenAI(base_url=gateway.url, api_key=gateway.key)
+        model = "openai/gpt-5.6-luna"
+    else:
+        client = OpenAI()  # your own key, from OPENAI_API_KEY
+        model = "gpt-5.6-luna"
     reply = client.chat.completions.create(
-        model="openai/gpt-5.6-luna",
+        model=model,
         messages=[{"role": "user", "content": episode.task.instructions}],
     )
     return reply.choices[0].message.content.strip().lower()
@@ -242,9 +249,9 @@ app = serve.app(work)
 Restart the service, and run the Benchmark again. When pluralintel.com has checked the
 run, `plural job show JOB_ID` shows Verified.
 
-Your agent may call its provider directly instead. Then the run shows this reason:
-"Not verified: model calls went directly to your provider (route them through
-Plural's gateway to verify)".
+A run where your agent calls its provider with its own key works the same way. It
+shows this reason: "Not verified: model calls went directly to your provider (route
+them through Plural's gateway to verify)".
 
 ## Troubleshooting
 
@@ -254,7 +261,7 @@ Plural's gateway to verify)".
 | `refused the episode with HTTP 401` | Give both sides the same signing key. |
 | `The Task's info has 'expected'` | Move the answer from `info` to `expected`. |
 | `did not finish within max_seconds` | Raise `limits.max_seconds`, or make `work` return sooner. |
-| A score of 0 with `answered ''` | Return the answer from `work`. |
+| A score of 0, and `plural trial show` shows no answer | Return the answer from `work`. |
 
 ## Where to go next
 

@@ -88,9 +88,11 @@ authentication.
 
 ## Use your own endpoint
 
-To evaluate a model that isn't in the catalog, such as a fine-tuned one, give the Agent
-an OpenAI-compatible server. Its calls go there directly, not through the Plural
-gateway:
+Give the Agent an OpenAI-compatible server to use your own provider key, a local
+model, or a model that isn't in the catalog. That can be your
+provider's API, such as `https://api.openai.com/v1`, or a server on your machine. Its
+calls go there directly, not through the Plural gateway. The run works the same, and
+its Trials show Not verified, because Plural has no copy of the calls:
 
 ```yaml
 # agents/support-tuned/agent.yaml
@@ -240,8 +242,9 @@ plural run --task ticket-1 --agent support-assistant
 plural run --task ticket-1 --model openai/gpt-5.6-luna
 ```
 
-Every run is a new Job, recorded under `.plural/jobs/`, and in the hosted project with
-`--record`. A live run needs a Plural API key. In Python, use
+Every run is a new Job, saved under `.plural/jobs/`, and recorded in the hosted
+project when the folder is connected. A run through Plural's gateway needs a Plural API
+key; one with your own endpoint doesn't. In Python, use
 `Job(task, agents=[agent]).run()`.
 
 To compare Agents across many Tasks, use a [Benchmark](benchmarks.md). To turn

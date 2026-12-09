@@ -84,9 +84,11 @@ Every run is a new Job. Plural records a CLI run under `.plural/jobs/JOB_ID/`, a
 [The Trial record](trials.md) describes. A Python `Job` runs locally, and isn't
 recorded there. Inside a running event loop, use `await job.run_async()`.
 
-Live model calls go through the Plural gateway, so a run needs a Plural API key: from
+By default, model calls go through Plural's gateway, which needs a Plural API key: from
 `plural auth login` (or `--api-key-stdin`) or `PLURAL_API_KEY`. In Python, pass
-`client=Client(api_key=...)`. An Agent with `auth: none` needs no key.
+`client=Client(api_key=...)`. An Agent with
+[your own endpoint](../project/agents.md#use-your-own-endpoint), or with `auth: none`,
+needs no Plural key.
 
 `plural run` exits with status 1 when a Trial failed or the Job was canceled, so CI
 can stop on it. A Trial that scored 0 still succeeded. A failed Trial couldn't

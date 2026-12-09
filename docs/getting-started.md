@@ -18,7 +18,8 @@ an account only at step 8. If you already have a system or traces, see
 
 ## 1. Install
 
-You need Python 3.10 or newer:
+You need Python 3.10 or newer, and [Docker](https://docs.docker.com/get-docker/)
+running for the default Runtime:
 
 :::tabs
 :::tab pip
@@ -114,15 +115,17 @@ description: Guess a hidden five-letter word in six tries.
 overview: Each guess is marked correct, present, or absent. The secret stays on State.
 python: environment.py:Wordle
 readme: README.md
-runtime:
-  provider: local
 limits:
   max_turns: 6
   max_seconds: 120
 ```
 
-The `local` **Runtime** runs the game on your machine as a trusted subprocess. Check
-the Environment. Validation prints the one tool that the Agent sees, `guess`:
+The Environment names no **Runtime**, so each Trial runs in its own Docker container.
+There the App runs as its own OS user, which the Agent can't read. The first run takes
+longer while Docker gets the image. If Docker isn't running, Plural runs the game on
+this machine instead. It says why, and that those Trials can't be Verified.
+
+Check the Environment. Validation prints the one tool that the Agent sees, `guess`:
 
 ```bash
 plural env validate wordle
@@ -159,17 +162,16 @@ Then replace `verifiers/solved/verify.py` with:
 # verifiers/solved/verify.py
 """Grade the game from its final State."""
 
-from plural import Episode, VerifierOutput
+from plural import Episode
 
 
-def check(episode: Episode) -> VerifierOutput:
+def check(episode: Episode) -> dict[str, bool]:
     """Read the final State, which the Agent never saw."""
-    solved = bool(episode.state.get("solved"))
-    used = 6 - int(episode.state.get("remaining", 6))
-    return VerifierOutput(checks={"solved": solved}, evidence=[f"solved={solved} after {used} guesses"])
+    return {"solved": bool(episode.state.get("solved"))}
 ```
 
-`check` grades what happened, not what the model claims. Plural computes the
+`check` returns a value for each check. It grades what happened, not what the model
+claims. Plural computes the
 **score** from the checks, and a Benchmark ranks on the score. See
 [how checks make a score](project/verifiers.md#checks).
 
@@ -225,7 +227,6 @@ description: Two Wordle puzzles.
 purpose: Whether an Agent can use feedback to find a hidden word.
 tasks: [crane, slate]
 scoring:
-  metric: Success rate
   description: Share of puzzles solved within six guesses.
 ```
 
@@ -238,8 +239,8 @@ key may be visible to the Agent.
 
 ## 8. Sign in and run it
 
-Calling a model needs an account. Sign up at [pluralintel.com](https://pluralintel.com),
-then sign in through the browser:
+By default, the model calls go through Plural's gateway, on your Plural account. Sign
+up at [pluralintel.com](https://pluralintel.com), then sign in through the browser:
 
 ```bash
 plural auth login
@@ -250,18 +251,23 @@ keyring or user config folder, never in a project. In CI, set `PLURAL_API_KEY`
 instead. A project key is best there, because it reaches only one project. Model calls
 are billed to your credits at the provider's price.
 
+Your own provider key or a local model works the same way, with no Plural account.
+Point an Agent at it, as in [Use your own endpoint](project/agents.md#use-your-own-endpoint).
+Its Trials show Not verified, because Plural has no copy of the model calls.
+
 A **Job** runs the Benchmark. Each attempt at one Task is a **Trial**:
 
 ```bash
 plural run --benchmark wordle --model openai/gpt-5.6-luna
 ```
 
-The command prints one line per Trial with its score, and then the Job's id. Look
-closer with these commands:
+The command prints one line per Trial with its score. Then it prints a summary, which
+includes "Not verified: not recorded". That is expected here, because Plural records
+a run only once the folder is connected, in step 9. Look closer with these commands:
 
 ```bash
 plural job show <job-id>        # each Trial, its status and score
-plural trial show <trial-id>    # the score, the Verifier's evidence, and the logs
+plural trial show <trial-id>    # the score, each check, and the logs
 plural job inspect <job-id>     # why each failed Trial failed
 ```
 
@@ -282,9 +288,10 @@ The `--push` option registers the folder as a hosted project. It changes nothing
 your machine. When you are signed in, `plural run` records every run of a connected
 project. Use `--no-record` to keep a run local.
 
-The Job still runs on your machine, and Plural records it as it runs. Open **Jobs** at
-[pluralintel.com](https://pluralintel.com) to see each Trial's guesses, evidence, and
-cost. Nothing becomes public. To run Trials in cloud sandboxes, see
+The Job still runs on your machine, and Plural records it as it runs. The summary now
+says "Not verified: waiting for Plural's checks". Once pluralintel.com has checked the run, its
+Trials show **Verified**. Open **Jobs** at [pluralintel.com](https://pluralintel.com) to
+see each Trial's guesses, checks, and cost. Nothing becomes public. To run Trials in cloud sandboxes, see
 [Track runs and run in the cloud](platform/runs.md).
 
 ## Start from what you have

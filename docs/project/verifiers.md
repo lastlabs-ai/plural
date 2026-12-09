@@ -94,7 +94,7 @@ it passes. A gate whose value is `None` doesn't apply. A Trial with no applicabl
 neither passes nor fails, and the pass rate leaves it out.
 
 The run summary shows the **pass rate**: the share of Trials with an applicable gate
-that passed every gate. Beside it is the **success rate**: the share of judged Trials
+that passed every gate. Beside it is the **success rate**: the share of scored Trials
 whose score reached the Benchmark's success threshold.
 
 `TrialResult.gates` and `TrialResult.passed` hold each Trial's results. Every Trial

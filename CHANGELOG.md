@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every page in the docs nav is rewritten to the style guide: shorter sentences, one term for one thing, and examples that run. Integrity findings are now called integrity flags in the docs.
 - `plural run --help` says that a run in a bound project you're signed in to is recorded by default. It said the run stayed local unless you passed `--record`.
 - `plural verifier try` and `apply` print "totaling", in American spelling like the rest of the CLI.
+- `plural task validate` and `plural benchmark validate` no longer crash when Docker isn't running. Their probes move an Environment that names no Runtime to this machine, by the same rule as `plural run`, and say so. The Trust line says the Trials would have isolation none. An Environment that names Docker still stops with "Start Docker".
+- A local-Runtime Trial's Not verified reason now reads "ran on the local Runtime, under your own user account with no sandbox (use Docker to verify)". It said "ran with the local Runtime, as you".
 - A code Verifier may return a plain mapping of check values, such as `{"price_correct": True}`, instead of a `VerifierOutput`. A command Verifier may write the same mapping as JSON to its result file.
 - Evidence is optional for code Verifiers: `evidence_required` now defaults to `false`. Set `evidence_required: true` to keep failing a Trial whose result has no evidence. A judge Verifier still always needs evidence.
 - Because `evidence_required` is part of a Verifier's content hash, a code Verifier that didn't set it gets a new hash, and a new revision on its next push. Revisions pushed before keep `evidence_required: true`.

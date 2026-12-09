@@ -19,7 +19,7 @@ compare, repeat, and explain.
 
 ## How it works
 
-Think of an exam. The hall, the questions, and the marking scheme stay the same, while
+Think of an exam. The hall, the questions, and the grading rules stay the same, while
 different contestants sit it.
 
 ```mermaid

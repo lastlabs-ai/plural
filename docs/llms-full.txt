@@ -17,7 +17,7 @@ compare, repeat, and explain.
 
 ## How it works
 
-Think of an exam. The hall, the questions, and the marking scheme stay the same, while
+Think of an exam. The hall, the questions, and the grading rules stay the same, while
 different contestants sit it.
 
 ```mermaid
@@ -96,7 +96,8 @@ an account only at step 8. If you already have a system or traces, see
 
 ## 1. Install
 
-You need Python 3.10 or newer:
+You need Python 3.10 or newer, and [Docker](https://docs.docker.com/get-docker/)
+running for the default Runtime:
 
 **pip**
 ```bash
@@ -188,15 +189,17 @@ description: Guess a hidden five-letter word in six tries.
 overview: Each guess is marked correct, present, or absent. The secret stays on State.
 python: environment.py:Wordle
 readme: README.md
-runtime:
-  provider: local
 limits:
   max_turns: 6
   max_seconds: 120
 ```
 
-The `local` **Runtime** runs the game on your machine as a trusted subprocess. Check
-the Environment. Validation prints the one tool that the Agent sees, `guess`:
+The Environment names no **Runtime**, so each Trial runs in its own Docker container.
+There the App runs as its own OS user, which the Agent can't read. The first run takes
+longer while Docker gets the image. If Docker isn't running, Plural runs the game on
+this machine instead. It says why, and that those Trials can't be Verified.
+
+Check the Environment. Validation prints the one tool that the Agent sees, `guess`:
 
 ```bash
 plural env validate wordle
@@ -233,16 +236,15 @@ Then replace `verifiers/solved/verify.py` with:
 # verifiers/solved/verify.py
 """Grade the game from its final State."""
 
-from plural import Episode, VerifierOutput
+from plural import Episode
 
-def check(episode: Episode) -> VerifierOutput:
+def check(episode: Episode) -> dict[str, bool]:
     """Read the final State, which the Agent never saw."""
-    solved = bool(episode.state.get("solved"))
-    used = 6 - int(episode.state.get("remaining", 6))
-    return VerifierOutput(checks={"solved": solved}, evidence=[f"solved={solved} after {used} guesses"])
+    return {"solved": bool(episode.state.get("solved"))}
 ```
 
-`check` grades what happened, not what the model claims. Plural computes the
+`check` returns a value for each check. It grades what happened, not what the model
+claims. Plural computes the
 **score** from the checks, and a Benchmark ranks on the score. See
 [how checks make a score](https://pluralintel.com/docs/project/verifiers#checks).
 
@@ -298,7 +300,6 @@ description: Two Wordle puzzles.
 purpose: Whether an Agent can use feedback to find a hidden word.
 tasks: [crane, slate]
 scoring:
-  metric: Success rate
   description: Share of puzzles solved within six guesses.
 ```
 
@@ -311,8 +312,8 @@ key may be visible to the Agent.
 
 ## 8. Sign in and run it
 
-Calling a model needs an account. Sign up at [pluralintel.com](https://pluralintel.com),
-then sign in through the browser:
+By default, the model calls go through Plural's gateway, on your Plural account. Sign
+up at [pluralintel.com](https://pluralintel.com), then sign in through the browser:
 
 ```bash
 plural auth login
@@ -323,18 +324,23 @@ keyring or user config folder, never in a project. In CI, set `PLURAL_API_KEY`
 instead. A project key is best there, because it reaches only one project. Model calls
 are billed to your credits at the provider's price.
 
+Your own provider key or a local model works the same way, with no Plural account.
+Point an Agent at it, as in [Use your own endpoint](https://pluralintel.com/docs/project/agents#use-your-own-endpoint).
+Its Trials show Not verified, because Plural has no copy of the model calls.
+
 A **Job** runs the Benchmark. Each attempt at one Task is a **Trial**:
 
 ```bash
 plural run --benchmark wordle --model openai/gpt-5.6-luna
 ```
 
-The command prints one line per Trial with its score, and then the Job's id. Look
-closer with these commands:
+The command prints one line per Trial with its score. Then it prints a summary, which
+includes "Not verified: not recorded". That is expected here, because Plural records
+a run only once the folder is connected, in step 9. Look closer with these commands:
 
 ```bash
 plural job show <job-id>        # each Trial, its status and score
-plural trial show <trial-id>    # the score, the Verifier's evidence, and the logs
+plural trial show <trial-id>    # the score, each check, and the logs
 plural job inspect <job-id>     # why each failed Trial failed
 ```
 
@@ -355,9 +361,10 @@ The `--push` option registers the folder as a hosted project. It changes nothing
 your machine. When you are signed in, `plural run` records every run of a connected
 project. Use `--no-record` to keep a run local.
 
-The Job still runs on your machine, and Plural records it as it runs. Open **Jobs** at
-[pluralintel.com](https://pluralintel.com) to see each Trial's guesses, evidence, and
-cost. Nothing becomes public. To run Trials in cloud sandboxes, see
+The Job still runs on your machine, and Plural records it as it runs. The summary now
+says "Not verified: waiting for Plural's checks". Once pluralintel.com has checked the run, its
+Trials show **Verified**. Open **Jobs** at [pluralintel.com](https://pluralintel.com) to
+see each Trial's guesses, checks, and cost. Nothing becomes public. To run Trials in cloud sandboxes, see
 [Track runs and run in the cloud](https://pluralintel.com/docs/platform/runs).
 
 ## Start from what you have
@@ -405,7 +412,7 @@ Evaluating an AI is like setting an exam, and Plural names each part:
 | A system the AI works with | **App** | The Wordle game |
 | The world | **Environment** | The game, and where it runs |
 | One assignment | **Task** | "The secret word is CRANE" |
-| The marking scheme | **Verifier** | Did the Agent guess the word? |
+| The grading rules | **Verifier** | Did the Agent guess the word? |
 | The contestant | **Agent** | A model plus its instructions |
 | The exam | **Benchmark** | Ten games and how to rank them |
 | One sitting | **Job** | Three Agents on this Benchmark |
@@ -474,8 +481,9 @@ checks are all numbers has no score, so its Benchmark ranks on one of the number
 A check marked `gate: true` is a **gate**. Only gates decide pass or fail: a Trial
 passes when every applicable gate passes. So there are two rates:
 
-- **Success rate**: the share of valid Trials whose score reached the success
-  threshold. A Trial that failed for an infrastructure reason isn't valid.
+- **Success rate**: the share of scored Trials whose score reached the Benchmark's
+  success threshold. A Trial with no score is left out: one that wasn't judged, or one
+  lost to an infrastructure error. An Agent's own failure scores 0, so it counts.
 - **Pass rate**: the share of judged Trials that passed every gate. A Trial is judged
   when at least one gate applies to it.
 
@@ -504,9 +512,11 @@ If your agent runs as its own service, connect it as an **External Agent**. An E
 Agent has no Harness. The Job sends it each episode and runs its actions through the
 Apps. See [Bring your own agent](https://pluralintel.com/docs/guides/connect-external-agent).
 
-Model calls go through the Plural gateway and need a Plural API key. There are two
-exceptions: an Agent that calls no model, and one that calls its own OpenAI-compatible
-endpoint. See [Agents](https://pluralintel.com/docs/project/agents).
+By default, model calls go through Plural's gateway, on your Plural account. Your own
+provider keys and local models work the same way. Point the Agent at an
+OpenAI-compatible `endpoint`: your provider's API, or a model server on your machine. Those runs need no Plural account. They show Not verified, because Plural
+has no copy of the model calls. See
+[Use your own endpoint](https://pluralintel.com/docs/project/agents#use-your-own-endpoint).
 
 ## Benchmark
 
@@ -602,7 +612,7 @@ parts:
 
 - **The world** (Environment): `support-queue`, the help desk and its rules.
 - **Three assignments** (Tasks): `ticket-1`, `ticket-2`, and `ticket-3`, one ticket each.
-- **The marking scheme** (Verifier): `correct-category`, which checks the team and the
+- **The grading rules** (Verifier): `correct-category`, which checks the team and the
   reply.
 - **The exam** (Benchmark): `support-triage`, the three tickets together.
 - **Three contestants** (Agents): `careful` and `concise` use a real model with
@@ -787,7 +797,7 @@ Running benchmark/support-triage with agent/scripted (openai/gpt-5.6-luna) local
   [1/3] trl_23e77316365462b67aa16bf7  ticket-2  succeeded  score=1.000  | 1 succeeded, 0 failed, mean 1.000
   ...
 Job job_7148633e89ef072cfabc59f2 succeeded.
-  scripted: score 1.00 (95% 1.00 to 1.00), success rate 100%, over 3 Tasks; Not verified: ran with the local Runtime, as you (use Docker to verify); ...
+  scripted: score 1.00 (95% 1.00 to 1.00), success rate 100%, over 3 Tasks; Not verified: ran on the local Runtime, under your own user account with no sandbox (use Docker to verify); ...
 ```
 
 Your ids will differ. The run is one **Job**, and each attempt at one ticket is a
@@ -832,7 +842,7 @@ Trial trl_1192d872a783e96b16469564 (local) succeeded
   Score:          1.0
   Stopped:        environment_terminated
   Artifacts:      .../.plural/jobs/job_7148.../trials/trl_1192.../executions/0/artifacts
-  Trust:          Not verified: ran with the local Runtime, as you (use Docker to verify); ...
+  Trust:          Not verified: ran on the local Runtime, under your own user account with no sandbox (use Docker to verify); ...
   Verifier correct-category: succeeded score=1.0
     - status=resolved
     - category=account
@@ -1080,15 +1090,15 @@ the answer key as `episode.expected`:
 
 ```python
 # verifiers/right-team/verify.py
-from plural import Episode, VerifierOutput
+from plural import Episode
 
-def check(episode: Episode) -> VerifierOutput:
+def check(episode: Episode) -> dict[str, bool]:
     answer = str(episode.answer or "").strip().lower()
-    return VerifierOutput(
-        checks={"right_team": answer == episode.expected},
-        evidence=[f"answered {answer!r}, expected {episode.expected!r}"],
-    )
+    return {"right_team": answer == episode.expected}
 ```
+
+To also say what a value rests on, return a `VerifierOutput` with `evidence`. Read
+[Evidence and feedback](https://pluralintel.com/docs/project/verifiers#code).
 
 ## 5. Write the Tasks
 
@@ -1162,8 +1172,8 @@ plural job report JOB_ID
 
 pass^3 is the share of Tasks where all three attempts reached the success threshold.
 It shows which kinds of Task the Agent handles reliably. The report also lists every
-number with the Trials that it came from. `plural trial show TRIAL_ID` gives the
-evidence for one Trial, such as `answered 'billing', expected 'support'`.
+number with the Trials that it came from. `plural trial show TRIAL_ID` shows one
+Trial's answer and its checks.
 
 The run is Not verified yet. Step 8 shows how to make it Verified.
 
@@ -1181,7 +1191,9 @@ plural init triage-project --push
 ```
 
 In a recorded run, each episode carries the gateway's URL and a key for that Trial
-alone, as `episode.gateway`. Call your model through it:
+alone, as `episode.gateway`. A run that isn't recorded has no gateway, so there
+`episode.gateway` is `None`. Call your model through the gateway when there is one,
+and with your own provider key otherwise:
 
 ```python
 # service.py
@@ -1190,9 +1202,14 @@ from plural.external import serve
 
 def work(episode, run):
     gateway = episode.gateway
-    client = OpenAI(base_url=gateway.url, api_key=gateway.key)
+    if gateway is not None:
+        client = OpenAI(base_url=gateway.url, api_key=gateway.key)
+        model = "openai/gpt-5.6-luna"
+    else:
+        client = OpenAI()  # your own key, from OPENAI_API_KEY
+        model = "gpt-5.6-luna"
     reply = client.chat.completions.create(
-        model="openai/gpt-5.6-luna",
+        model=model,
         messages=[{"role": "user", "content": episode.task.instructions}],
     )
     return reply.choices[0].message.content.strip().lower()
@@ -1203,9 +1220,9 @@ app = serve.app(work)
 Restart the service, and run the Benchmark again. When pluralintel.com has checked the
 run, `plural job show JOB_ID` shows Verified.
 
-Your agent may call its provider directly instead. Then the run shows this reason:
-"Not verified: model calls went directly to your provider (route them through
-Plural's gateway to verify)".
+A run where your agent calls its provider with its own key works the same way. It
+shows this reason: "Not verified: model calls went directly to your provider (route
+them through Plural's gateway to verify)".
 
 ## Troubleshooting
 
@@ -1215,7 +1232,7 @@ Plural's gateway to verify)".
 | `refused the episode with HTTP 401` | Give both sides the same signing key. |
 | `The Task's info has 'expected'` | Move the answer from `info` to `expected`. |
 | `did not finish within max_seconds` | Raise `limits.max_seconds`, or make `work` return sooner. |
-| A score of 0 with `answered ''` | Return the answer from `work`. |
+| A score of 0, and `plural trial show` shows no answer | Return the answer from `work`. |
 
 ## Where to go next
 
@@ -1278,9 +1295,9 @@ runs have the same hash, and `plural job rerun` repeats a Job exactly, even afte
 you edit your files. `--dry-run` shows the plan and stops.
 
 **2. Choose where it runs.** The Job runs from your machine. Each Trial runs in the
-Runtime that its Environment names. An Environment may ask for Docker when Docker
-isn't running. Then Plural runs it locally, and says that those Trials can't be
-Verified. With `--detach`, the Job runs from a cloud sandbox instead of your machine.
+Runtime that its Environment names, or in Docker when it names none. When Docker
+isn't running, such an Environment runs on your machine instead, and Plural says that
+those Trials can't be Verified. With `--detach`, the Job runs from a cloud sandbox instead of your machine.
 
 **3. Run the episode.** One App host per Trial holds the Apps, their secrets, and the
 Verifiers' step hooks. In a sandbox, the App host runs as its own OS user. The Agent
@@ -1290,7 +1307,7 @@ signature outside the Runtime.
 
 After each action, the Agent receives only `observation`, `rendered`, `terminated`,
 and `truncated`. It also gets the step number, and the action's error, if any. It never
-receives a reward, State, a check, or a score.
+receives State, a check, or a score.
 
 The episode ends for one of the reasons in `plural.verifiers.STOP_REASONS`:
 
@@ -1304,8 +1321,8 @@ The episode ends for one of the reasons in `plural.verifiers.STOP_REASONS`:
 | `error` | Something failed. |
 
 **4. Grade it.** After the episode, each Verifier reads what happened, including the
-final State and the answer key. It gives each check a value, with evidence. Plural
-computes the score from the checks.
+final State and the answer key. It gives each check a value. Plural computes the score
+from the checks.
 
 **5. Keep the record.** Each Trial keeps its files in its own folder:
 
@@ -1315,7 +1332,7 @@ computes the score from the checks.
 - `state.json`: the final State;
 - `result.json`: the outcome, the score, and the trust facts.
 
-Rewards, observations, and outcomes come from the App host's `steps.jsonl`. They never
+Observations and outcomes come from the App host's `steps.jsonl`. They never
 come from files the Agent writes. A step that the App host never ran is marked as
 unverified.
 
@@ -1387,7 +1404,7 @@ Each reason names what happened and, in brackets, the fix. These are common ones
 
 | Reason | Fact |
 | --- | --- |
-| ran with the local Runtime, as you (use Docker to verify) | `isolation` |
+| ran on the local Runtime, under your own user account with no sandbox (use Docker to verify) | `isolation` |
 | Docker isn't running (start Docker to verify) | `isolation` |
 | model calls went directly to your provider (route them through Plural's gateway to verify) | `model_calls` |
 | your Harness could call models directly over the open internet (set network: allowlist to verify) | `model_calls` |
@@ -1418,8 +1435,16 @@ score.
 **Pass rate.** A Trial passes when every applicable gate passes. The pass rate is the
 share of judged Trials that passed. A Trial is judged when at least one gate applies.
 
-**Success rate.** The success rate is the share of Trials whose score reached the
-Benchmark's `success_threshold`, which is 1.0 by default.
+**Success rate.** The success rate is the share of scored Trials whose score reached
+the Benchmark's `success_threshold`, which is 1.0 by default. A Trial with no score is
+left out: one that wasn't judged, or one lost to an infrastructure error. An Agent's
+own failure scores 0, so it counts.
+
+**Numbers without a score.** A Task whose Verifiers declare only `number` checks has
+no score by design. Its Benchmark ranks on one of the numbers as `primary_metric`, such
+as a shop's profit in USD, in that check's `direction`. Such a Task has no success rate
+and no mean score. This differs from a Trial that isn't judged: there, the Task has
+`pass_fail` or `scale` checks, but none applied.
 
 **pass^k.** With several attempts per Task, pass^k is the share of Tasks where *every*
 attempt reached the success threshold. It shows reliability, not luck. Set the number
@@ -1472,11 +1497,10 @@ A Verifier declares **checks**. Each check is one of three kinds:
 - `pass_fail`: true or false.
 - `scale`: a level from a range, with a description for each level.
 - `number`: a measurement with a unit, such as `margin_usd`. It can also have a
-  `direction` and a `target`.
+  `direction` and a `target`. A `number` check with `over_time` is recorded after
+  each step, such as a shop's cash over a season.
 
-A check with `gate: true` is a gate. Plural turns each check into a metric with a kind:
-`binary`, `rating`, `number`, or `running`. A `running` metric is a number that a
-code Verifier's `measure` hook records after each step.
+A check with `gate: true` is a gate.
 
 Use a `code` Verifier whenever a program can check the result exactly. Use a `judge`
 when it can't. A judge is a model that answers each check as a question. `looks_at`
@@ -1524,9 +1548,14 @@ The model never chooses a finding's status. Plural computes it from the forks:
 | Status | When |
 | --- | --- |
 | `confirmed` | A fork did better than its controls. |
-| `refuted` | Every fork that decided did no better. |
+| `refuted` | Every fork that decided ruled out an improvement. |
 | `inferred` | There were no forks, or the cause lies outside the Agent. |
 | `inconclusive` | Anything else. |
+
+A fork **decided** when it ran enough attempts to compare: at least 3 forks and 3
+controls from the same point. It **ruled out an improvement** when the top of its 95%
+interval was at or below zero. Even the best case then showed no gain over its controls.
+A fork with fewer attempts doesn't count either way.
 
 A fix is a new revision of the Agent. `plural agent revise` writes one from a
 `confirmed` finding, and refuses anything less. Then prove the fix with a new Job on
@@ -1547,7 +1576,7 @@ computes every number in it. The report has these sections, in order:
 1. **How the Agent performs**: for each Agent, the Trials, the pass rate, and the
    success rate. Then the mean score with its interval, and pass^k. With Benchmark `categories`,
    it also gives pass^k for each category. A table follows, with one row for each
-   metric.
+   check, and for cost, latency, turns, tokens, and `succeeded`.
 2. **Why it fails**: the failed Trials by cause, and how many causes were confirmed.
    Add `--findings` to list each finding.
 3. **What changed**: with `--compare`, each verdict, the change, and its interval, on
@@ -2186,9 +2215,10 @@ supplies the values when it starts, so nothing secret is saved with the Environm
 A Job checks that every name has a value before it starts anything. Read about
 [credentials and secrets](https://pluralintel.com/docs/concepts/apps#credentials-and-secrets).
 
-Model calls go through the Plural gateway, so `plural run` needs a Plural API key.
-Get one from `plural auth login`, or export `PLURAL_API_KEY`. An Agent that calls its
-own OpenAI-compatible endpoint needs no key. Read [Agents](https://pluralintel.com/docs/project/agents).
+By default, model calls go through Plural's gateway, which needs a Plural API key.
+Get one from `plural auth login`, or export `PLURAL_API_KEY`. An Agent with your own
+provider key or a local model needs no Plural key. Read
+[Use your own endpoint](https://pluralintel.com/docs/project/agents#use-your-own-endpoint).
 
 ### Runtime variables
 
@@ -3468,7 +3498,7 @@ it passes. A gate whose value is `None` doesn't apply. A Trial with no applicabl
 neither passes nor fails, and the pass rate leaves it out.
 
 The run summary shows the **pass rate**: the share of Trials with an applicable gate
-that passed every gate. Beside it is the **success rate**: the share of judged Trials
+that passed every gate. Beside it is the **success rate**: the share of scored Trials
 whose score reached the Benchmark's success threshold.
 
 `TrialResult.gates` and `TrialResult.passed` hold each Trial's results. Every Trial
@@ -4286,9 +4316,11 @@ authentication.
 
 ## Use your own endpoint
 
-To evaluate a model that isn't in the catalog, such as a fine-tuned one, give the Agent
-an OpenAI-compatible server. Its calls go there directly, not through the Plural
-gateway:
+Give the Agent an OpenAI-compatible server to use your own provider key, a local
+model, or a model that isn't in the catalog. That can be your
+provider's API, such as `https://api.openai.com/v1`, or a server on your machine. Its
+calls go there directly, not through the Plural gateway. The run works the same, and
+its Trials show Not verified, because Plural has no copy of the calls:
 
 ```yaml
 # agents/support-tuned/agent.yaml
@@ -4436,8 +4468,9 @@ plural run --task ticket-1 --agent support-assistant
 plural run --task ticket-1 --model openai/gpt-5.6-luna
 ```
 
-Every run is a new Job, recorded under `.plural/jobs/`, and in the hosted project with
-`--record`. A live run needs a Plural API key. In Python, use
+Every run is a new Job, saved under `.plural/jobs/`, and recorded in the hosted
+project when the folder is connected. A run through Plural's gateway needs a Plural API
+key; one with your own endpoint doesn't. In Python, use
 `Job(task, agents=[agent]).run()`.
 
 To compare Agents across many Tasks, use a [Benchmark](https://pluralintel.com/docs/project/benchmarks). To turn
@@ -4914,6 +4947,9 @@ plural benchmark push support-triage --with-deps
 `validate` checks the Benchmark and everything it depends on. `push` saves an
 immutable, private revision, as for [Tasks](https://pluralintel.com/docs/project/tasks#push-and-pull).
 
+`scoring.metric` is only the score's display name, "Score" by default. It never changes
+what the Benchmark ranks on.
+
 `primary_metric` is what the Benchmark ranks on. It defaults to `score`, and can name
 any [check](https://pluralintel.com/docs/project/verifiers#checks) that its Verifiers declare, such as `net_worth_usd` in
 the `vending-sim` example. A named metric ranks on its mean over the Trials it applied
@@ -5021,8 +5057,8 @@ Read four numbers together, because one average hides the tradeoffs.
 - **Latency:** the mean seconds per attempt, over the attempts that reported it.
 - **Cost:** the measured model usage in USD, totaled per Agent.
 
-The run summary also shows the **success rate**: the share of attempts whose score
-reached `success_threshold`. When Verifiers declare
+The run summary also shows the **success rate**: the share of scored Trials whose
+score reached `success_threshold`. When Verifiers declare
 [gates](https://pluralintel.com/docs/project/verifiers#gates-and-targets), it shows the **pass rate**: the share of
 judged attempts that passed every gate.
 
@@ -5455,9 +5491,11 @@ Every run is a new Job. Plural records a CLI run under `.plural/jobs/JOB_ID/`, a
 [The Trial record](https://pluralintel.com/docs/running/trials) describes. A Python `Job` runs locally, and isn't
 recorded there. Inside a running event loop, use `await job.run_async()`.
 
-Live model calls go through the Plural gateway, so a run needs a Plural API key: from
+By default, model calls go through Plural's gateway, which needs a Plural API key: from
 `plural auth login` (or `--api-key-stdin`) or `PLURAL_API_KEY`. In Python, pass
-`client=Client(api_key=...)`. An Agent with `auth: none` needs no key.
+`client=Client(api_key=...)`. An Agent with
+[your own endpoint](https://pluralintel.com/docs/project/agents#use-your-own-endpoint), or with `auth: none`,
+needs no Plural key.
 
 `plural run` exits with status 1 when a Trial failed or the Job was canceled, so CI
 can stop on it. A Trial that scored 0 still succeeded. A failed Trial couldn't
@@ -17118,7 +17156,7 @@ How Plural measures an Agent and finds out why it fails. Score and reward keep
 - **Pass:** pass and fail come only from gates. A Trial passes when every gate that
   applies passes (`TrialResult.passed`). With none applicable, the Trial
   neither passes nor fails, and `passed` is `None`.
-- **Success rate, pass rate:** the success rate is the share of judged Trials whose
+- **Success rate, pass rate:** the success rate is the share of scored Trials whose
   score reached the Benchmark's success threshold. A Task with no score has none. The pass
   rate is the share of Trials with an applicable gate that passed every one.
 - **Calibrated:** a judge that agreed with a person on 80% of at least 20 Trials the
