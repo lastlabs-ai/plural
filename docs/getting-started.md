@@ -235,15 +235,16 @@ repeats it with exactly the same inputs.
 
 ## 9. See it in the web app
 
-Connect this folder to a private hosted project once, then run with `--record`:
+Connect this folder to a private hosted project once, then run again:
 
 ```bash
 plural init wordle --push
-plural run --benchmark wordle --model openai/gpt-5.6-luna --record
+plural run --benchmark wordle --model openai/gpt-5.6-luna
 ```
 
-`--push` registers the folder as a hosted project without changing anything local. The
-Job still runs here and is recorded as it runs; open **Jobs** at
+`--push` registers the folder as a hosted project without changing anything local.
+`plural run` records by default in a bound project when you're signed in; use
+`--no-record` to keep a run local. The Job still runs here and is recorded as it runs; open **Jobs** at
 [pluralintel.com](https://pluralintel.com) to see each Trial's guesses, evidence, and
 cost. Nothing becomes public. To run Trials in cloud sandboxes, see
 [Track runs and run in the cloud](platform/runs.md).

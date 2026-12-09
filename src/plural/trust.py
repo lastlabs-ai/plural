@@ -8,19 +8,22 @@ from what Plural observed, never from what the Harness or the user reported:
   key, the State, the Verifier)? ``sandbox``: a conformant provider, with the
   App host as its own OS user and the network enforced. ``os_user``: separate
   users, but the network wasn't enforced or the provider isn't conformant.
+  ``external``: an External Agent, which runs as its own service; the answer
+  key, the State and the Verifiers never leave Plural's side.
   ``none``: the ``local`` Runtime, or an App host that shared the Agent's user.
 - **Model calls**, does Plural have its own copy of every call?
   ``plural_gateway``: the calls went through Plural's gateway on a key of this
   Trial's own. ``direct``: the user's own keys or endpoint, a local model, an
-  External Agent, or a run that wasn't recorded.
+  External Agent that called its provider itself, or a run that wasn't recorded.
 - **Record**, could anyone have changed the results afterwards? ``attested``
   only when pluralintel.com registered the Trial up front, matched its calls
   against the gateway's log, and re-scored its code Verifiers; until then,
   ``unattested``.
 
-A Trial is Verified with ``sandbox`` or ``os_user``, ``plural_gateway`` and
-``attested``. Publishing needs ``sandbox`` itself. Every fact below its top
-value carries a reason, worded as what happened and, in brackets, the fix.
+A Trial is Verified with ``sandbox``, ``os_user`` or ``external``,
+``plural_gateway`` and ``attested``. Publishing needs ``sandbox`` itself. Every
+fact below its top value carries a reason, worded as what happened and, in
+brackets, the fix.
 """
 
 from __future__ import annotations
@@ -30,11 +33,13 @@ from typing import Any, Literal
 
 from plural.common import FrozenModel
 
-Isolation = Literal["sandbox", "os_user", "none"]
+Isolation = Literal["sandbox", "os_user", "external", "none"]
 ModelCalls = Literal["plural_gateway", "direct"]
 Record = Literal["attested", "unattested"]
 ConformanceStatus = Literal["passed", "failed", "missing"]
 LABELS = ("isolation", "model_calls", "record")
+ISOLATED: frozenset[str] = frozenset({"sandbox", "os_user", "external"})
+"""The isolation values that count toward Verified."""
 FALLBACK_PLACEMENT = "fallback_from"
 """The ``placement`` key a Runtime carries when a run moved it to ``local``."""
 
@@ -45,7 +50,8 @@ class TrustFacts(FrozenModel):
     Attributes:
         provider: Sandbox provider name, such as ``"daytona"``.
         app_isolation: ``"os_user"`` or ``"none"``; ``None`` when the App
-            host never started.
+            host never started, or never runs: an External Agent in an
+            Environment with no Apps.
         network: The network mode the sandbox was created with.
         image_identity: The image or snapshot the sandbox started from, as the
             provider reported it.
@@ -58,11 +64,12 @@ class TrustFacts(FrozenModel):
         host_report_signed: Whether the App host's report carried this
             Trial's signature; ``None`` when it never finished one.
         gateway_log: Whether Plural's gateway logged this Trial's calls on a
-            key of its own, as it does for a recorded run.
+            key of its own, as it does for a recorded run. For an External
+            Agent, only when the gateway logged at least one call on it.
         own_endpoint: Whether the Agent called its own endpoint: the user's
             provider keys, or a local or self-hosted model.
-        external: Whether the Agent is an External Agent, whose own model calls
-            Plural can't see.
+        external: Whether the Agent is an External Agent, which runs as its
+            own service and calls models itself.
         custom_harness: Whether the Agent ran a project's own Harness code,
             which could call a model directly where the network was open.
         docker_missing: Whether the run asked for Docker but fell back to the
@@ -96,7 +103,7 @@ class TrustLabels(FrozenModel):
     """A Trial's three facts, and why each is below its top value.
 
     Attributes:
-        isolation: ``sandbox``, ``os_user`` or ``none``.
+        isolation: ``sandbox``, ``os_user``, ``external`` or ``none``.
         model_calls: ``plural_gateway`` or ``direct``.
         record: ``attested`` or ``unattested``.
         reasons: Per label (``isolation``, ``model_calls``, ``record``), one
@@ -112,6 +119,8 @@ class TrustLabels(FrozenModel):
 
 
 def _isolation(facts: TrustFacts) -> tuple[Isolation, list[str]]:
+    if facts.external:
+        return "external", []
     shared: list[str] = []
     if facts.docker_missing:
         shared.append("Docker isn't running (start Docker to verify)")
@@ -165,13 +174,16 @@ VENDOR_NAMES = {
 NOT_RECORDED = (
     "not recorded (run plural auth login in a project bound to pluralintel.com to verify)"
 )
+OWN_PROVIDER = (
+    "model calls went directly to your provider (route them through Plural's gateway to verify)"
+)
 
 
 def _model_calls(facts: TrustFacts) -> tuple[ModelCalls, list[str]]:
     reasons: list[str] = []
     vendor = VENDOR_NAMES.get(facts.model_vendor or "", facts.model_vendor or "provider")
-    if facts.external:
-        reasons.append("an External Agent calls its models itself, so Plural has no copy")
+    if facts.external and not facts.gateway_log:
+        reasons.append(OWN_PROVIDER)
     if facts.own_endpoint:
         reasons.append("ran with your own model endpoint (use a catalog model to verify)")
     if facts.own_credentials == "key":
@@ -221,7 +233,7 @@ def trust_labels(facts: TrustFacts, *, record: tuple[str, ...] = ()) -> TrustLab
     unattested = list(record)
     if facts.host_report_signed is False:
         unattested.append("the App host's report wasn't signed, so the results could be edited")
-    elif facts.host_report_signed is None:
+    elif facts.host_report_signed is None and not (facts.external and facts.app_isolation is None):
         unattested.append("the App host didn't finish its report")
     if not unattested:
         unattested.append(AWAITING if facts.gateway_log else NOT_RECORDED)
@@ -270,11 +282,12 @@ def verified(labels: TrustLabels | None) -> bool:
     """Whether a Trial is Verified: isolated, through Plural's gateway, and attested.
 
     Returns:
-        True with ``sandbox`` or ``os_user``, ``plural_gateway`` and ``attested``.
+        True with ``sandbox``, ``os_user`` or ``external``, ``plural_gateway``
+        and ``attested``.
     """
     return (
         labels is not None
-        and labels.isolation in {"sandbox", "os_user"}
+        and labels.isolation in ISOLATED
         and labels.model_calls == "plural_gateway"
         and labels.record == "attested"
     )
@@ -295,7 +308,7 @@ def reasons_against(
         One line per reason, without repeats.
     """
     lines: list[str] = []
-    if isolation not in {"sandbox", "os_user"}:
+    if isolation not in ISOLATED:
         lines.extend(
             reasons.get("isolation", ()) or ["Plural didn't observe the Trial's isolation"]
         )
@@ -379,8 +392,10 @@ def publishable(labels: TrustLabels | None) -> bool:
 __all__ = [
     "AWAITING",
     "FALLBACK_PLACEMENT",
+    "ISOLATED",
     "LABELS",
     "NOT_RECORDED",
+    "OWN_PROVIDER",
     "VENDOR_NAMES",
     "ConformanceStatus",
     "Isolation",

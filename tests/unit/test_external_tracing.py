@@ -66,7 +66,7 @@ def _config(**tracing: Any) -> AgentConfig:
     return AgentConfig.model_validate(
         {
             "agent": {"name": "takeoff", "version": "2026.10.3", "model": "acme/v3"},
-            "tracing": tracing,
+            "tracing": {"production": True, **tracing},
         }
     )
 
@@ -105,12 +105,13 @@ def test_the_generated_config_explains_every_field_and_loads(tmp_path: Path) -> 
         path,
         environ={
             "PLURAL_TRACE_FLUSH": "interval:5",
-            "PLURAL_TRACE_PRODUCTION": "false",
+            "PLURAL_TRACE_PRODUCTION": "true",
             "PLURAL_AGENT_VERSION": "2026.11.0",
         },
     )
     assert overridden.tracing.flush == FlushPolicy(mode="interval", interval_seconds=5)
-    assert overridden.tracing.production is False
+    assert config.tracing.production is False
+    assert overridden.tracing.production is True
     assert overridden.agent.version == "2026.11.0"
     with pytest.raises(ConfigurationError, match="not one of end"):
         AgentConfig.load(path, environ={"PLURAL_TRACE_FLUSH": "sometimes"})

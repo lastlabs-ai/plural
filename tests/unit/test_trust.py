@@ -115,6 +115,20 @@ SANDBOXED = {
         ),
         ({"provider": "docker", "app_isolation": "none"}, "isolation", "none", "shared an OS user"),
         ({"provider": "daytona"}, "isolation", "none", "never started"),
+        ({"provider": "local", "external": True}, "isolation", "external", None),
+        ({"provider": "docker", "external": True}, "record", "unattested", "not recorded"),
+        (
+            {"provider": "docker", "external": True},
+            "model_calls",
+            "direct",
+            "went directly to your provider (route them through Plural's gateway to verify)",
+        ),
+        (
+            {"provider": "docker", "external": True, "gateway_log": True},
+            "model_calls",
+            "plural_gateway",
+            None,
+        ),
         (
             {"provider": "docker", "app_isolation": "os_user"},
             "isolation",
@@ -144,7 +158,12 @@ SANDBOXED = {
             "direct",
             "your own Anthropic account",
         ),
-        ({**SANDBOXED, "external": True}, "model_calls", "direct", "External Agent"),
+        (
+            {**SANDBOXED, "external": True, "gateway_log": False},
+            "model_calls",
+            "direct",
+            "your provider",
+        ),
         ({**SANDBOXED, "custom_harness": True}, "model_calls", "plural_gateway", None),
         (
             {**SANDBOXED, "custom_harness": True, "network": "public"},

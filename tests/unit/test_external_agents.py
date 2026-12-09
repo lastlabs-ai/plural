@@ -294,6 +294,57 @@ def test_an_external_agent_calls_models_only_with_its_executions_own_key(
     assert b"plural_trial-execution-key" not in every_byte
 
 
+@pytest.mark.parametrize(
+    ("calls", "model_calls", "reason"),
+    [
+        (3, "plural_gateway", None),
+        (0, "direct", "model calls went directly to your provider"),
+    ],
+)
+def test_an_external_agent_is_verifiable_when_its_calls_use_the_gateway(
+    service: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    calls: int,
+    model_calls: str,
+    reason: str | None,
+) -> None:
+    from plural.execution.engine import EXTERNAL_KEY_MAX_SECONDS
+    from plural.execution.metering import GatewayUsage
+    from plural.trust import AWAITING, attested, verified
+
+    monkeypatch.chdir(tmp_path)
+    _Service.status, _Service.reply = 200, {"response": "12 doors"}
+    ttls: list[int] = []
+
+    def gateway_keys(trial_id: str, execution_id: int, ttl: int) -> str:
+        ttls.append(ttl)
+        return "plural_trial-execution-key"
+
+    job = Job(_task(tmp_path), agents=[_agent(service)])
+    runner = JobRunner(
+        job.spec,
+        environ=dict(os.environ),
+        gateway_keys=gateway_keys,
+        gateway_usage=lambda *_: GatewayUsage(calls, 10 * calls, 5 * calls, 0.0),
+    )
+    trial = asyncio.run(runner.run()).trials[0]
+
+    assert trial.status == "succeeded", trial.error_message
+    assert ttls and ttls[0] <= EXTERNAL_KEY_MAX_SECONDS
+    labels = trial.trust
+    assert labels is not None
+    assert (labels.isolation, labels.model_calls) == ("external", model_calls)
+    assert labels.reasons["isolation"] == ()
+    assert labels.reasons["record"] == (AWAITING,)
+    if reason is None:
+        assert labels.reasons["model_calls"] == ()
+        assert verified(attested(labels))
+    else:
+        assert any(reason in line for line in labels.reasons["model_calls"])
+        assert not verified(attested(labels))
+
+
 def test_an_agent_may_answer_in_its_reply_to_the_start(
     service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

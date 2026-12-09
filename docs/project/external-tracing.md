@@ -46,7 +46,7 @@ plural:
 
 tracing:
   enabled: true
-  production: true
+  production: false
   sample_rate: 1.0
   flush: end
   capture:
@@ -108,9 +108,10 @@ plural agent pull support-bot
 plural secret set SUPPORT_BOT_SIGNING_KEY
 ```
 
-Production tracing needs `PLURAL_API_KEY` wherever the agent runs, or the tracer
-refuses to start. With `production: false`, only the episodes of Plural Jobs are
-traced, sent to the Job with each episode's own token, and no API key is needed.
+With `production: false`, the default, only the episodes of Plural Jobs are traced,
+sent to the Job with each episode's own token, and no API key is needed. Set
+`production: true` to trace runs outside Jobs too; it needs `PLURAL_API_KEY`
+wherever the agent runs, or the tracer refuses to start.
 
 ## 3. Trace the agent
 
@@ -193,7 +194,7 @@ nothing more to set up.
 Use `episode.act(...)` when the Environment has Apps. With no Apps, a Verifier
 compares [`episode.answer`](verifiers.md#check-the-final-answer) with the Task's answer
 key, `episode.expected`; see
-[Connect an External Agent](../guides/connect-external-agent.md).
+[Bring your own agent](../guides/connect-external-agent.md).
 
 ## What the Trial shows
 

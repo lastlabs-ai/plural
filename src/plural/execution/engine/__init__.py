@@ -22,6 +22,7 @@ from plural.execution.engine.job import JobRunner as JobRunner
 from plural.execution.engine.job import job_progress as job_progress
 from plural.execution.engine.plan import ResumePoint as ResumePoint
 from plural.execution.engine.plan import sandbox_lifetime as sandbox_lifetime
+from plural.execution.engine.policy import EXTERNAL_KEY_MAX_SECONDS as EXTERNAL_KEY_MAX_SECONDS
 from plural.execution.engine.policy import GATEWAY_KEY_MAX_SECONDS as GATEWAY_KEY_MAX_SECONDS
 from plural.execution.engine.policy import PACKAGE_INDEX_HOSTS as PACKAGE_INDEX_HOSTS
 from plural.execution.engine.policy import _harness_environment as _harness_environment

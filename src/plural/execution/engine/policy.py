@@ -139,6 +139,8 @@ def default_allowlist(environ: Mapping[str, str], declared: Sequence[str]) -> tu
 
 GATEWAY_KEY_MAX_SECONDS = 7 * 86_400
 """Longest a Trial's gateway key lives; the backend refuses a longer one."""
+EXTERNAL_KEY_MAX_SECONDS = 48 * 3_600
+"""Longest an External Agent's gateway key lives: the cap on a detached run's key."""
 PACKAGE_INDEX_HOSTS = ("pypi.org", "files.pythonhosted.org")
 
 
@@ -243,13 +245,16 @@ async def _execution_environ(
     """The Job's environment, with this execution's own gateway key when it has one.
 
     A recorded run mints a key that calls models for this execution alone, so
-    the key a Harness or an External Agent holds is never the user's own.
+    the key a Harness or an External Agent holds is never the user's own. The
+    key leaves Plural's side with an External Agent, so it lives at most as long
+    as a detached run's key.
     """
     self._gateway_key = None
     needed = self.agent.external is not None or bool(self._job_environ.get("PLURAL_API_KEY"))
     if self.gateway_keys is None or not needed:
         return self._job_environ
-    ttl = min(max(math.ceil(sandbox_lifetime(task)), 600), GATEWAY_KEY_MAX_SECONDS)
+    cap = GATEWAY_KEY_MAX_SECONDS if self.agent.external is None else EXTERNAL_KEY_MAX_SECONDS
+    ttl = min(max(math.ceil(sandbox_lifetime(task)), 600), cap)
     key = await asyncio.to_thread(self.gateway_keys, self.spec.trial_id, execution_id, ttl)
     if not key:
         return self._job_environ

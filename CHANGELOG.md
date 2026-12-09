@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `plural job report` reports pass^k for each Agent: the share of Tasks where every attempt reached the success threshold, with a failed attempt counting as a miss. When the Benchmark has `categories`, it also reports pass^k for each category, so you can see which kinds of Task an Agent handles reliably.
+- `plural env init NAME --no-apps` creates an Environment with no Apps, for an Agent that only answers.
+- A release check, `scripts/check_rescore_image.py`, fails when the re-score sandbox image lacks one of a release's runtime dependencies, and names it. CI runs it against the image the Dockerfile builds; publishing runs it against the published image before uploading to PyPI.
+
+### Changed
+
+- `plural run` records by default in a bound project when you're signed in; use `--no-record` to keep a run local.
+- The guide *Connect an External Agent* is now the tutorial *Bring your own agent*: `plural init`, `plural agent init --external`, a run, and `plural job report`, then links to where to go next. `examples/bring-your-own-agent` proves the same path in CI, starting from `plural agent init --external`.
+- `plural-agent.yaml` from `plural agent init --config` sets `tracing.production: false`, so a service traces Plural Jobs only and needs no Plural API key until you turn production tracing on.
+- **External Agents can be Verified.** A new isolation value, `external`, counts as isolated: the agent runs as its own service, so the answer key, the State and the Verifiers never leave Plural's side. In a recorded run, each episode carries Plural's gateway and a key for that Trial alone, as `episode.gateway` (`episode.gateway.env()` gives `PLURAL_GATEWAY_URL` and `PLURAL_GATEWAY_KEY`). The key calls chat completions only, lasts at most 48 hours like a detached run's key, and is revoked when the Trial ends. An External Agent whose calls the gateway logged on that key has model calls `plural_gateway`, and can be attested and Verified. One that called its provider directly shows `Not verified: model calls went directly to your provider (route them through Plural's gateway to verify)`. The tutorial *Bring your own agent* adds this as an optional last step, and `examples/bring-your-own-agent` asks a model through the gateway in a recorded run. An External Agent's Trial with no Apps no longer says `the Apps never started` or `the App host didn't finish its report`.
+- `plural agent init --external` no longer asks you to fill in `PLURAL-TODO` places it didn't write.
+
+### Fixed
+
+- The sandbox image installs `click`, a runtime dependency since 0.27, so the re-score can import Plural offline.
+
 ## [0.38.0] - 2026-12-08
 
 ### Added

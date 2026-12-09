@@ -895,11 +895,15 @@ def _init_command(app: typer.Typer, kind: ResourceKind) -> None:
         typer.echo(f"Created {kind.label} {name}:")
         for path in written:
             typer.echo(f"  {relative(path, space.project.root)}")
-        typer.echo(
-            f"Fill in the places marked PLURAL-TODO, then run `plural {kind.cli} validate {name}`."
-        )
+        if any("PLURAL-TODO" in path.read_text("utf-8") for path in written):
+            typer.echo(
+                f"Fill in the places marked PLURAL-TODO, then run "
+                f"`plural {kind.cli} validate {name}`."
+            )
 
-    def create_environment(name: str, *, python: bool, bare: bool) -> None:
+    def create_environment(name: str, *, python: bool, bare: bool, no_apps: bool) -> None:
+        if no_apps and python:
+            raise ProjectError("--python makes an App; drop it with --no-apps.")
         space = workspace()
         check_name(name, kind.label)
         root = space.project.root
@@ -907,8 +911,14 @@ def _init_command(app: typer.Typer, kind: ResourceKind) -> None:
         if directory.exists():
             raise ProjectError(f"{relative(directory, root)} already exists. Choose another name.")
         typer.echo(f"Created {kind.label} {name}:")
-        for path in resource_scaffold(kind, name, python=python).write(directory):
+        for path in resource_scaffold(kind, name, python=python, no_apps=no_apps).write(directory):
             typer.echo(f"  {relative(path, root)}")
+        if no_apps:
+            typer.echo(
+                f"Name it in a Task with `plural task init TASK --environment {name}`, "
+                "and check the answer with a Verifier."
+            )
+            return
         task = None
         if not bare:
             for starter_kind, starter, scaffold in starter_scaffolds(name):
@@ -1050,13 +1060,18 @@ def _init_command(app: typer.Typer, kind: ResourceKind) -> None:
                 "--bare",
                 help="Create only the Environment, without the starter Task and Verifier.",
             ),
+            no_apps: bool = typer.Option(
+                False,
+                "--no-apps",
+                help="Create an Environment with no Apps, for an Agent that only answers.",
+            ),
         ) -> None:
             """Create an Environment whose App is a FastMCP server you write.
 
             A starter Task and Verifier come with it, so the example runs and
             scores at once: `plural run --task NAME-first --model MODEL`.
             """
-            create_environment(name, python=python, bare=bare)
+            create_environment(name, python=python, bare=bare, no_apps=no_apps)
 
     elif kind is VERIFIER:
 

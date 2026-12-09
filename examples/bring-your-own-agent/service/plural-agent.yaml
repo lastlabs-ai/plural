@@ -23,7 +23,8 @@ plural:
 
 tracing:
   enabled: true             # PLURAL_TRACE_ENABLED overrides it
-  production: false         # trace runs outside Plural Jobs too (PLURAL_TRACE_PRODUCTION)
+  # true also traces runs outside Plural Jobs, with PLURAL_API_KEY set.
+  production: false         # PLURAL_TRACE_PRODUCTION overrides it
   sample_rate: 1.0          # share of production runs kept; Job runs are always kept
   # When a trace is written: end (once, when the run finishes), interval:SECONDS,
   # or steps:COUNT, which also write it while the run is going. PLURAL_TRACE_FLUSH

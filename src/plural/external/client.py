@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from plural.external.protocol import (
     EpisodeAction,
+    EpisodeGateway,
     EpisodeStart,
     EpisodeTask,
     SignatureError,
@@ -109,6 +110,16 @@ class Episode:
     def files(self) -> tuple[str, ...]:
         """The paths of the files the agent may read."""
         return self.start.files
+
+    @property
+    def gateway(self) -> EpisodeGateway | None:
+        """Plural's model gateway and this Trial's key, in a recorded run; else ``None``.
+
+        Call models through it, with the key as the bearer token, and the Trial
+        can be Verified. ``gateway.env()`` gives ``PLURAL_GATEWAY_URL`` and
+        ``PLURAL_GATEWAY_KEY``.
+        """
+        return self.start.gateway
 
     def tools(self) -> list[dict[str, Any]]:
         """Describe the actions for a model.

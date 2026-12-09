@@ -164,9 +164,9 @@ class TracingSection(_Section):
     """How runs are traced."""
 
     enabled: bool = True
-    production: bool = True
-    """Trace runs outside Plural Jobs too, as production traces of this agent.
-    Runs inside a Job are always traced to that Job."""
+    production: bool = False
+    """Trace runs outside Plural Jobs too, as production traces of this agent,
+    which needs a Plural API key. Runs inside a Job are always traced to that Job."""
     sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)
     """The share of production runs kept. Job runs are always kept."""
     flush: FlushPolicy = Field(default_factory=FlushPolicy)
@@ -327,7 +327,8 @@ plural:
 
 tracing:
   enabled: true             # PLURAL_TRACE_ENABLED overrides it
-  production: true          # trace runs outside Plural Jobs too (PLURAL_TRACE_PRODUCTION)
+  # true also traces runs outside Plural Jobs, with PLURAL_API_KEY set.
+  production: false         # PLURAL_TRACE_PRODUCTION overrides it
   sample_rate: 1.0          # share of production runs kept; Job runs are always kept
   # When a trace is written: end (once, when the run finishes), interval:SECONDS,
   # or steps:COUNT, which also write it while the run is going. PLURAL_TRACE_FLUSH

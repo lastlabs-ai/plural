@@ -32,7 +32,7 @@ from plural.project.checks import saved_checks
 from plural.project.layout import ProjectError
 from plural.project.resources import Workspace
 from plural.project.runs import _load_local, _success_threshold
-from plural.stats import clustered_bootstrap, paired_bootstrap, seed_for
+from plural.stats import clustered_bootstrap, paired_bootstrap, pass_hat_k, seed_for
 from plural.trust import LABELS, verified, why_not_verified
 from plural.verifiers import JudgeVerifier
 
@@ -129,6 +129,11 @@ class PerformanceRow(FrozenModel):
             threshold; a finished Trial with no score is left out.
         score: The mean score and its interval.
         splits: The pass rate on ``dev`` and on ``heldout`` Tasks.
+        k: The most attempts any of the Agent's Tasks had.
+        pass_k: pass^k: the share of Tasks where every attempt reached the
+            success threshold. A failed attempt counts as not reaching it.
+        categories: pass^k on the Tasks of each Benchmark category, keyed by
+            the category's name; empty when the Benchmark has no categories.
         metrics: Every metric the Task's Verifiers declare.
     """
 
@@ -139,6 +144,9 @@ class PerformanceRow(FrozenModel):
     success_rate: FactId | None = None
     score: FactInterval | None = None
     splits: dict[str, FactId | None] = Field(default_factory=dict)
+    k: int = 1
+    pass_k: FactId | None = None
+    categories: dict[str, FactId] = Field(default_factory=dict)
     metrics: list[MetricRow] = Field(default_factory=list)
 
 
@@ -406,6 +414,10 @@ class _Loaded:
         benchmark = source.benchmark if isinstance(source, BenchmarkJobSource) else None
         self.heldout = set(benchmark.heldout) if benchmark is not None else set()
         self.primary_metric = benchmark.primary_metric if benchmark is not None else "score"
+        self.categories = {
+            category.name or category.id: set(category.tasks)
+            for category in (benchmark.categories if benchmark is not None else ())
+        }
         self.threshold = _success_threshold(workspace, record.source)
         self.tasks = {item.content_hash: item for item in self.spec.tasks}
         names = {item.content_hash: item.name for item in self.spec.agents}
@@ -445,8 +457,9 @@ def build_report(
     """
     job = _Loaded(workspace, job_id)
     facts = _Facts()
+    attempts = _by_agent(job, job.result.trials)
     performance = [
-        _performance(job, agent, trials, facts)
+        _performance(job, agent, trials, facts, attempts.get(agent, []))
         for agent, trials in _by_agent(job, job.finished()).items()
     ]
     grid = _grid(job, facts)
@@ -486,8 +499,39 @@ def _by_agent(job: _Loaded, trials: Iterable[TrialResult]) -> dict[str, list[Tri
     return dict(grouped)
 
 
+def _pass_k(
+    job: _Loaded, label: str, attempts: Iterable[TrialResult], facts: _Facts
+) -> tuple[int, FactId | None]:
+    """pass^k over the attempts' Tasks.
+
+    Returns:
+        ``k``, the most attempts any Task had, and the fact; ``None`` with no
+        attempt that counts toward the success rate.
+    """
+    tasks: dict[str, list[bool]] = defaultdict(list)
+    ids: list[str] = []
+    for item in attempts:
+        if not _rated(item):
+            continue
+        tasks[job.task(item)].append(item.score is not None and item.score >= job.threshold)
+        ids.append(item.receipt.trial_id)
+    if not tasks:
+        return 1, None
+    k = max(len(outcomes) for outcomes in tasks.values())
+    share = pass_hat_k(list(tasks.values()))
+    assert share is not None
+    reliable = sum(all(outcomes) for outcomes in tasks.values())
+    noun = "Task" if len(tasks) == 1 else "Tasks"
+    display = f"{percent(share)} ({reliable} of {len(tasks)} {noun})"
+    return k, facts.add(f"{label}: pass^{k}", share, display, ids)
+
+
 def _performance(
-    job: _Loaded, agent: str, trials: list[TrialResult], facts: _Facts
+    job: _Loaded,
+    agent: str,
+    trials: list[TrialResult],
+    facts: _Facts,
+    attempts: Sequence[TrialResult] = (),
 ) -> PerformanceRow:
     ids = [item.receipt.trial_id for item in trials]
     judged = [item for item in trials if item.passed is not None]
@@ -529,7 +573,18 @@ def _performance(
             if members
         },
         "metrics": [],
+        "categories": {},
     }
+    row["k"], row["pass_k"] = _pass_k(job, agent, attempts, facts)
+    for category, members in job.categories.items():
+        _, fact = _pass_k(
+            job,
+            f"{agent}, {category}",
+            [item for item in attempts if job.task(item) in members],
+            facts,
+        )
+        if fact is not None:
+            row["categories"][category] = fact
     for name, spec in sorted(job.metrics().items()):
         values = _grouped(job, trials, lambda item, key=name: item.metrics.get(key))
         if not values:
@@ -1227,6 +1282,13 @@ def render_markdown(report: JobReport) -> str:
                 else []
             ),
             *[f"- Pass rate on {name} Tasks: {v(fact)}" for name, fact in row["splits"].items()],
+            *([f"- pass^{row['k']}: {v(row['pass_k'])}"] if row["pass_k"] else []),
+            *(
+                [f"- pass^{row['k']} by category:"]
+                + [f"  - {name}: {v(fact)}" for name, fact in row["categories"].items()]
+                if row["categories"]
+                else []
+            ),
             "",
             "| Metric | Kind | Better | Applies | Mean | 95% interval | Gate passed |",
             "| --- | --- | --- | --- | --- | --- | --- |",

@@ -134,6 +134,16 @@ plural task push <name> --with-deps
 """
 
 
+_NO_APPS_ENVIRONMENT_YAML = """\
+# Environment: there are no Apps, so the Agent only answers.
+# A Verifier checks the answer as episode.answer.
+name: {name}
+description: The Agent replies with its answer. There are no Apps to act on.
+limits:
+  max_seconds: 120
+"""
+
+
 def resource_scaffold(
     kind: ResourceKind,
     name: str,
@@ -144,17 +154,27 @@ def resource_scaffold(
     harness: str | None = None,
     external: str | None = None,
     python: bool = False,
+    no_apps: bool = False,
     verifier_type: str = "code",
 ) -> Scaffold:
     """Files for ``plural <kind> init <name>``.
 
     An Environment starts as one App whose server is written with FastMCP;
-    ``python=True`` starts it as a Python ``App`` class instead.
+    ``python=True`` starts it as a Python ``App`` class instead, and
+    ``no_apps=True`` starts it with no Apps, for an Agent that only answers.
 
     Returns:
         The resource scaffold, relative to the resource directory.
     """
     cls = class_name(name)
+    if kind is ENVIRONMENT and no_apps:
+        return Scaffold(
+            files={
+                ENVIRONMENT.manifest: _NO_APPS_ENVIRONMENT_YAML.format(name=name),
+                "README.md": f"# {title(name)}\n\nThere are no Apps. The Agent replies with "
+                "its answer, and a Verifier checks it.\n",
+            }
+        )
     if kind is ENVIRONMENT and not python:
         app = name.replace("-", "_")
         return Scaffold(
@@ -801,7 +821,8 @@ instructions: ""
 external:
   url: {url}
   # The secret holding the key both sides sign with. Make one with `plural agent key`,
-  # then set it here and in the service as PLURAL_SIGNING_KEY.
+  # store it with `plural secret set {key}`, and give it to the service
+  # as PLURAL_SIGNING_KEY.
   signing_key: {key}
   # Bump this label with each release of the service.
   version: 0.1.0
