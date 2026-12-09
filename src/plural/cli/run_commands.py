@@ -1861,12 +1861,12 @@ def _print_result(
                 f"coverage {aggregate.coverage:.0%}"
             )
         if aggregate.pass_rate is not None:
-            line += f"; pass rate {aggregate.pass_rate:.0%} (passed every gate)"
+            line += f"; pass rate {aggregate.pass_rate:.0%} of judged Trials"
         typer.echo(f"  {aggregate.agent_name}: {line}")
         for seat_line in _seat_lines(aggregate.model_dump(mode="json").get("seats") or {}):
             typer.echo(seat_line)
     labelled = [trial.trust for trial in result.trials if trial.trust is not None]
-    if labelled:
+    if labelled and not texts:
         typer.echo("  " + counts_text(label_counts(labelled)))
     for line in _reward_warnings(result.trials):
         typer.echo(f"! {line}", err=True)
