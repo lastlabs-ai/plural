@@ -92,10 +92,27 @@ jobs:
       - name: Documentation contract
         run: uv run python scripts/check_docs.py
 
+  # The re-score runs a release offline in the sandbox image, so the image this
+  # Dockerfile builds must hold every runtime dependency. Publish checks the
+  # published image the same way before a release.
+  rescore-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - name: Build the wheel
+        run: uv build --wheel -o dist
+      - name: Build the sandbox image
+        run: docker build --target base -t plural-sandbox:check docker/sandbox
+      - name: The image runs the release
+        run: python3 scripts/check_rescore_image.py dist/*.whl --image plural-sandbox:check
+
   # One stable check name for branch protection, whatever the matrix holds.
   required:
     if: always()
-    needs: [lint, test, examples, docs]
+    needs: [lint, test, examples, docs, rescore-image]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped
