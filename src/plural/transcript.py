@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+
 def _text(value: Any) -> str:
     if value is None:
         return ""
