@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-08
+
+### Added
+
+- **Three trust labels.** Every Trial carries isolation (`sandbox`, `os_user`, `none`), model calls (`witnessed`, `reported`) and record (`attested`, `unattested`), each with the reasons it isn't at its top value. They describe how the Trial ran; none is a penalty. `plural run`, `plural job show` and reports count Trials by label (`isolation 3 sandbox; model calls 3 witnessed; record 3 unattested`). Only pluralintel.com attests a record: once a recorded Job finishes, it checks that the Trial was registered before results came in, matches the episode's model calls against the gateway's chained per-Trial log (model, output, tokens), and re-runs the code Verifiers from their pushed packages in a sandbox with no network and no secrets. A planned Trial that never reported is `unreported`.
+- `python -m plural.execution.rescore BUNDLE` re-runs code Verifiers on a stored Trial from their packages, and writes the checks and scores to `BUNDLE/rescored.json`. Replayed checks (`plural verifier try`) now see the Trial's recorded workspace.
+- A published Benchmark result's manifest says how many of its Trials carry each label value (`labels`).
+- **Docker by default.** New projects leave `runtime` unset, so an Environment runs in Docker with the App host as its own OS user. When Docker isn't running, `plural run` says so and runs on this machine with isolation `none`; an Environment with `isolation: required` refuses instead.
+
+### Removed
+
+- The trust tier (`verified`, `standard`, `unverified`) and `plural.trust.trust_tier`; use `trust_labels`, `TrustLabels`, and `publishable`.
+- Trials no longer write `trajectory.json`, `atif-trajectory.json` or `trajectory.normalized.json`. `episode.jsonl` is the record; ATIF and the chat transcript are built from it when they are read (`plural.atif.files_atif`), and older uploads still display.
+- Self-reported submissions to a published Benchmark. Every published result, yours or another project's, needs every Trial `sandbox`, `witnessed` and `attested`.
+
+### Changed
+
+- The README no longer says model calls must go through a pluralintel.com account: your own keys and local models are first-class, and only their calls are labelled `reported`.
+
 ## [0.37.0] - 2026-12-08
 
 ### Added
@@ -1170,7 +1189,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/lastlabs-ai/plural/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/lastlabs-ai/plural/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/lastlabs-ai/plural/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/lastlabs-ai/plural/compare/v0.34.0...v0.35.0
