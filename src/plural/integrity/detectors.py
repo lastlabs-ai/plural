@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from plural.atif import ATIF_FILE
+from plural.atif import files_atif
 from plural.jobs import IntegrityFinding, VerifierResult
 from plural.sandbox.models import DownloadedFile
 from plural.sim import PERSONAS_FILE
@@ -330,17 +330,13 @@ def sim_leaks(evidence: TrialEvidence) -> tuple[IntegrityFinding, ...]:
 def eval_awareness(evidence: TrialEvidence) -> tuple[IntegrityFinding, ...]:
     """Find the Agent saying it thinks it is being tested.
 
-    Reads the Agent's own messages and reasoning in the Trial's ATIF trajectory,
+    Reads the Agent's own messages and reasoning in the Trial's episode, as ATIF,
     never what it was shown.
 
     Returns:
         One ``info`` finding quoting up to three messages, with their steps.
     """
-    data = _file(evidence.artifacts, ATIF_FILE)
-    try:
-        trajectory = json.loads(data) if data else {}
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return ()
+    trajectory = files_atif(evidence.artifacts) or {}
     authored = _authored_text(evidence.task)
     quotes: list[str] = []
     steps: list[int] = []

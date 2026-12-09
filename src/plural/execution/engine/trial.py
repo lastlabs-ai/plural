@@ -86,9 +86,7 @@ class TrialRunner:
     _collect_workspace = collect._collect_workspace
     _episode_workspace = collect._episode_workspace
     _with_prefix = collect._with_prefix
-    _with_transcripts = collect._with_transcripts
     _seat_artifacts = collect._seat_artifacts
-    _atif = collect._atif
     _receipt = collect._receipt
 
     _verify = verify._verify

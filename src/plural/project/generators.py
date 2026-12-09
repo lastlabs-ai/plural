@@ -94,7 +94,7 @@ def _environment(
     command: str,
     description: str,
     apps: list[dict[str, Any]],
-    runtime: str,
+    runtime: str | None,
     secrets: Sequence[str],
     credentials: Sequence[str] = (),
     connection: str,
@@ -106,7 +106,7 @@ def _environment(
         "overview": description,
         "readme": "README.md",
         "apps": apps,
-        "runtime": _runtime(runtime),
+        **({"runtime": _runtime(runtime)} if runtime else {}),
         "harness_policy": {"mode": "allow_all"},
         "limits": {"max_turns": None, "max_seconds": 600},
     }
@@ -354,7 +354,7 @@ def add_app(
             command="add",
             description=draft.description,
             apps=[draft.entry],
-            runtime=runtime or "local",
+            runtime=runtime,
             secrets=draft.secrets,
             credentials=draft.credentials,
             connection=draft.connection,
@@ -373,7 +373,7 @@ def add_app(
         raise ValueError(
             f"Environment {name} already has an App named {app}. Name this one with --app."
         )
-    current = (manifest.get("runtime") or {}).get("provider")
+    current = (manifest.get("runtime") or {}).get("provider") or "docker"
     if runtime and current and runtime != current:
         raise ValueError(
             f"Environment {name} runs on {current}. Leave out --runtime, or change "
@@ -451,7 +451,7 @@ def add_traces(
     default_app: str = "tools",
     judge_model: str = DEFAULT_JUDGE_MODEL,
     max_tasks: int = 50,
-    runtime: str = "local",
+    runtime: str | None = None,
     root: Path | None = None,
 ) -> Generated:
     """Replay Apps from recorded tool calls, plus Tasks and a Benchmark drafted from them.

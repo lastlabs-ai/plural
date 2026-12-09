@@ -1147,18 +1147,21 @@ def _relayed_daytona(ref: str) -> Any:
     return DaytonaProvider(adapter=HostedDaytonaAdapter(client, runtime=ref))
 
 
-def _expected_tier(name: str, report: Any) -> tuple[str, str]:
-    """The tier a recorded Trial gets on this provider by default, and why not higher."""
-    if name == "local":
-        return "unverified", "the local Runtime runs the Agent as you"
-    if report is None:
-        return "standard", "no conformance report; run plural runtime doctor --conformance"
-    if report.passed:
-        return "verified", ""
-    failed = [item for item in report.checks if not item.passed]
-    first = failed[0] if failed else None
-    reason = f"{first.id} {first.title.lower()}: {first.detail}" if first else "checks missing"
-    return "standard", reason
+def _expected_isolation(name: str, report: Any) -> tuple[str, str]:
+    """The isolation a Trial on this provider gets with its network enforced, and why not higher."""
+    from plural.trust import TrustFacts, trust_labels
+
+    failures = tuple(item.id for item in report.checks if not item.passed) if report else ()
+    labels = trust_labels(
+        TrustFacts(
+            provider=name,
+            app_isolation="none" if name == "local" else "os_user",
+            network="allowlist",
+            conformance="missing" if report is None else "passed" if report.passed else "failed",
+            conformance_failures=failures,
+        )
+    )
+    return labels.isolation, "; ".join(labels.reasons["isolation"])
 
 
 @runtime_app.command("doctor")
@@ -1186,10 +1189,10 @@ def doctor_command(
     ),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Check each sandbox provider, and the trust tier its Trials get.
+    """Check each sandbox provider, and the isolation its Trials get.
 
     With --conformance, run the suite and cache the report; the engine reads it
-    to give each Trial its tier. With --runtime, check the project Runtime whose
+    to label each Trial's isolation. With --runtime, check the project Runtime whose
     sandboxes Plural starts on its own Daytona account: its report is its own.
     """
     import asyncio
@@ -1229,7 +1232,7 @@ def doctor_command(
             )
             save_report(report)
             _share_report(report)
-        tier, reason = _expected_tier(name, report)
+        isolation, reason = _expected_isolation(name, report)
         items.append(
             {
                 "provider": name,
@@ -1239,8 +1242,8 @@ def doctor_command(
                 "reason": doctor.reason,
                 "version": version,
                 "conformance": report_json(report) if report is not None else None,
-                "tier": tier,
-                "tier_reason": reason,
+                "isolation": isolation,
+                "isolation_reason": reason,
             }
         )
 
@@ -1257,9 +1260,9 @@ def doctor_command(
                 mark = "✓" if report["passed"] else "✗"
                 status = f"conformance {report['conformance_version']}  {mark} {report['summary']}"
             label = item["runtime"] or item["provider"]
-            typer.echo(f"Runtime  {label:<8} {status:<40} tier: {item['tier']}")
-            if item["tier_reason"]:
-                typer.echo(f"           {muted(item['tier_reason'])}")
+            typer.echo(f"Runtime  {label:<8} {status:<40} isolation: {item['isolation']}")
+            if item["isolation_reason"]:
+                typer.echo(f"           {muted(item['isolation_reason'])}")
         unrun = [
             item["provider"]
             for item in items
@@ -1267,7 +1270,7 @@ def doctor_command(
         ]
         if unrun:
             typer.echo(f"Next: plural runtime doctor --conformance --provider {unrun[0]}")
-        elif not any(item["tier"] == "verified" for item in items):
+        elif not any(item["isolation"] == "sandbox" for item in items):
             typer.echo(
                 "Next: use Daytona for scores you'll report:  plural runtime doctor "
                 "--conformance --provider daytona"

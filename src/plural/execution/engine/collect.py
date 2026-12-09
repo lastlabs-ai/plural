@@ -12,10 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from plural.agents import AgentBinding
 from plural.apps.host import STATES_FILE
 from plural.apps.workspace import BUNDLE_FILE
-from plural.atif import ATIF_FILE, episode_to_atif
+from plural.atif import files_atif
 from plural.common import ErrorCode, HarnessPackage, content_hash
 from plural.execution.apps import (
     AppHostTampered,
@@ -47,7 +46,6 @@ from plural.sandbox import (
 )
 from plural.sim import PERSONAS_FILE
 from plural.trajectory import normalize_trajectory
-from plural.transcript import TRAJECTORY_FILE, episode_to_messages
 from plural.verifiers import (
     STOP_REASONS,
     Episode,
@@ -309,25 +307,12 @@ def _final_evidence(artifacts: Sequence[DownloadedFile]) -> dict[str, Any] | Non
 
 
 def _trajectory_source(artifacts: Sequence[DownloadedFile]) -> DownloadedFile | None:
-    """The Harness's own trajectory, preferring its ATIF document."""
-    for name in (ATIF_FILE, "trajectory.json", "trajectory.jsonl"):
+    """The trajectory a Harness wrote itself, preferring an ATIF document."""
+    for name in ("atif-trajectory.json", "trajectory.json", "trajectory.jsonl"):
         found = next((item for item in artifacts if Path(item.path).name == name), None)
         if found is not None:
             return found
     return None
-
-
-def _normalized_trajectory_artifact(
-    artifacts: Sequence[DownloadedFile],
-) -> DownloadedFile | None:
-    source = _trajectory_source(artifacts)
-    if source is None:
-        return None
-    try:
-        normalized = normalize_trajectory(source.data)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return None
-    return _json_artifact("trajectory.normalized.json", normalized.model_dump(mode="json"))
 
 
 def _episode_records(artifacts: Sequence[DownloadedFile]) -> list[dict[str, Any]]:
@@ -358,20 +343,6 @@ def _jsonl_artifact(artifacts: Sequence[DownloadedFile], path: str) -> list[dict
             if isinstance(parsed, dict):
                 rows.append(parsed)
     return rows
-
-
-def _transcript(artifacts: Sequence[DownloadedFile]) -> dict[str, Any] | None:
-    """The chat transcript built from ``episode.jsonl``.
-
-    ``None`` when the Harness wrote its own ``trajectory.json`` or the episode
-    recorded neither a model call nor a step.
-    """
-    if any(item.path == TRAJECTORY_FILE for item in artifacts):
-        return None
-    records = _episode_records(artifacts)
-    if not any(record.get("kind") in {"model.call", "environment.step"} for record in records):
-        return None
-    return episode_to_messages(records)
 
 
 def _episode_outcome(artifacts: Sequence[DownloadedFile]) -> EpisodeOutcome:
@@ -540,87 +511,32 @@ def _with_prefix(self: TrialRunner, report: HostReport) -> HostReport:
     )
 
 
-def _with_transcripts(
-    self: TrialRunner,
-    artifacts: tuple[DownloadedFile, ...],
-    execution_id: int,
-    *,
-    binding: AgentBinding,
-    model: Any,
-) -> tuple[tuple[DownloadedFile, ...], float | None]:
-    """Add the chat transcript and ATIF trajectory a Harness's episode yields.
+def _model_cost(artifacts: Sequence[DownloadedFile]) -> float | None:
+    """What the model calls cost, from the episode, or from a trajectory the Harness wrote.
 
-    Returns:
-        The artifacts, and the model cost they record.
+    Nothing is written: ``episode.jsonl`` is the record, and every trajectory
+    view of it is built when it is read.
     """
-    transcript = _transcript(artifacts)
-    if transcript is not None:
-        artifacts = _with_artifact(artifacts, _json_artifact(TRAJECTORY_FILE, transcript))
-    atif = self._atif(artifacts, execution_id, binding=binding, model=model)
+    atif = files_atif(artifacts)
     if atif is not None:
-        artifacts = _with_artifact(artifacts, _json_artifact(ATIF_FILE, atif))
-        return artifacts, atif["final_metrics"].get("total_cost_usd")
-    normalized_trajectory = _normalized_trajectory_artifact(artifacts)
-    if normalized_trajectory is not None:
-        artifacts = _with_artifact(artifacts, normalized_trajectory)
-    return artifacts, _trajectory_cost(artifacts)
+        cost = atif["final_metrics"].get("total_cost_usd")
+        return float(cost) if cost is not None else None
+    return _trajectory_cost(artifacts)
 
 
 def _seat_artifacts(
-    self: TrialRunner, player: _Player, report: HostReport, execution_id: int
+    self: TrialRunner, player: _Player, report: HostReport
 ) -> tuple[DownloadedFile, ...]:
-    """One seat's output, its App steps as the host recorded them, and its transcript.
+    """One seat's output, with its App steps as the host recorded them, and its cost.
 
     Returns:
         The seat's artifacts, at paths relative to its own folder.
     """
     seat = str(player.seat)
     own = _with_host_steps(player.artifacts, HostReport(steps=seat_steps(report.steps, seat)))
-    assignment = next(item for item in self.spec.seats if item.seat == seat)
-    own, player.cost_usd = self._with_transcripts(
-        own, execution_id, binding=player.binding, model=assignment.model
-    )
+    player.cost_usd = _model_cost(own)
     player.artifacts = own
     return own
-
-
-def _atif(
-    self: TrialRunner,
-    artifacts: Sequence[DownloadedFile],
-    execution_id: int,
-    *,
-    binding: AgentBinding | None = None,
-    model: Any = None,
-) -> dict[str, Any] | None:
-    """The ATIF trajectory of this execution, built from its ``episode.jsonl``.
-
-    ``None`` when the Harness wrote its own ``atif-trajectory.json`` or recorded
-    no episode.
-    """
-    if any(item.path == ATIF_FILE for item in artifacts):
-        return None
-    records = _episode_records(artifacts)
-    if not records:
-        return None
-    binding = binding or self.agent
-    resolution = model or self.spec.model
-    return episode_to_atif(
-        records,
-        agent_name=binding.name,
-        agent_version=binding.agent.revision,
-        model_name=resolution.catalog_model_id,
-        session_id=self.spec.trial_id,
-        trajectory_id=f"{self.spec.job_id}:{self.spec.trial_id}:{execution_id}",
-        extra={
-            "plural": {
-                "job_id": self.spec.job_id,
-                "trial_id": self.spec.trial_id,
-                "execution_id": execution_id,
-                "task": self.task.task_id,
-                "harness": self.spec.harness.name if self.spec.harness else "native",
-            }
-        },
-    )
 
 
 def _receipt(
@@ -668,8 +584,7 @@ def _receipt(
 
 
 async def _collect(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
-    agent, players, provider, secrets = (
-        attempt.agent,
+    players, provider, secrets = (
         attempt.players,
         attempt.provider,
         attempt.secrets,
@@ -729,7 +644,7 @@ async def _collect(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
                     *attempt.artifacts,
                     *seat_files(
                         str(player.seat),
-                        self._seat_artifacts(player, stored, execution_id),
+                        self._seat_artifacts(player, stored),
                     ),
                 )
     else:
@@ -767,9 +682,7 @@ async def _collect(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
         costs = [item.cost_usd for item in players if item.cost_usd is not None]
         attempt.cost_usd = math.fsum(costs) if costs else None
     else:
-        attempt.artifacts, attempt.cost_usd = self._with_transcripts(
-            attempt.artifacts, execution_id, binding=agent, model=self.spec.model
-        )
+        attempt.cost_usd = _model_cost(attempt.artifacts)
     self._cost_usd = attempt.cost_usd
     attempt.phases.append(
         PhaseTiming(

@@ -33,6 +33,7 @@ from plural.execution.trial_metrics import (
     task_metric_specs,
     trial_metrics,
 )
+from plural.harness.builtins import BUILTIN_HARNESS_NAMES
 from plural.harness.runner import HarnessExecutionError
 from plural.integrity.detectors import TrialEvidence, detect
 from plural.jobs import (
@@ -61,11 +62,9 @@ from plural.rewards import (
 )
 from plural.sandbox import (
     DownloadedFile,
-    SandboxHandle,
-    SandboxRequirements,
 )
 from plural.tasks import TaskDefinition
-from plural.trust import ConformanceStatus, TrustAssessment, TrustFacts, trust_tier
+from plural.trust import ConformanceStatus, TrustFacts, TrustLabels, trust_labels
 from plural.verifiers import score_of, scored_values
 
 if TYPE_CHECKING:
@@ -88,32 +87,32 @@ def _integrity(
     )
 
 
-def _trust(
-    provider: str,
-    handle: SandboxHandle | None,
-    requirements: SandboxRequirements | None,
-    app_isolation: Literal["os_user", "none"] | None,
-    host_signed: bool | None,
-    conformance: tuple[str, tuple[str, ...]],
-) -> TrustAssessment | None:
-    """The Trial's trust tier from what the engine observed.
+def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels | None:
+    """The Trial's labels from what the engine observed.
 
     None when no episode started: before a sandbox, or before the App host.
     """
-    if handle is None or requirements is None or app_isolation is None:
+    handle, requirements = attempt.sandbox, attempt.sandbox_requirements
+    if handle is None or requirements is None or attempt.app_isolation is None:
         return None
-    status, failures = conformance
-    return trust_tier(
+    status, failures = attempt.conformance
+    agent = self.agent.agent
+    return trust_labels(
         TrustFacts(
             provider=provider,
-            app_isolation=app_isolation,
+            app_isolation=attempt.app_isolation,
             network=requirements.network.value,
             image_identity=handle.image_identity,
             image_pinned=handle.image_pinned,
             snapshot=handle.metadata.get("snapshot"),
             conformance=cast(ConformanceStatus, status),
             conformance_failures=failures,
-            host_report_signed=host_signed,
+            host_report_signed=attempt.host_signed,
+            gateway_log=self._gateway_key is not None,
+            own_endpoint=agent.endpoint is not None,
+            external=agent.external is not None,
+            custom_harness=agent.harness_package is not None
+            and agent.harness_package.definition.name not in BUILTIN_HARNESS_NAMES,
         )
     )
 
@@ -556,14 +555,7 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
         seat_isolation=attempt.seat_isolation,
         seed=attempt.seed,
         integrity=integrity,
-        trust=_trust(
-            provider.sandbox_provider,
-            attempt.sandbox,
-            attempt.sandbox_requirements,
-            attempt.app_isolation,
-            attempt.host_signed,
-            attempt.conformance,
-        ),
+        trust=_trust(self, provider.sandbox_provider, attempt),
         model_identity=self.model_identity,
         metrics=metrics,
         metric_failures=metric_failures(host_report.metric_failures),
@@ -630,14 +622,7 @@ async def _failed(self: TrialRunner, attempt: _Attempt, exc: BaseException) -> T
         else (),
         seat_isolation=attempt.seat_isolation,
         seed=attempt.seed,
-        trust=_trust(
-            provider.sandbox_provider,
-            attempt.sandbox,
-            attempt.sandbox_requirements,
-            attempt.app_isolation,
-            attempt.host_signed,
-            attempt.conformance,
-        ),
+        trust=_trust(self, provider.sandbox_provider, attempt),
         model_identity=self.model_identity,
         metrics=trial_metrics(
             self.task,

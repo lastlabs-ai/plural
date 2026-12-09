@@ -44,8 +44,8 @@ APP_HELP = (
     "--traces, the App for tool calls whose names carry no app__ prefix (default: tools)."
 )
 RUNTIME_HELP = (
-    "Where a new Environment runs: local (a trusted subprocess), docker, or daytona. "
-    "Default: local."
+    "Where a new Environment runs: docker, local (a trusted subprocess), or daytona. "
+    "Default: Docker, or this machine with a warning when Docker isn't running."
 )
 SECRET_HELP = (
     "A setup secret the project supplies, for reset and snapshot hooks. Repeatable. "
@@ -369,7 +369,7 @@ def app_add(
                 default_app=app_name_option or "tools",
                 judge_model=judge_model,
                 max_tasks=max_tasks,
-                runtime=runtime or "local",
+                runtime=runtime,
                 root=root,
             )
         elif mcp:

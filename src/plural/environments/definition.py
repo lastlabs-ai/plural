@@ -283,7 +283,7 @@ class EnvironmentRuntime(FrozenModel):
         default=None,
         description="Whether a Trial may run when the sandbox cannot keep the Agent away "
         "from the App host and Verifiers. Unset, it is required everywhere but the "
-        "local Runtime. best_effort runs anyway and marks the Trial unverified.",
+        "local Runtime. best_effort runs anyway and labels the Trial's isolation none.",
     )
     allowed_hosts: tuple[str, ...] = Field(
         default=(),

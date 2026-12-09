@@ -1,4 +1,4 @@
-"""Every Trial gets a trust tier, and a sandbox that can't isolate the App host fails closed."""
+"""Every Trial gets trust labels, and a sandbox that can't isolate the App host fails closed."""
 
 from __future__ import annotations
 
@@ -27,7 +27,14 @@ from plural.jobs import JobSpec, TaskJobSource
 from plural.sandbox import NetworkMode, SandboxHandle, SandboxRequirements
 from plural.sandbox.conformance import CHECKS, CheckResult, ConformanceReport, save_report
 from plural.tasks import TaskDefinition
-from plural.trust import TrustFacts, trust_tier
+from plural.trust import (
+    TrustFacts,
+    attested,
+    counts_text,
+    label_counts,
+    publishable,
+    trust_labels,
+)
 from plural.verifiers import Check, CodeVerifier, Episode, VerifierOutput
 
 PINNED = "sha256:" + "a" * 64
@@ -82,98 +89,81 @@ def _passed(provider: str) -> ConformanceReport:
     )
 
 
+SANDBOXED = {
+    "provider": "daytona",
+    "app_isolation": "os_user",
+    "network": "allowlist",
+    "conformance": "passed",
+    "host_report_signed": True,
+    "gateway_log": True,
+}
+
+
 @pytest.mark.parametrize(
-    ("facts", "tier", "reason"),
+    ("facts", "label", "value", "reason"),
     [
-        ({"provider": "local", "app_isolation": "none"}, "unverified", "local Runtime"),
-        ({"provider": "docker", "app_isolation": "none"}, "unverified", "shared an OS user"),
-        ({"provider": "docker", "app_isolation": "os_user"}, "standard", "open internet"),
+        ({"provider": "local", "app_isolation": "none"}, "isolation", "none", "local Runtime"),
+        ({"provider": "docker", "app_isolation": "none"}, "isolation", "none", "shared an OS user"),
+        ({"provider": "daytona"}, "isolation", "none", "never started"),
         (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": "python:3.12-slim",
-                "conformance": "passed",
-                "host_report_signed": True,
-            },
-            "standard",
-            "not pinned",
+            {"provider": "docker", "app_isolation": "os_user"},
+            "isolation",
+            "os_user",
+            "open internet",
         ),
         (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": PINNED,
-                "image_pinned": True,
-                "conformance": "failed",
-                "conformance_failures": ("NET-2",),
-                "host_report_signed": True,
-            },
-            "standard",
+            {**SANDBOXED, "conformance": "failed", "conformance_failures": ("NET-2",)},
+            "isolation",
+            "os_user",
             "failed conformance: NET-2",
         ),
+        ({**SANDBOXED, "conformance": "missing"}, "isolation", "os_user", "no conformance"),
+        (SANDBOXED, "isolation", "sandbox", None),
+        (SANDBOXED, "model_calls", "witnessed", None),
+        ({**SANDBOXED, "gateway_log": False}, "model_calls", "reported", "not recorded"),
+        ({**SANDBOXED, "own_endpoint": True}, "model_calls", "reported", "its own endpoint"),
+        ({**SANDBOXED, "external": True}, "model_calls", "reported", "External Agent"),
+        ({**SANDBOXED, "custom_harness": True}, "model_calls", "witnessed", None),
         (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "no-network",
-                "image_identity": PINNED,
-                "image_pinned": True,
-                "conformance": "passed",
-                "host_report_signed": False,
-            },
-            "standard",
-            "not signed",
+            {**SANDBOXED, "custom_harness": True, "network": "public"},
+            "model_calls",
+            "reported",
+            "network was open",
         ),
-        (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": "snap",
-                "image_pinned": True,
-                "conformance": "passed",
-                "host_report_signed": True,
-            },
-            "verified",
-            None,
-        ),
-        (
-            {
-                "provider": "daytona",
-                "network": "allowlist",
-                "image_identity": "snap",
-                "image_pinned": True,
-                "conformance": "passed",
-            },
-            "unverified",
-            "never started",
-        ),
-        (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": "snap",
-                "image_pinned": True,
-                "conformance": "passed",
-            },
-            "standard",
-            "did not finish its report",
-        ),
+        (SANDBOXED, "record", "unattested", "only the hosted platform"),
+        ({**SANDBOXED, "host_report_signed": False}, "record", "unattested", "not signed"),
+        ({**SANDBOXED, "host_report_signed": None}, "record", "unattested", "did not finish"),
     ],
 )
-def test_the_tier_follows_from_what_the_engine_observed(
-    facts: dict[str, Any], tier: str, reason: str | None
+def test_each_label_follows_from_what_the_engine_observed(
+    facts: dict[str, Any], label: str, value: str, reason: str | None
 ) -> None:
-    assessment = trust_tier(TrustFacts(**facts))
-    assert assessment.tier == tier
+    labels = trust_labels(TrustFacts(**facts))
+    assert getattr(labels, label) == value
     if reason is None:
-        assert assessment.reasons == ()
+        assert labels.reasons[label] == ()
     else:
-        assert any(reason in line for line in assessment.reasons), assessment.reasons
+        assert any(reason in line for line in labels.reasons[label]), labels.reasons
+
+
+def test_only_sandbox_witnessed_and_attested_is_publishable() -> None:
+    labels = trust_labels(TrustFacts(**SANDBOXED))
+    assert not publishable(labels)
+    assert publishable(attested(labels))
+    assert attested(labels).reasons["record"] == ()
+    local = trust_labels(TrustFacts(provider="local", app_isolation="none", gateway_log=True))
+    assert not publishable(attested(local))
+    assert not publishable(None)
+
+
+def test_label_counts_read_as_one_line() -> None:
+    labels = trust_labels(TrustFacts(**SANDBOXED))
+    counts = label_counts([labels, labels, None])
+    assert counts["isolation"] == {"sandbox": 2, "unknown": 1}
+    assert counts_text(counts) == (
+        "isolation 2 sandbox, 1 unknown; model calls 1 unknown, 2 witnessed; "
+        "record 2 unattested, 1 unknown"
+    )
 
 
 async def test_a_sandbox_that_cannot_isolate_the_app_host_fails_closed(tmp_path: Path) -> None:
@@ -192,7 +182,7 @@ async def test_a_sandbox_that_cannot_isolate_the_app_host_fails_closed(tmp_path:
     assert not any(path.startswith(".plural/apps/") for path in provider.uploads)
 
 
-async def test_best_effort_runs_anyway_and_is_marked_unverified(tmp_path: Path) -> None:
+async def test_best_effort_runs_anyway_with_isolation_none(tmp_path: Path) -> None:
     provider = FakeProvider("docker", isolates=False)
 
     result = await JobRunner(
@@ -204,11 +194,11 @@ async def test_best_effort_runs_anyway_and_is_marked_unverified(tmp_path: Path) 
 
     (trial,) = result.trials
     assert trial.status == "succeeded", trial.error_message
-    assert trial.trust is not None and trial.trust.tier == "unverified"
-    assert "the App host shared an OS user with the Agent" in trial.trust.reasons
+    assert trial.trust is not None and trial.trust.isolation == "none"
+    assert "the App host shared an OS user with the Agent" in trial.trust.reasons["isolation"]
 
 
-async def test_an_isolated_trial_says_what_keeps_it_from_verified(tmp_path: Path) -> None:
+async def test_an_isolated_trial_says_what_keeps_it_from_the_top_labels(tmp_path: Path) -> None:
     provider = FakeProvider("docker")
 
     result = await JobRunner(
@@ -217,16 +207,19 @@ async def test_an_isolated_trial_says_what_keeps_it_from_verified(tmp_path: Path
 
     (trial,) = result.trials
     assert trial.status == "succeeded", trial.error_message
-    assert trial.trust is not None and trial.trust.tier == "standard"
+    assert trial.trust is not None
+    assert (trial.trust.isolation, trial.trust.model_calls) == ("os_user", "reported")
     assert trial.trust.facts.app_isolation == "os_user"
     assert trial.trust.facts.host_report_signed is True
-    reasons = " | ".join(trial.trust.reasons)
+    reasons = " | ".join(trial.trust.reasons["isolation"])
     assert "open internet" in reasons
-    assert "not pinned" in reasons
     assert "no conformance report for docker" in reasons
+    assert "not recorded" in trial.trust.reasons["model_calls"][0]
 
 
-async def test_a_recorded_trial_on_a_conforming_provider_is_verified(tmp_path: Path) -> None:
+async def test_a_recorded_trial_on_a_conforming_provider_is_sandboxed_and_witnessed(
+    tmp_path: Path,
+) -> None:
     save_report(_passed("docker"))
     provider = _Pinned("docker")
     minted: list[int] = []
@@ -251,7 +244,9 @@ async def test_a_recorded_trial_on_a_conforming_provider_is_verified(tmp_path: P
     (trial,) = result.trials
     assert trial.status == "succeeded", trial.error_message
     assert trial.trust is not None
-    assert (trial.trust.tier, trial.trust.reasons) == ("verified", ())
+    assert (trial.trust.isolation, trial.trust.model_calls) == ("sandbox", "witnessed")
+    assert trial.trust.record == "unattested"
+    assert trial.trust.reasons["isolation"] == trial.trust.reasons["model_calls"] == ()
     (requirements,) = provider.created
     assert requirements.network is NetworkMode.ALLOWLIST
     assert "api.example.test" in requirements.network_allowlist

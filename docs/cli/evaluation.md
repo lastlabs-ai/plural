@@ -836,8 +836,9 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --max-tasks           <int range> [x>=1]  With --traces: draft at most this many Tasks,          │
 │                                           preferring traces that call different tools.           │
 │                                           [default: 50]                                          │
-│ --runtime             <str>               Where a new Environment runs: local (a trusted         │
-│                                           subprocess), docker, or daytona. Default: local.       │
+│ --runtime             <str>               Where a new Environment runs: docker, local (a trusted │
+│                                           subprocess), or daytona. Default: Docker, or this      │
+│                                           machine with a warning when Docker isn't running.      │
 │ --json                                    Print machine-readable JSON.                           │
 │ --help                                    Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -1694,7 +1695,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ edit       Change a project Runtime's settings or credentials.                                   │
 │ delete     Delete a project Runtime and its saved credentials.                                   │
 │ use        Run Environments on a project Runtime by copying its settings into environment.yaml.  │
-│ doctor     Check each sandbox provider, and the trust tier its Trials get.                       │
+│ doctor     Check each sandbox provider, and the isolation its Trials get.                        │
 │ sweep      Delete your sandboxes that no running Job is using.                                   │
 │ template   Runtime templates: an account's approved provider configurations. Admins only.        │
 │ policy     Which Runtimes an organization's members may create and run on.                       │
@@ -1771,10 +1772,10 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural runtime doctor [OPTIONS]
 
- Check each sandbox provider, and the trust tier its Trials get.
+ Check each sandbox provider, and the isolation its Trials get.
 
  With --conformance, run the suite and cache the report; the engine reads it
- to give each Trial its tier. With --runtime, check the project Runtime whose
+ to label each Trial's isolation. With --runtime, check the project Runtime whose
  sandboxes Plural starts on its own Daytona account: its report is its own.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮

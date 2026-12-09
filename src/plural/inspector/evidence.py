@@ -796,10 +796,10 @@ class TrialEvidence:
         }
 
     def integrity(self) -> dict[str, Any]:
-        """The Trial's trust tier and any integrity findings.
+        """The Trial's trust labels and any integrity findings.
 
         Returns:
-            The trust tier, App isolation, and integrity checks.
+            The trust labels and their reasons, App isolation, and integrity checks.
         """
         return {
             "trust": self.result.trust.model_dump(mode="json") if self.result.trust else None,

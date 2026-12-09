@@ -14,7 +14,6 @@ import os
 import re
 import sys
 import uuid
-from collections import Counter
 from collections.abc import Awaitable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -99,12 +98,14 @@ from plural.project.runs import (
     run_local,
     run_roots,
     submit_client_job,
+    without_docker,
 )
 from plural.project.sync import REBUILT_NOTE, PullStep, PushStep, dropped_versions, pull_missing
 from plural.project.versions import holds_version, version_workspace, versioned
 from plural.sandbox import DaytonaProvider, default_registry
 from plural.sandbox.catalog import runtime_provider
 from plural.sandbox.hosted_daytona import HostedDaytonaAdapter
+from plural.trust import LABELS, counts_text, label_counts
 from plural.verifiers import JudgeVerifier
 
 job_app = typer.Typer(help="List, inspect, rerun, and export Jobs.", no_args_is_help=True)
@@ -383,6 +384,16 @@ def run(
             space = Workspace(Project.at(root))
             plan = plan_run(space, request, environ=environ)
         tracking = Tracking(client)
+    if not recorded_as:
+        moved = without_docker(space, plan)
+        if moved:
+            typer.echo(
+                f"! Docker isn't running, so {', '.join(moved)} "
+                f"{'runs' if len(moved) == 1 else 'run'} on this machine instead: the Agent "
+                "runs as you, and its Trials have isolation none. Start Docker to sandbox them, "
+                "or set isolation: required in the Runtime to refuse instead.",
+                err=True,
+            )
     total = len(plan.job.plan.trials)
     revision = plan.pins[str(plan.source)]["revision"]
     typer.echo(
@@ -1854,9 +1865,9 @@ def _print_result(
         typer.echo(f"  {aggregate.agent_name}: {line}")
         for seat_line in _seat_lines(aggregate.model_dump(mode="json").get("seats") or {}):
             typer.echo(seat_line)
-    tiers = Counter(trial.trust.tier for trial in result.trials if trial.trust is not None)
-    if tiers:
-        typer.echo("  trust: " + ", ".join(f"{count} {tier}" for tier, count in tiers.items()))
+    labelled = [trial.trust for trial in result.trials if trial.trust is not None]
+    if labelled:
+        typer.echo("  " + counts_text(label_counts(labelled)))
     for line in _reward_warnings(result.trials):
         typer.echo(f"! {line}", err=True)
     typer.echo(f"Details: plural job show {job_id}")
@@ -2062,9 +2073,11 @@ def _print_trial(payload: dict[str, Any]) -> None:
         if ((payload.get("run") or {}).get("checkpoint") or {}).get("step") is not None:
             typer.echo(f"  Next: plural trial resume {payload['trial_id']}")
     trust = payload.get("trust") or {}
-    if trust.get("tier"):
-        reasons = "; ".join(trust.get("reasons") or [])
-        typer.echo(f"  {'Trust:':<15} {trust['tier']}" + (f" ({reasons})" if reasons else ""))
+    for label in LABELS:
+        if trust.get(label):
+            reasons = "; ".join((trust.get("reasons") or {}).get(label) or [])
+            name = label.replace("_", " ").capitalize() + ":"
+            typer.echo(f"  {name:<15} {trust[label]}" + (f" ({reasons})" if reasons else ""))
     for verifier in payload.get("verifiers") or []:
         typer.echo(
             f"  Verifier {verifier.get('verifier_name')}: {verifier.get('status')} "

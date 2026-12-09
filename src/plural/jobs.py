@@ -48,7 +48,7 @@ from plural.metrics import MetricAggregate, MetricFailure
 from plural.rewards import RewardFailure
 from plural.sandbox.models import NetworkMode
 from plural.tasks import Benchmark, BenchmarkDefinition, Task, TaskDefinition, TaskPin
-from plural.trust import TrustAssessment
+from plural.trust import TrustLabels
 from plural.volumes import VolumeVersion
 
 
@@ -1386,9 +1386,10 @@ class TrialResult(FrozenModel):
     """Signs the result may be gamed or leaked: an External Agent's trace that
     departs from what Plural observed, and what the deterministic detectors
     found in the recorded episode. Never a score."""
-    trust: TrustAssessment | None = None
-    """How far this result can be trusted, from how it ran: its tier and the
-    reasons it is not higher. ``None`` when the Trial never reached a sandbox."""
+    trust: TrustLabels | None = None
+    """How the Trial ran: its isolation, who saw its model calls, and whether
+    its record is attested, each with the reasons it is below its top value.
+    ``None`` when the Trial never reached a sandbox."""
     model_identity: LocalModelIdentity | None = None
     """For an endpoint Agent, what its model server was running when the
     Trial started, its fingerprint, and how the run came to trust it."""
