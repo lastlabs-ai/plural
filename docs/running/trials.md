@@ -53,7 +53,6 @@ A local run writes its record under `.plural/jobs/` at the project root:
         episode.jsonl  steps.jsonl  states.jsonl  manifest.json
         apps.json  state.json  observation.json  result.json
         workspace.json  workspace.bundle  trajectory.jsonl
-        trajectory.json  atif-trajectory.json
 ```
 
 **The Job folder.** `config.json` (the resolved Job), `lock.json` (its revision lock),
@@ -97,25 +96,24 @@ or `apps.json` the Harness returns is dropped.
 ### Exports
 
 A **trajectory** is the step-by-step story of an attempt. In a Trial record it is the
-episode record; these files are derived exports of it. A future version stops writing
-them; produce them on demand with `plural trial export`:
+episode record, and nothing else is stored: every trajectory is a view of it, built
+when it is read. The trace viewer on pluralintel.com builds one, and so does
+`plural trial export`:
 
 ```bash
 plural trial export TRIAL_ID --format atif --out atif.json
 plural trial export TRIAL_ID --format chat
 ```
 
-- `trajectory.json`, the `chat` export, is the conversation as an OpenAI chat
-  transcript: the last request the model received, then its final reply. A Harness
-  that called no model gets its steps as tool calls.
-- `atif-trajectory.json`, the `atif` export, is the episode in the Agent Trajectory
-  Interchange Format (`ATIF-v1.7`). Each step's `metrics.cost_usd` is what the gateway
-  billed for that call, if it returned one. Rewards and scores never appear.
-- `trajectory.normalized.json` is written only when there is no episode record to
-  build ATIF from: the Harness's own trajectory as one event list.
+- `chat` is the conversation as an OpenAI chat transcript: the last request the
+  model received, then its final reply. A Harness that called no model gets its steps
+  as tool calls.
+- `atif` is the episode in the Agent Trajectory Interchange Format (`ATIF-v1.7`).
+  Each step's `metrics.cost_usd` is what the gateway billed for that call, if it
+  returned one. Rewards and scores never appear.
 
-A Harness that writes its own `trajectory.json` or `atif-trajectory.json` keeps it.
-To read a trajectory a Harness wrote in another format, use `normalize_trajectory`,
+A trajectory a Harness writes itself, such as `trajectory.jsonl`, is kept as it wrote
+it. To read one in another format, use `normalize_trajectory`,
 which is tolerant and invents no missing data; imported evidence stays unverified:
 
 ```python
@@ -162,7 +160,7 @@ summaries, but never model actions, earlier Verifier outcomes, or receipt pins. 
 analyses as new files; editing a captured artifact breaks its digest. Plural masks
 the credential values it injects in captured logs, but not encoded copies or anything
 your code writes. Hashes detect changes; they don't prove a custom Harness recorded
-truthfully (see [trust tiers](../project/runtimes.md#trust-tiers)).
+truthfully (see [trust labels](../project/runtimes.md#trust-labels)).
 
 ## Read a Trial
 

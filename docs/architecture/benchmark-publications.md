@@ -69,15 +69,21 @@ recorded (`trials.usage.models_used`).
 
 ## Provenance
 
-- **Plural-executed**: the Trials ran on Plural and are linked from the result.
+A result counts only Trials whose [trust labels](../project/runtimes.md#trust-labels)
+are all at their top value: isolation `sandbox`, model calls `witnessed`, and record
+`attested`. A named Job with any other Trial can't be published, and the preview
+lists each such Trial with its labels' reasons. Where the Job ran, on Plural or on
+the submitter's machine and recorded, doesn't matter; how it ran does.
+
+- **Plural-executed**: the Trials ran in the publisher's project and are linked from
+  the result.
 - **Independently reproduced**: another project re-ran the configuration on the
-  same release and track.
-- **Self-reported**: the submitter ran it elsewhere and reported per-attempt
-  scores. The publisher reviewed it; Plural did not run it.
+  same release and track, with the same labels.
 - **Legacy**: no track was recorded. Never ranked.
 
-Provenance describes how a result was produced. It is not a statement about the
-quality of the Benchmark.
+The manifest records each result's labels, so a consumer can check them. Provenance
+describes how a result was produced. It is not a statement about the quality of the
+Benchmark.
 
 ## The public boundary
 
@@ -88,7 +94,7 @@ The manifest carries only public routing metadata:
 - score semantics: range, success threshold, weights, and Verifier names and kinds;
 - per-Task and per-category scores, coverage, sample counts, and uncertainty;
 - measured cost and latency with units and denominators;
-- provenance, evaluation dates, lineage, license, and correction status.
+- provenance, trust labels, evaluation dates, lineage, license, and correction status.
 
 It never carries private evaluation material: a Task's initial State and reset
 options, Verifier definitions and their checks, and expected outputs, resource contents,

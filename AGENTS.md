@@ -74,9 +74,13 @@ improving an Agent" section in step.
 - A Benchmark's **held-out** Tasks (`heldout:`) are kept back for confirmation.
   Diagnosis never looks at them, and their results stay hidden until revealed. Each run
   against them, and each reveal, is a **peek**, and is counted.
-- A **trust tier** (`verified`, `standard`, `unverified`) is computed for every Trial
-  from how it ran: isolation, network enforcement, a pinned image, provider conformance,
-  and a signed host report.
+- Three **trust labels** are computed for every Trial from how it ran: **isolation**
+  (`sandbox`, `os_user`, `none`), **model calls** (`witnessed`, `reported`), and
+  **record** (`attested`, `unattested`). Only the hosted platform attests a record,
+  after registering the Trial up front, matching its calls against the gateway's
+  per-Trial log, and re-running its code Verifiers. Published results take only
+  `sandbox` + `witnessed` + `attested` Trials. `reported` and `unattested` aren't
+  penalties: own keys and local models are first-class.
 - A **Checkpoint** is everything needed to restart a Trial exactly as it stood after
   step *k*: each App's State and RNG state, the workspace, the host counters, the
   Environment clock, and the Agent's context.

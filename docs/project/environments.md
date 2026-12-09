@@ -291,7 +291,7 @@ isolate the network, and Docker can block it but not enforce an allowlist. Model
 run inside the Runtime, so it must reach the model endpoint. No bundled provider keeps
 workspaces between Trials, so recreate what each Trial needs in `reset`.
 [Runtimes](runtimes.md) covers project Runtimes, packages, the default
-[network](runtimes.md#network), and trust tiers.
+[network](runtimes.md#network), and [trust labels](runtimes.md#trust-labels).
 
 :::details Timeouts
 The Environment's `max_seconds` governs the Harness and sets the sandbox's lifetime.

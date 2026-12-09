@@ -74,8 +74,8 @@ Leaks
       remove it from what the Agent sees; the answer key belongs in expected
 
 Trust
-  ! quoting runs on the local Runtime, so Trials are unverified
-      use runtime: {provider: daytona} for verified results
+  ! quoting runs on the local Runtime, so Trials have isolation none
+      use runtime: {provider: daytona} for results you'll publish
 
 4 problems to fix before you baseline. Next: plural task validate quote-016
 ```
@@ -104,9 +104,10 @@ plural run -b quoting -a quote-bot --attempts 3
 ```
 
 The summary shows the score with its 95% interval, the success rate, pass^k across
-the three attempts, the pass rate, and how many Trials ran at each trust tier. On the
-`local` Runtime every Trial is `unverified`. Set `runtime: {provider: daytona}` in
-`environments/quoting/environment.yaml` for `verified` results.
+the three attempts, the pass rate, and how many Trials carry each trust label. On the
+`local` Runtime every Trial's isolation is `none`. Set `runtime: {provider: daytona}` in
+`environments/quoting/environment.yaml`, and record the run, for results you can
+publish.
 
 A plain run covers the 60 dev Tasks. The Benchmark holds back 20, quote-061 to
 quote-080, under `heldout:`, to confirm a fix on requests nobody tuned the Agent

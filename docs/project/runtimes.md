@@ -18,7 +18,7 @@ account's owners and admins approved.
 | Provider | Runs on | Needs |
 | --- | --- | --- |
 | Daytona | Cloud sandbox | Nothing on Plural's account, or your own `DAYTONA_API_KEY` |
-| Docker | The machine running the Job | Docker |
+| Docker, the default | The machine running the Job | Docker |
 | Local | The machine running the Job | Nothing; no isolation |
 
 E2B, Modal, Blaxel, Cloudflare, and your own cloud account are listed but can't be
@@ -89,31 +89,38 @@ its image once, and `local` installs nothing but names any your Python lacks. Wi
 `network: no-network`, bake them into the image instead. On a project Runtime, repeat
 `--set 'python_packages=duckdb>=1.1'`.
 
-## Trust tiers
+## Trust labels
 
-Every Trial records how far its result can be trusted, from how it actually ran, with
-the reasons it is not `verified`. `plural benchmark validate` reports the tier the
-default Runtime would give.
+Every Trial carries three labels, computed from what Plural observed while it ran,
+never from what the Harness reported. Each label below its top value lists its
+reasons. `plural benchmark validate` and `plural runtime doctor` report the isolation
+a Runtime gives.
 
-| Tier | When |
-| --- | --- |
-| `verified` | A sandbox kept the Agent away from the App host and Verifiers, the network was enforced, the image was pinned, the provider passed conformance, and the App host signed its report |
-| `standard` | Isolated, but one of those is missing |
-| `unverified` | The `local` Runtime, or a sandbox that could not isolate the App host |
+| Label | Values | Top value when |
+| --- | --- | --- |
+| Isolation | `sandbox`, `os_user`, `none` | `sandbox`: a provider that passed conformance ran the App host as its own OS user, with the network enforced. `os_user` keeps the separate users without the rest; `none` is the `local` Runtime, or an App host that shared the Agent's user |
+| Model calls | `witnessed`, `reported` | `witnessed`: Plural's gateway logged every call, on a key minted for the Trial. Your own keys or endpoint, a local model, an External Agent, an unrecorded run, or a custom Harness on an open network are `reported` |
+| Record | `attested`, `unattested` | `attested`: pluralintel.com registered the Trial before it ran, matched its model calls call for call against the gateway's log, and re-ran its code Verifiers in its own sandbox with the same result |
 
-pluralintel.com recomputes the tier from the facts a Job reports, so a Job can't
-claim more. On Daytona with the default settings, a recorded run is `verified`.
+`reported` and `unattested` aren't penalties: a model on your machine is a first-class
+way to run. They say what a reader of the result has to take on trust. Only a Trial
+that is `sandbox`, `witnessed`, and `attested` counts toward a published Benchmark
+result, on the Hub or a Benchmark's [public page](../architecture/benchmark-publications.md).
 
 Isolation fails closed: a Trial whose sandbox can't run the App host as a separate OS
 user (it needs passwordless `sudo` and `useradd`) does not run, unless `runtime` sets
-`isolation: best_effort`, the `local` default, which marks it `unverified`.
+`isolation: best_effort`, the `local` default, which labels it `none`.
+
+An Environment with no `runtime` runs in Docker. When Docker isn't running, `plural run`
+says so and runs it on this machine instead, with isolation `none`; set
+`isolation: required` to refuse instead.
 
 ### Network
 
 Leave `network` unset and a recorded run on a provider that can enforce an allowlist,
 such as Daytona, may reach only Plural's model gateway, the Python package index during
 setup, and the Environment's `allowed_hosts`. Any other run gets the open internet.
-`network: public` keeps the open internet and makes the Trial `standard`.
+`network: public` keeps the open internet, so isolation is `os_user`.
 
 ### Conformance
 
@@ -128,7 +135,7 @@ plural runtime doctor --conformance --runtime plural-daytona
 ```
 
 The report is cached for that provider version and shared to the account's
-**Runtimes** page. A Trial is `verified` only while its provider's report passes, so
+**Runtimes** page. A Trial's isolation is `sandbox` only while its provider's report passes, so
 rerun it when the provider's SDK or Docker version changes. Every sandbox gets a
 lifetime, so the provider deletes it even if `plural run` is killed, and
 `plural runtime sweep` deletes your sandboxes whose Job is no longer running.

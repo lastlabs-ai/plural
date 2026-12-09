@@ -33,9 +33,11 @@ What Plural does not do yet, or does only with extra setup.
 - Runtime providers other than `local`, `docker`, and `daytona` need a separately
   installed `SandboxProvider`, whose extension API is in alpha. See
   [Security](../operations/security.md#choose-the-process-boundary).
-- Receipts are unsigned. A Trial's [trust tier](../project/runtimes.md#trust-tiers)
-  comes from facts the machine that ran the Job reports; pluralintel.com recomputes the
-  tier but cannot re-observe them.
+- Receipts are unsigned. A Trial's isolation
+  [label](../project/runtimes.md#trust-labels) comes from facts the machine that ran
+  the Job reports; pluralintel.com recomputes it but cannot re-observe them. Its model
+  calls and Verifier results it does check, against the gateway's log and its own
+  re-run, before it attests the record.
 - A recorded Trial's gateway key lives at most 7 days, and a sandbox on Plural's
   Daytona account is ended after 6 hours, whatever the episode's `max_seconds`. Use
   your own Daytona key for longer episodes.
@@ -61,8 +63,8 @@ What Plural does not do yet, or does only with extra setup.
   them out. Running processes are never restored; a Checkpoint taken after one warns.
 - A Fork into Codex always gets a transcript; Claude Code continues a history natively.
 - An Environment with no Apps still has an App host, so its Trials keep a timeline and
-  workspace snapshots and can reach `verified`; an External Agent in one has no App
-  host.
+  workspace snapshots and can reach isolation `sandbox`; an External Agent in one has
+  no App host.
 
 ## Training
 

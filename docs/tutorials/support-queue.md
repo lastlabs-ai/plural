@@ -213,12 +213,12 @@ Running benchmark/support-triage with scripted (openai/gpt-5.6-luna) locally: 3 
   [1/3] trl_82a03f030d4baa8b0919c5dc  ticket-2  succeeded  score=1.000  | 1 succeeded, 0 failed, mean 1.000
   ...
 Job job_2b7228c86c568fa5284de827 succeeded.
-  scripted: score 1.00 (95% 1.00 to 1.00), success rate 100%, over 3 Tasks; trust: 3 unverified
+  scripted: score 1.00 (95% 1.00 to 1.00), success rate 100%, over 3 Tasks; isolation 3 none; model calls 3 reported; record 3 unattested
 ```
 
 Your ids will differ. The run is one **Job**, and each attempt at one ticket is a
 **Trial**. The summary gives the score with its 95% interval, the success rate, and
-the Trials' [trust tier](../project/runtimes.md#trust-tiers). Add `--attempts 3` to
+the Trials' [trust labels](../project/runtimes.md#trust-labels). Add `--attempts 3` to
 run each Task three times and see how steady the scores are.
 
 ## Run it with a model
@@ -265,7 +265,8 @@ Trial trl_82a03f030d4baa8b0919c5dc (local) succeeded
 A Trial that succeeded can still score 0: the Agent chose the wrong team or closed the
 ticket without a reply. When a score surprises you, read what the Agent did before you
 change the model or its instructions. The Artifacts folder holds the Agent's turns
-(`trajectory.json`), each step and State as the App host observed them (`steps.jsonl`,
+(`episode.jsonl`; `plural trial export TRIAL_ID --format chat` reads them as a
+conversation), each step and State as the App host observed them (`steps.jsonl`,
 `states.jsonl`), and the final State (`state.json`), including the `expected` category
 the Agent never saw; see [Trials and trajectories](../running/trials.md).
 

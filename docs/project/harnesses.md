@@ -314,6 +314,6 @@ the exact tokens in and out.
 
 ## Trajectories use ATIF
 
-From every Harness's `episode.jsonl`, Plural derives `atif-trajectory.json` (ATIF
-`ATIF-v1.7`) and `trajectory.json`, as plain chat messages. A score is never an ATIF
-step. `normalize_trajectory` reads ATIF and Plural's own JSON and JSONL trajectories.
+Every Harness's `episode.jsonl` reads as ATIF (`ATIF-v1.7`) or as plain chat
+messages, built when it is read: `plural trial export --format atif|chat`, or the
+trace viewer. A score is never an ATIF step. `normalize_trajectory` reads ATIF and Plural's own JSON and JSONL trajectories.
