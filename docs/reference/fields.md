@@ -134,7 +134,7 @@ A program that grades an episode: ``run`` returns a value for each check.
 - **`measure_every`** — `Every | null`; optional. Default: `null`.
 - **`runtime`** — `VerifierRuntime`; optional.
 - **`result_path`** — `string`; optional. Default: `"verifier-result.json"`.
-- **`evidence_required`** — `boolean`; optional. Default: `true`.
+- **`evidence_required`** — `boolean`; optional. Default: `false`.
 
 ## JudgeVerifier
 

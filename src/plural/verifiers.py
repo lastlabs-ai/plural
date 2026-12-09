@@ -1034,7 +1034,8 @@ class CodeVerifier(Verifier):
     ``measure: {python: verify.py:measure, every: {sim_time: 1}}``."""
     runtime: VerifierRuntime = Field(default_factory=VerifierRuntime)
     result_path: str = "verifier-result.json"
-    evidence_required: bool = True
+    evidence_required: bool = False
+    """Refuse a result that gives no evidence. A judge always needs evidence."""
 
     _source_digest: str | None = PrivateAttr(default=None)
     _source_dir: Path | None = PrivateAttr(default=None)
@@ -1215,7 +1216,7 @@ class CodeVerifier(Verifier):
 
         Raises:
             EvidenceMissing: When the result gives no evidence and the Verifier
-                requires it, as a hosted project would refuse it.
+                sets ``evidence_required``.
         """
         fn = self.run_fn
         if fn is None:
@@ -1230,11 +1231,12 @@ class CodeVerifier(Verifier):
         result = coerce_verifier_output(output, self)
         if self.evidence_required and not result.evidence:
             raise EvidenceMissing(
-                f"Verifier {self.name!r} returned no evidence, and it requires some.\n"
+                f"Verifier {self.name!r} returned no evidence, and it sets "
+                "evidence_required.\n"
                 "Say what the values rest on, such as:\n"
                 "  return VerifierOutput(checks={'total_matches': True},"
                 " evidence=['total matches: 1140.00'])\n"
-                "or set evidence_required: false on the Verifier."
+                "or remove evidence_required from the Verifier."
             )
         return result
 

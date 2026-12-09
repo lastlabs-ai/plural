@@ -121,7 +121,7 @@ def test_a_benchmark_without_heldout_tasks_keeps_its_hash() -> None:
     assert benchmark.heldout == ()
     # With no held-out Tasks, nothing about them enters the hash.
     assert benchmark.content_hash == (
-        "sha256:fe1752bbf2290be1bc19fd1192fc2e65f88f75c6eb781b5995c3d9c60de8e421"
+        "sha256:af004f1aa00ade3c7688cac5c3a75cb6e4400801604c9669faf55cb8aed23992"
     )
 
 

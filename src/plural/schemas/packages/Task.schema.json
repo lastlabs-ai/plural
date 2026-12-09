@@ -479,7 +479,7 @@
           "type": "array"
         },
         "evidence_required": {
-          "default": true,
+          "default": false,
           "title": "Evidence Required",
           "type": "boolean"
         },
