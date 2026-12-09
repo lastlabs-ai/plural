@@ -28,7 +28,7 @@ Each Runtime draws the line in a different place:
 Plural refuses to start a run when the provider cannot enforce a declared control, but
 it cannot detect every provider bug or malicious implementation. On every sandbox
 provider, a Trial runs only if the App host can run as its own OS user. Each Trial
-records a [trust tier](../project/runtimes.md#trust-tiers) from how it actually ran,
+records whether it is [Verified](../project/runtimes.md#verified) from how it actually ran,
 and `plural runtime doctor --conformance` checks a provider in real sandboxes. For
 shortcuts an Agent might take, see [Integrity](integrity.md).
 
@@ -121,8 +121,10 @@ code sends elsewhere.
 
 Source digests (required for remote archives and OCI sources), artifact SHA-256
 values, and receipts prove *what* ran, not who made it or whether it is safe: they are
-not signatures, attestations, or malware scanning. Receipts are unsigned; a local run
-reports `self_reported` trust, and an imported run `imported_unverified`.
+not signatures or malware scanning. Receipts are unsigned; a local run's receipt says
+`self_reported`, and an imported run's `imported_unverified`. What makes a result
+trustworthy is its record: pluralintel.com `attested` it by checking it against
+what Plural saw itself (see [Verified](../project/runtimes.md#verified)).
 
 ## Minimize capability
 

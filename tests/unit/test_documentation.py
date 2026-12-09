@@ -15,8 +15,10 @@ from pathlib import Path
 import pytest
 
 from plural import Job
+from plural.atif import episode_records
 from plural.project import Project, Workspace
 from plural.project.runs import RunRequest, plan_run
+from plural.transcript import episode_to_messages
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = Path(sys.executable).with_name("plural")
@@ -175,7 +177,8 @@ def test_wordle_runs_a_model_and_records_its_messages(
         for path in artifacts
         if json.loads((path / "state.json").read_text(encoding="utf-8"))["secret"] == "storm"
     ]
-    transcript = json.loads((storm / "trajectory.json").read_text(encoding="utf-8"))
+    assert not (storm / "trajectory.json").exists()
+    transcript = episode_to_messages(episode_records((storm / "episode.jsonl").read_bytes()))
     assert set(transcript) >= {"messages", "status", "time_elapsed", "finalized"}
     roles = [message["role"] for message in transcript["messages"]]
     assert roles[:2] == ["system", "user"]

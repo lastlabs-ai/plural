@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from plural.atif import ATIF_FILE
+from plural.atif import files_atif
 from plural.jobs import VerifierResult
 from plural.metrics import (
     METRICS_FILE,
@@ -85,13 +85,10 @@ def seat_metrics(
 
 
 def _total_tokens(artifacts: Sequence[DownloadedFile]) -> int | None:
-    item = next((entry for entry in artifacts if entry.path == ATIF_FILE), None)
-    if item is None:
+    document = files_atif(artifacts)
+    if document is None:
         return None
-    try:
-        final = json.loads(item.data).get("final_metrics") or {}
-    except (ValueError, AttributeError):
-        return None
+    final = document["final_metrics"]
     prompt, completion = final.get("total_prompt_tokens"), final.get("total_completion_tokens")
     if not isinstance(prompt, (int, float)) and not isinstance(completion, (int, float)):
         return None

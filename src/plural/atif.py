@@ -1,9 +1,10 @@
 """Export an episode as Harbor's Agent Trajectory Interchange Format (ATIF).
 
-Every execution that records ``episode.jsonl`` also gets ``atif-trajectory.json``,
-an ATIF document of what the Agent did: the system prompt and Task, then one
-``agent`` step per model call with its message, reasoning, tool calls, the
-results the Agent saw, and that call's tokens and cost. See the
+A Trial's record is its ``episode.jsonl``; ATIF is a view of it, built when it
+is read (``plural trial export --format atif``, the hosted trace viewer), never
+stored beside it. The document says what the Agent did: the system prompt and
+Task, then one ``agent`` step per model call with its message, reasoning, tool
+calls, the results the Agent saw, and that call's tokens and cost. See the
 `ATIF RFC <https://github.com/harbor-framework/harbor/blob/main/rfcs/0001-trajectory-format.md>`_.
 
 Only what reached the Agent is written as step content. Reward, termination,
@@ -21,7 +22,7 @@ from plural.parts import BLOBS, parts_of
 from plural.usage import TokenUsage
 
 ATIF_VERSION = "ATIF-v1.7"
-ATIF_FILE = "atif-trajectory.json"
+EPISODE_FILE = "episode.jsonl"
 AGENT_TRACE_FILE = "agent-trace.json"
 """An external Agent's ATIF trace of itself, kept beside what Plural observed."""
 
@@ -327,6 +328,40 @@ def episode_to_atif(
     }
 
 
+def episode_records(data: bytes) -> list[dict[str, Any]]:
+    """The records in an ``episode.jsonl``, skipping lines that aren't JSON objects.
+
+    Returns:
+        The records, in file order.
+    """
+    records: list[dict[str, Any]] = []
+    for line in data.decode(errors="replace").splitlines():
+        try:
+            parsed = json.loads(line) if line.strip() else None
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            records.append(parsed)
+    return records
+
+
+def files_atif(files: Iterable[Any], **names: Any) -> dict[str, Any] | None:
+    """The ATIF document of a Trial's ``episode.jsonl``, built when it is read.
+
+    Args:
+        files: The Trial's files, each with a ``path`` and ``data``.
+        **names: Passed to :func:`episode_to_atif`; ``agent_name`` defaults to ``"agent"``.
+
+    Returns:
+        The document, or ``None`` when the Trial recorded no episode.
+    """
+    data = next((item.data for item in files if item.path == EPISODE_FILE), None)
+    records = episode_records(data) if data is not None else []
+    if not records:
+        return None
+    return episode_to_atif(records, **{"agent_name": "agent", **names})
+
+
 def final_metrics(steps: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """Totals over the steps' metrics. A total is ``None`` when no step reported it.
 
@@ -418,9 +453,11 @@ def validate_atif(document: Any) -> list[str]:
 
 __all__ = [
     "AGENT_TRACE_FILE",
-    "ATIF_FILE",
     "ATIF_VERSION",
+    "EPISODE_FILE",
+    "episode_records",
     "episode_to_atif",
+    "files_atif",
     "final_metrics",
     "validate_atif",
 ]

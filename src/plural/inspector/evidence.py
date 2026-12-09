@@ -27,6 +27,7 @@ from plural.project.layout import Project, ProjectError
 from plural.project.resources import Workspace
 from plural.project.runs import _load_local
 from plural.tasks import TaskDefinition
+from plural.trust import badge
 
 TEXT_LIMIT = 1500
 """The longest text an evidence tool returns in one field; longer text is cut."""
@@ -796,12 +797,14 @@ class TrialEvidence:
         }
 
     def integrity(self) -> dict[str, Any]:
-        """The Trial's trust tier and any integrity findings.
+        """Whether the Trial is Verified, its three facts, and any integrity findings.
 
         Returns:
-            The trust tier, App isolation, and integrity checks.
+            The badge, the three facts and their reasons, App isolation, and integrity
+            checks.
         """
         return {
+            "verified": badge(self.result.trust),
             "trust": self.result.trust.model_dump(mode="json") if self.result.trust else None,
             "app_isolation": self.result.app_isolation,
             "integrity": [item.model_dump(mode="json") for item in self.result.integrity],

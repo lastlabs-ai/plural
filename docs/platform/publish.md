@@ -73,8 +73,8 @@ release. The dialog walks through:
    attempts are private by default, since both can reveal answers. Traces, Verifier
    definitions, hidden State, resources, and secrets are never published.
 3. **Listing.** A title, the page's address, and whether it is listed on the Hub or
-   reachable only by link. You also choose whether to accept self-reported
-   submissions for review.
+   reachable only by link. You also choose whether others may submit results for
+   your review.
 
 Read the preview of exactly what becomes public, then publish. A published release
 never changes. It is addressed by a reference such as
@@ -85,17 +85,19 @@ versions of the page stay readable.
 ## Results from others
 
 Others can submit results against an exact release and track. Every submission waits
-for your review. Each published result carries a label that says how it was produced:
+for your review. A result, yours or theirs, can be published only when every one of
+its Trials has the [facts](../project/runtimes.md#verified) isolation `sandbox`, model
+calls `plural_gateway`, and record `attested`: run on a conformant sandbox such as
+Daytona, through Plural's gateway, and recorded. The publish dialog
+lists any Trial that falls short, and why. Each result also says where it came from:
 
 | Label | Meaning |
 | --- | --- |
-| **Self-reported** | The submitter ran it and reported the scores. You reviewed it. |
+| **Plural-executed** | The Trials ran in your project. |
 | **Independently reproduced** | Another project reran the configuration on the same release and track. |
-| **Plural-executed** | The Trials ran where Plural can vouch for them. No new Job earns this label yet. |
 
 A label says how a result was produced. It doesn't say whether the Benchmark is a good
-one. Every Job runs from the machine of whoever started it, so new results, your own
-included, are self-reported for now.
+one.
 
 The public manifest and its guarantees are specified in
 [Benchmark publications](../architecture/benchmark-publications.md).

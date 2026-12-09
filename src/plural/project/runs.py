@@ -81,6 +81,16 @@ from plural.project.sync import (
     unpushed_pins,
 )
 from plural.tasks import Benchmark, Task, TaskDefinition, attached
+from plural.trust import (
+    FALLBACK_PLACEMENT,
+    LABELS,
+    TrustLabels,
+    badge,
+    label_counts,
+    verification_counts,
+    verification_text,
+    verified,
+)
 from plural.verifiers import CodeVerifier, VerifierDefinition
 
 DEFAULT_HARNESS = "native"
@@ -461,6 +471,102 @@ def run_local(
         episode_server=episode_server,
         model_identities=model_identities,
         budget_usd=budget_usd,
+    )
+
+
+def without_docker(
+    workspace: Workspace, plan: RunPlan, *, docker_running: bool | None = None
+) -> list[str]:
+    """Run the plan's Docker Environments on this machine when Docker isn't running.
+
+    Only an Environment whose ``environment.yaml`` names no Runtime moves, and
+    not one with ``isolation: required`` or party seats that must be isolated.
+    Its Trials record the ``local`` Runtime, marked as a fallback, so their
+    isolation is ``none`` with "Docker isn't running" as the reason.
+
+    Returns:
+        The Environments that moved, by name; empty when none did.
+
+    Raises:
+        ProjectError: When Docker isn't running and an Environment names it.
+    """
+    from plural.environments.definition import EnvironmentRuntime
+
+    tasks = list(plan.spec.tasks)
+    dockers = [task for task in tasks if task.environment.runtime.provider == "docker"]
+    if not dockers:
+        return []
+    if docker_running is None:
+        from plural.sandbox import DockerProvider
+
+        docker_running = asyncio.run(DockerProvider().doctor()).healthy
+    if docker_running:
+        return []
+
+    def movable(task: TaskDefinition) -> bool:
+        runtime, party = task.environment.runtime, task.environment.party
+        return (
+            runtime.isolation != "required"
+            and (party is None or party.isolation == "shared")
+            and not _names_runtime(workspace, task.environment.name)
+        )
+
+    named = sorted({task.environment.name for task in dockers if not movable(task)})
+    if named:
+        raise ProjectError(
+            "Docker isn't running, and these Environments must run in it. Start Docker and "
+            "run again, or remove runtime: from environment.yaml to let Plural run them on "
+            "this machine instead (unverified).",
+            named,
+        )
+
+    def moved(task: TaskDefinition) -> TaskDefinition:
+        if task.environment.runtime.provider != "docker":
+            return task
+        runtime = task.environment.runtime
+        local = EnvironmentRuntime.local(
+            packages=runtime.packages,
+            variables=runtime.variables,
+            placement={FALLBACK_PLACEMENT: "docker"},
+        )
+        return task.model_copy(
+            update={"environment": task.environment.model_copy(update={"runtime": local})}
+        )
+
+    source = plan.spec.source
+    if isinstance(source, BenchmarkJobSource):
+        benchmark = source.benchmark
+        source = source.model_copy(
+            update={
+                "benchmark": benchmark.model_copy(
+                    update={"tasks": tuple(moved(task) for task in benchmark.tasks)}
+                )
+            }
+        )
+    else:
+        source = source.model_copy(update={"task": moved(source.task)})
+    names = sorted({task.environment.name for task in dockers})
+    plan.job.spec = plan.spec.model_copy(update={"source": source})
+    plan.job.plan = plan.job.spec.plan(workspace.catalog)
+    return names
+
+
+def _names_runtime(workspace: Workspace, environment: str) -> bool:
+    """Whether an Environment's ``environment.yaml`` names a Runtime itself.
+
+    Returns:
+        True when ``runtime`` has a ``provider`` or ``ref``, or the file can't be read.
+    """
+    import yaml
+
+    path = workspace.project.manifest_path(ResourceRef(ENVIRONMENT.name, environment))
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError):
+        return True
+    runtime = data.get("runtime") if isinstance(data, dict) else None
+    return isinstance(runtime, str) or (
+        isinstance(runtime, dict) and bool({"provider", "ref"} & set(runtime))
     )
 
 
@@ -1257,7 +1363,7 @@ def job_summaries(
     names: Mapping[str, str] | None = None,
     opponents: Collection[str] = (),
 ) -> list[dict[str, Any]]:
-    """Each Agent's headline score with its interval, pass^k, and trust tiers.
+    """Each Agent's headline score with its interval, pass^k, and whether it is Verified.
 
     At a Task several Agents share, an Agent is scored by each seat it played.
 
@@ -1272,13 +1378,13 @@ def job_summaries(
         One summary per Agent, ranked Agents first, each in the order its first
         Trial appears: its name, the :class:`~plural.stats.ScoreSummary` as JSON
         (``None`` before any score), a one-line ``text``, whether it is an
-        ``opponent``, and how many Trials reached each tier.
+        ``opponent``, and how many of its Trials carry each value of each label.
     """
     from plural.stats import score_summary, seed_for
 
     by_agent: dict[str, dict[str, list[float | None]]] = {}
     seen: dict[str, str] = {}
-    tiers: dict[str, dict[str, int]] = {}
+    labelled: dict[str, list[TrustLabels | None]] = {}
     scored = any(trial.scored for trial in trials)
     finished = {
         digest
@@ -1296,17 +1402,16 @@ def job_summaries(
                 by_agent.setdefault(digest, {}).setdefault(trial.receipt.task_pin.name, []).append(
                     score
                 )
-        tier = trial.trust.tier if trial.trust is not None else "unknown"
         for digest in dict.fromkeys(item[0] for item in played):
-            counts = tiers.setdefault(digest, {})
-            counts[tier] = counts.get(tier, 0) + 1
+            labelled.setdefault(digest, []).append(trial.trust)
     output = []
     for digest, name in sorted(seen.items(), key=lambda item: item[0] in opponents):
         summary = score_summary(
             by_agent.get(digest, {}), threshold=threshold, seed=seed_for(job_id, digest)
         )
-        mix = tiers.get(digest, {})
-        trust = ", ".join(f"{count} {tier}" for tier, count in sorted(mix.items()))
+        mix = label_counts(labelled.get(digest, []))
+        verification = verification_counts(labelled.get(digest, []))
+        trust = verification_text(verification)
         if not scored:
             headline = "measured"
         elif summary is not None:
@@ -1319,9 +1424,10 @@ def job_summaries(
                 "summary": summary.model_dump(mode="json") if summary is not None else None,
                 "text": ("fixed opponent: " if digest in opponents else "")
                 + headline
-                + (f"; trust: {trust}" if trust else ""),
+                + (f"; {trust}" if trust else ""),
                 "opponent": digest in opponents,
                 "trust": mix,
+                "verification": verification,
             }
         )
     return output
@@ -1486,10 +1592,11 @@ def local_trial(workspace: Workspace, trial_id: str) -> dict[str, Any]:
             [item.model_dump(mode="json") for item in result.credentials] if result else []
         ),
         "trust": (
-            result.trust.model_dump(mode="json", include={"tier", "reasons"})
+            result.trust.model_dump(mode="json", exclude={"facts"})
             if result and result.trust
             else None
         ),
+        "verified": badge(result.trust) if result else None,
         "artifacts": str(latest / "artifacts") if latest else None,
         "logs": str(latest / "logs") if latest else None,
     }
@@ -2113,7 +2220,12 @@ def _trial_summary(result: TrialResult, agents: Mapping[str, str] | None = None)
         "error": result.error_message,
         "reward_failures": [item.model_dump(mode="json") for item in result.reward_failures],
         "integrity": [item.model_dump(mode="json") for item in result.integrity],
-        "trust": result.trust.tier if result.trust is not None else None,
+        "trust": (
+            result.trust.model_dump(mode="json", include=set(LABELS))
+            if result.trust is not None
+            else None
+        ),
+        "verified": verified(result.trust),
         "metrics": dict(result.metrics),
         "passed": result.passed,
         **({"fork": result.fork.model_dump(mode="json")} if result.fork is not None else {}),

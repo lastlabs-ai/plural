@@ -842,8 +842,8 @@ def _isolation_lines(
             lines.append(
                 CheckLine(
                     mark="warning",
-                    text=f"{where} runs on the local Runtime, so Trials are unverified",
-                    detail="use runtime: {provider: daytona} for verified results",
+                    text=f"{where} runs on the local Runtime, so Trials have isolation none",
+                    detail="use runtime: {provider: daytona} for results you'll publish",
                 )
             )
             continue
@@ -856,14 +856,15 @@ def _isolation_lines(
         if status == "passed":
             lines.append(
                 CheckLine(
-                    mark="ok", text=f"{where} runs on {provider}: verified, conformance passed"
+                    mark="ok",
+                    text=f"{where} runs on {provider}: isolation sandbox, conformance passed",
                 )
             )
         elif status == "failed":
             lines.append(
                 CheckLine(
                     mark="warning",
-                    text=f"{where} runs on {provider}: standard, conformance failed "
+                    text=f"{where} runs on {provider}: isolation os_user, conformance failed "
                     f"{', '.join(failures)}",
                     command=f"plural runtime doctor --provider {provider} --conformance",
                 )
@@ -872,7 +873,8 @@ def _isolation_lines(
             lines.append(
                 CheckLine(
                     mark="warning",
-                    text=f"{where} runs on {provider}: standard until its conformance suite runs",
+                    text=f"{where} runs on {provider}: isolation os_user until its "
+                    "conformance suite runs",
                     command=f"plural runtime doctor --provider {provider} --conformance",
                 )
             )

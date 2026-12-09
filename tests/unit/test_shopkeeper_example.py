@@ -175,7 +175,7 @@ def test_the_run_summary_ranks_on_the_running_metric_and_shows_the_pass_rate(
     _print_result("job_1", result)
     line = capsys.readouterr().out.splitlines()[1]
     assert line.startswith("  scripted: cash_on_hand ")
-    assert line.endswith(f"; pass rate {passed} (passed every gate)")
+    assert line.endswith(f"; pass rate {passed} of judged Trials")
     # The success rate counts scores at the threshold; the pass rate counts gates.
     summary = {"agent_name": "scripted", "text": "score 0.43, success rate 0%, over 1 Task"}
     _print_result("job_1", result, [summary])
@@ -186,7 +186,7 @@ def test_the_run_summary_ranks_on_the_running_metric_and_shows_the_pass_rate(
     assert line == (
         f"  scripted: cash_on_hand {in_unit(cash, spec.unit)} (over 1 of 1, "
         f"{spec.direction} is better), score 0.43, success rate 0%, "
-        f"over 1 Task; pass rate {passed} (passed every gate)"
+        f"over 1 Task; pass rate {passed} of judged Trials"
     )
 
 

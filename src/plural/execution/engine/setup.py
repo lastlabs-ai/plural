@@ -71,7 +71,7 @@ ISOLATION_REQUIRED = (
     "The image needs passwordless sudo and useradd, or start from Plural's base image:\n"
     "  image: ghcr.io/lastlabs-ai/plural-sandbox:py3.12\n"
     "To run anyway for a quick local check, set isolation: best_effort (results will be "
-    "marked unverified)."
+    "labelled isolation none)."
 )
 
 

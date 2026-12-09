@@ -86,7 +86,7 @@ def test_a_clean_eval_set_has_nothing_to_fix(tmp_path: Path) -> None:
     titles = [section["title"] for section in result["sections"]]
     assert titles == ["Graders", "Leaks", "Trust"]
     trust = result["sections"][2]["lines"]
-    assert any("local Runtime, so Trials are unverified" in line["text"] for line in trust)
+    assert any("local Runtime, so Trials have isolation none" in line["text"] for line in trust)
 
 
 def test_validate_finds_the_planted_grader_and_leak_problems(tmp_path: Path) -> None:

@@ -209,7 +209,7 @@ def _harness_timeout(
     Runtime's ``timeout_seconds`` governs every other command. Another Harness
     is killed at ``max_seconds``. The native runner stops itself at that
     deadline, timed from when it starts, so it gets a grace period to end the
-    episode and write its files; a Trial it ends that way is still verified.
+    episode and write its files; a Trial it ends that way is still scored.
     """
     limits = task.environment.limits
     allowed = limits.max_seconds + (STOP_GRACE_SECONDS if is_native_runner(definition) else 0.0)

@@ -192,7 +192,8 @@ A report has four sections:
 3. **What changed**: with `--compare`, a paired comparison of pass rate and success
    rate on the Tasks both Jobs ran, for dev and held-out Tasks separately, each with a
    verdict (`better`, `worse`, `within_noise`, `not_enough_data`).
-4. **Why the numbers can be trusted**: trust tiers, integrity findings, and which Tasks
+4. **Why the numbers can be trusted**: how many Trials are Verified and why the rest
+   aren't, integrity findings, and which Tasks
    passed their checks.
 
 Code computes every number, each a **fact** with an id and the Trials it came from.

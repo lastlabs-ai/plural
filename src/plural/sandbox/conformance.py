@@ -1,8 +1,8 @@
-"""The sandbox conformance suite: the bar a provider passes for verified Trials.
+"""The sandbox conformance suite: the bar a provider passes for isolation ``sandbox``.
 
 Each check is a real probe in a real sandbox, never a capability lookup. A
-provider that passes every check gets ``verified`` Trials without any engine
-change; one that fails a check gets ``standard`` Trials whose reasons name it.
+provider that passes every check gets isolation ``sandbox`` without any engine
+change; one that fails a check gets ``os_user``, with reasons that name it.
 
 ======  ====================================================================
 ISO-1   The Agent user cannot read the App host's folder
@@ -23,7 +23,7 @@ LOG-1   Logs are captured
 
 Reports are cached per provider name, provider version, and suite version in
 ``<config home>/conformance/``. The engine reads the cache to compute each
-Trial's trust tier, so run ``plural runtime doctor --conformance`` again after
+Trial's isolation label, so run ``plural runtime doctor --conformance`` again after
 upgrading a provider.
 """
 
@@ -229,7 +229,7 @@ def load_report(
 async def conformance_status(
     provider: SandboxProvider, environ: Mapping[str, str] | None = None
 ) -> tuple[Literal["passed", "failed", "missing"], tuple[str, ...]]:
-    """Whether ``provider`` passed the suite at its current version, for a trust tier.
+    """Whether ``provider`` passed the suite at its current version, for a Trial's isolation.
 
     Returns:
         ``("passed", ())``, ``("failed", failed ids)``, or ``("missing", ())``.

@@ -1,4 +1,4 @@
-"""Every Trial gets a trust tier, and a sandbox that can't isolate the App host fails closed."""
+"""Every Trial is Verified or says why, and a sandbox that cannot isolate the App host fails."""
 
 from __future__ import annotations
 
@@ -27,7 +27,18 @@ from plural.jobs import JobSpec, TaskJobSource
 from plural.sandbox import NetworkMode, SandboxHandle, SandboxRequirements
 from plural.sandbox.conformance import CHECKS, CheckResult, ConformanceReport, save_report
 from plural.tasks import TaskDefinition
-from plural.trust import TrustFacts, trust_tier
+from plural.trust import (
+    TrustFacts,
+    attested,
+    badge,
+    label_counts,
+    publishable,
+    reasons_against,
+    trust_labels,
+    verification_counts,
+    verification_text,
+    verified,
+)
 from plural.verifiers import Check, CodeVerifier, Episode, VerifierOutput
 
 PINNED = "sha256:" + "a" * 64
@@ -82,98 +93,147 @@ def _passed(provider: str) -> ConformanceReport:
     )
 
 
+SANDBOXED = {
+    "provider": "daytona",
+    "app_isolation": "os_user",
+    "network": "allowlist",
+    "conformance": "passed",
+    "host_report_signed": True,
+    "gateway_log": True,
+}
+
+
 @pytest.mark.parametrize(
-    ("facts", "tier", "reason"),
+    ("facts", "label", "value", "reason"),
     [
-        ({"provider": "local", "app_isolation": "none"}, "unverified", "local Runtime"),
-        ({"provider": "docker", "app_isolation": "none"}, "unverified", "shared an OS user"),
-        ({"provider": "docker", "app_isolation": "os_user"}, "standard", "open internet"),
+        ({"provider": "local", "app_isolation": "none"}, "isolation", "none", "local Runtime"),
         (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": "python:3.12-slim",
-                "conformance": "passed",
-                "host_report_signed": True,
-            },
-            "standard",
-            "not pinned",
+            {"provider": "local", "app_isolation": "none", "docker_missing": True},
+            "isolation",
+            "none",
+            "Docker isn't running (start Docker to verify)",
+        ),
+        ({"provider": "docker", "app_isolation": "none"}, "isolation", "none", "shared an OS user"),
+        ({"provider": "daytona"}, "isolation", "none", "never started"),
+        (
+            {"provider": "docker", "app_isolation": "os_user"},
+            "isolation",
+            "os_user",
+            "internet was open",
         ),
         (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": PINNED,
-                "image_pinned": True,
-                "conformance": "failed",
-                "conformance_failures": ("NET-2",),
-                "host_report_signed": True,
-            },
-            "standard",
+            {**SANDBOXED, "conformance": "failed", "conformance_failures": ("NET-2",)},
+            "isolation",
+            "os_user",
             "failed conformance: NET-2",
         ),
+        ({**SANDBOXED, "conformance": "missing"}, "isolation", "os_user", "no conformance"),
+        (SANDBOXED, "isolation", "sandbox", None),
+        (SANDBOXED, "model_calls", "plural_gateway", None),
+        ({**SANDBOXED, "gateway_log": False}, "model_calls", "direct", "not recorded"),
+        ({**SANDBOXED, "own_endpoint": True}, "model_calls", "direct", "your own model endpoint"),
         (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "no-network",
-                "image_identity": PINNED,
-                "image_pinned": True,
-                "conformance": "passed",
-                "host_report_signed": False,
-            },
-            "standard",
-            "not signed",
+            {**SANDBOXED, "own_credentials": "key", "model_vendor": "openai"},
+            "model_calls",
+            "direct",
+            "ran with your own OpenAI key",
         ),
         (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": "snap",
-                "image_pinned": True,
-                "conformance": "passed",
-                "host_report_signed": True,
-            },
-            "verified",
-            None,
+            {**SANDBOXED, "own_credentials": "account", "model_vendor": "anthropic"},
+            "model_calls",
+            "direct",
+            "your own Anthropic account",
         ),
+        ({**SANDBOXED, "external": True}, "model_calls", "direct", "External Agent"),
+        ({**SANDBOXED, "custom_harness": True}, "model_calls", "plural_gateway", None),
         (
-            {
-                "provider": "daytona",
-                "network": "allowlist",
-                "image_identity": "snap",
-                "image_pinned": True,
-                "conformance": "passed",
-            },
-            "unverified",
-            "never started",
+            {**SANDBOXED, "custom_harness": True, "network": "public"},
+            "model_calls",
+            "direct",
+            "call models directly",
         ),
-        (
-            {
-                "provider": "daytona",
-                "app_isolation": "os_user",
-                "network": "allowlist",
-                "image_identity": "snap",
-                "image_pinned": True,
-                "conformance": "passed",
-            },
-            "standard",
-            "did not finish its report",
-        ),
+        (SANDBOXED, "record", "unattested", "waiting for Plural's checks"),
+        ({**SANDBOXED, "gateway_log": False}, "record", "unattested", "not recorded"),
+        ({**SANDBOXED, "host_report_signed": False}, "record", "unattested", "wasn't signed"),
+        ({**SANDBOXED, "host_report_signed": None}, "record", "unattested", "didn't finish"),
     ],
 )
-def test_the_tier_follows_from_what_the_engine_observed(
-    facts: dict[str, Any], tier: str, reason: str | None
+def test_each_label_follows_from_what_the_engine_observed(
+    facts: dict[str, Any], label: str, value: str, reason: str | None
 ) -> None:
-    assessment = trust_tier(TrustFacts(**facts))
-    assert assessment.tier == tier
+    labels = trust_labels(TrustFacts(**facts))
+    assert getattr(labels, label) == value
     if reason is None:
-        assert assessment.reasons == ()
+        assert labels.reasons[label] == ()
     else:
-        assert any(reason in line for line in assessment.reasons), assessment.reasons
+        assert any(reason in line for line in labels.reasons[label]), labels.reasons
+
+
+def test_verified_needs_isolation_the_gateway_and_attestation_and_publishing_needs_sandbox() -> (
+    None
+):
+    sandboxed = trust_labels(TrustFacts(**SANDBOXED))
+    assert not verified(sandboxed) and not publishable(sandboxed)
+    assert badge(sandboxed) == "Not verified: waiting for Plural's checks"
+    assert verified(attested(sandboxed)) and publishable(attested(sandboxed))
+    assert badge(attested(sandboxed)) == "Verified"
+    docker = attested(trust_labels(TrustFacts(**{**SANDBOXED, "network": "public"})))
+    assert docker.isolation == "os_user"
+    assert verified(docker) and not publishable(docker)
+    local = attested(trust_labels(TrustFacts(provider="local", app_isolation="none")))
+    assert not verified(local) and not publishable(local)
+    assert not verified(None) and not publishable(None)
+
+
+def test_not_verified_says_why_in_plain_words_and_the_fix() -> None:
+    labels = trust_labels(
+        TrustFacts(
+            provider="local",
+            app_isolation="none",
+            host_report_signed=True,
+            docker_missing=True,
+            own_credentials="key",
+            model_vendor="openai",
+        )
+    )
+    assert badge(labels) == (
+        "Not verified: Docker isn't running (start Docker to verify); ran with your own "
+        "OpenAI key (sign in with plural auth login to verify); not recorded (run plural "
+        "auth login in a project bound to pluralintel.com to verify)"
+    )
+    os_user = attested(
+        trust_labels(TrustFacts(provider="docker", app_isolation="os_user", gateway_log=True))
+    )
+    assert os_user.reasons["isolation"] and badge(os_user) == "Verified"
+    assert reasons_against("sandbox", "plural_gateway", "unreported", {}) == (
+        "waiting for Plural's checks",
+    )
+
+
+def test_label_counts_count_each_fact_and_unknown_without_labels() -> None:
+    labels = trust_labels(TrustFacts(**SANDBOXED))
+    counts = label_counts([labels, labels, None])
+    assert counts == {
+        "isolation": {"sandbox": 2, "unknown": 1},
+        "model_calls": {"plural_gateway": 2, "unknown": 1},
+        "record": {"unattested": 2, "unknown": 1},
+    }
+
+
+def test_a_jobs_badge_counts_its_trials_and_their_reasons() -> None:
+    good = attested(trust_labels(TrustFacts(**SANDBOXED)))
+    waiting = trust_labels(TrustFacts(**SANDBOXED))
+    assert verification_text(verification_counts([good, good])) == "Verified"
+    assert verification_text(verification_counts([waiting])) == (
+        "Not verified: waiting for Plural's checks"
+    )
+    counts = verification_counts([good, waiting, None])
+    assert (counts["verified"], counts["not_verified"]) == (1, 2)
+    assert verification_text(counts) == (
+        "Not verified: 2 of 3 Trials, waiting for Plural's checks (1 of 2); "
+        "the Trial stopped before it started, so Plural observed nothing (1 of 2)"
+    )
+    assert verification_text(verification_counts([])) == ""
 
 
 async def test_a_sandbox_that_cannot_isolate_the_app_host_fails_closed(tmp_path: Path) -> None:
@@ -192,7 +252,7 @@ async def test_a_sandbox_that_cannot_isolate_the_app_host_fails_closed(tmp_path:
     assert not any(path.startswith(".plural/apps/") for path in provider.uploads)
 
 
-async def test_best_effort_runs_anyway_and_is_marked_unverified(tmp_path: Path) -> None:
+async def test_best_effort_runs_anyway_with_isolation_none(tmp_path: Path) -> None:
     provider = FakeProvider("docker", isolates=False)
 
     result = await JobRunner(
@@ -204,11 +264,11 @@ async def test_best_effort_runs_anyway_and_is_marked_unverified(tmp_path: Path) 
 
     (trial,) = result.trials
     assert trial.status == "succeeded", trial.error_message
-    assert trial.trust is not None and trial.trust.tier == "unverified"
-    assert "the App host shared an OS user with the Agent" in trial.trust.reasons
+    assert trial.trust is not None and trial.trust.isolation == "none"
+    assert "shared an OS user with the Apps" in trial.trust.reasons["isolation"][0]
 
 
-async def test_an_isolated_trial_says_what_keeps_it_from_verified(tmp_path: Path) -> None:
+async def test_an_isolated_trial_says_what_keeps_it_from_the_top_labels(tmp_path: Path) -> None:
     provider = FakeProvider("docker")
 
     result = await JobRunner(
@@ -217,16 +277,21 @@ async def test_an_isolated_trial_says_what_keeps_it_from_verified(tmp_path: Path
 
     (trial,) = result.trials
     assert trial.status == "succeeded", trial.error_message
-    assert trial.trust is not None and trial.trust.tier == "standard"
+    assert trial.trust is not None
+    assert (trial.trust.isolation, trial.trust.model_calls) == ("os_user", "direct")
     assert trial.trust.facts.app_isolation == "os_user"
     assert trial.trust.facts.host_report_signed is True
-    reasons = " | ".join(trial.trust.reasons)
-    assert "open internet" in reasons
-    assert "not pinned" in reasons
-    assert "no conformance report for docker" in reasons
+    reasons = " | ".join(trial.trust.reasons["isolation"])
+    assert "internet was open" in reasons
+    assert "docker has no conformance report" in reasons
+    assert trial.trust.reasons["model_calls"] == (
+        "ran with your own test key (sign in with plural auth login to verify)",
+    )
 
 
-async def test_a_recorded_trial_on_a_conforming_provider_is_verified(tmp_path: Path) -> None:
+async def test_a_recorded_trial_on_a_conforming_provider_is_sandboxed_through_the_gateway(
+    tmp_path: Path,
+) -> None:
     save_report(_passed("docker"))
     provider = _Pinned("docker")
     minted: list[int] = []
@@ -251,7 +316,9 @@ async def test_a_recorded_trial_on_a_conforming_provider_is_verified(tmp_path: P
     (trial,) = result.trials
     assert trial.status == "succeeded", trial.error_message
     assert trial.trust is not None
-    assert (trial.trust.tier, trial.trust.reasons) == ("verified", ())
+    assert (trial.trust.isolation, trial.trust.model_calls) == ("sandbox", "plural_gateway")
+    assert trial.trust.record == "unattested"
+    assert trial.trust.reasons["isolation"] == trial.trust.reasons["model_calls"] == ()
     (requirements,) = provider.created
     assert requirements.network is NetworkMode.ALLOWLIST
     assert "api.example.test" in requirements.network_allowlist

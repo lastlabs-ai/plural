@@ -33,6 +33,7 @@ from plural.project.layout import ProjectError
 from plural.project.resources import Workspace
 from plural.project.runs import _load_local, _success_threshold
 from plural.stats import clustered_bootstrap, paired_bootstrap, seed_for
+from plural.trust import LABELS, verified, why_not_verified
 from plural.verifiers import JudgeVerifier
 
 REPORT_FILE = "report.md"
@@ -250,14 +251,20 @@ class TrustSection(FrozenModel):
     """How far the numbers can be trusted.
 
     Attributes:
-        tiers: How many Trials ran at each trust tier.
+        verified: How many Trials are Verified.
+        not_verified: Per reason a Trial isn't Verified, how many Trials it
+            applies to.
+        labels: Per fact (isolation, model calls, record), how many Trials
+            carry each value.
         integrity: Integrity findings.
         validation: Task checks.
         judges: Each judge Verifier's calibration: how often it agreed with
             people, and whether that is enough to trust its results.
     """
 
-    tiers: dict[str, FactId] = Field(default_factory=dict)
+    verified: FactId | None = None
+    not_verified: dict[str, FactId] = Field(default_factory=dict)
+    labels: dict[str, dict[str, FactId]] = Field(default_factory=dict)
     integrity: IntegritySection
     validation: ValidationSection
     judges: dict[str, str] = Field(default_factory=dict)
@@ -339,7 +346,7 @@ class JobReport(FrozenModel):
         grid: For a run of several models or Harnesses, the grid.
         failures: The breakdown by cause and the Findings, when inspected.
         changes: The paired comparison, on dev and held-out Tasks.
-        trust: Trust tiers, Task checks, and integrity findings.
+        trust: Whether the Trials are Verified, Task checks, and integrity findings.
         facts: Every number, with the Trials behind it.
         summary: A model's summary, with each fact id replaced by its value.
         summary_problems: Why a summary was rejected, when it was.
@@ -968,10 +975,16 @@ def _rate_of(
 
 
 def _trust(workspace: Workspace, job: _Loaded, facts: _Facts) -> TrustSection:
-    tiers: dict[str, list[str]] = defaultdict(list)
+    labelled: dict[str, dict[str, list[str]]] = {label: defaultdict(list) for label in LABELS}
     for item in job.result.trials:
-        tier = item.trust.tier if item.trust is not None else "unknown"
-        tiers[tier].append(item.receipt.trial_id)
+        for label in LABELS:
+            value = str(getattr(item.trust, label)) if item.trust is not None else "unknown"
+            labelled[label][value].append(item.receipt.trial_id)
+    verified_ids = [item.receipt.trial_id for item in job.result.trials if verified(item.trust)]
+    against: dict[str, list[str]] = defaultdict(list)
+    for item in job.result.trials:
+        for reason in why_not_verified(item.trust):
+            against[reason].append(item.receipt.trial_id)
     flagged = [item.receipt.trial_id for item in job.result.trials if item.integrity]
     codes = Counter(finding.code for item in job.result.trials for finding in item.integrity)
     tasks = sorted({task.task_id for task in job.spec.tasks})
@@ -990,9 +1003,25 @@ def _trust(workspace: Workspace, job: _Loaded, facts: _Facts) -> TrustSection:
                 name: _calibration_text(judge_calibration(workspace, judge))
                 for name, judge in sorted(judges.items())
             },
-            "tiers": {
-                tier: facts.add(f"Trials at trust tier {tier}", len(ids), str(len(ids)), ids)
-                for tier, ids in sorted(tiers.items())
+            "verified": facts.add(
+                "Verified Trials", len(verified_ids), str(len(verified_ids)), verified_ids
+            ),
+            "not_verified": {
+                reason: facts.add(f"Trials not verified: {reason}", len(ids), str(len(ids)), ids)
+                for reason, ids in sorted(against.items(), key=lambda item: -len(item[1]))
+            },
+            "labels": {
+                label: {
+                    value: facts.add(
+                        f"Trials with {label.replace('_', ' ')} {value}",
+                        len(ids),
+                        str(len(ids)),
+                        ids,
+                    )
+                    for value, ids in sorted(values.items())
+                }
+                for label, values in labelled.items()
+                if values
             },
             "integrity": {
                 "flagged": facts.add(
@@ -1278,8 +1307,15 @@ def render_markdown(report: JobReport) -> str:
     lines += [
         "## Why the numbers can be trusted",
         "",
-        "- Trust tiers: "
-        + (", ".join(f"{tier} {v(fact)}" for tier, fact in trust["tiers"].items()) or "none"),
+        *(
+            [f"- Verified: {v(trust['verified'])} Trials"]
+            if trust.get("verified") is not None
+            else []
+        ),
+        *[
+            f"- Not verified, {_escape(reason)}: {v(fact)} Trials"
+            for reason, fact in trust.get("not_verified", {}).items()
+        ],
         f"- Integrity: {v(trust['integrity']['flagged'])} Trials flagged"
         + (
             " (" + ", ".join(trust["integrity"]["codes"]) + ")"

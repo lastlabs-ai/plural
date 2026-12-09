@@ -360,7 +360,7 @@ def _episode(
     )
     trajectory: list[Any] = list(_episode_records(artifacts))
     for item in () if trajectory else artifacts:
-        if item.path in {"trajectory.normalized.json", "trajectory.jsonl", "trajectory.json"}:
+        if item.path in {"trajectory.jsonl", "trajectory.json"}:
             try:
                 text = item.data.decode()
                 if item.path.endswith(".jsonl"):

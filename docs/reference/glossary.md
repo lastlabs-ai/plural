@@ -79,11 +79,17 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 - **Receipt:** the Trial's record of what ran: identities, Runtime, timing, and
   integrity information.
 - **Review:** a person's values for a pending human Verifier's checks.
-- **Trust tier:** `verified`, `standard`, or `unverified`, computed for every Trial
-  from isolation, network enforcement, a pinned image, provider conformance, and a
-  signed host report.
+- **Verified:** what every Trial and Job shows, or **Not verified** with the reason
+  and the fix. Underneath are three facts computed from how the Trial ran: isolation
+  (`sandbox`, `os_user`, `none`) from the provider, its conformance, the App host's OS
+  user, and network enforcement; model calls (`plural_gateway`, `direct`) from whether
+  they went through Plural's gateway; record (`attested`, `unattested`, `unreported`)
+  from whether pluralintel.com registered the Trial up front, matched its calls against
+  the gateway's log, and re-ran its code Verifiers. Verified is `sandbox` or
+  `os_user`, `plural_gateway`, and `attested`; a published result needs `sandbox`. See
+  [Runtimes](../project/runtimes.md#verified).
 - **Conformance:** probes in real sandboxes, cached per provider version, that check a
-  provider keeps the promises `verified` depends on. See
+  provider keeps the promises isolation `sandbox` depends on. See
   [Runtimes](../project/runtimes.md#conformance).
 - **Integrity finding:** a sign a Trial may have won by a shortcut, with a code, a
   severity, and the steps it points to. It changes a score only under a Benchmark's

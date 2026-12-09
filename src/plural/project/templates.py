@@ -347,11 +347,12 @@ apps:
 resources:
   - resources/policy.md
 
-# Where the Environment and Agent run. provider selects a Runtime preset:
-# local (a subprocess on this machine, not a sandbox), docker (an isolated
-# container: add image: python:3.12-slim), or daytona (a remote sandbox).
-runtime:
-  provider: local
+# Where the Environment and Agent run. Unset, it is Docker: a container where the
+# App host runs as its own OS user, so the Agent can't read the Apps or Verifiers.
+# When Docker isn't running, plural run uses this machine instead, with a warning,
+# and its Trials have isolation none. To choose, add a runtime: block with
+# provider: docker, local (a subprocess on this machine), or daytona (a remote
+# sandbox, for results you'll publish).
 
 # Settings: which Agent harnesses may run here, and per-Trial limits.
 harness_policy:
@@ -494,11 +495,12 @@ readme: README.md
 resources: []
 #  - resources/policy.md
 
-# Where the Environment and Agent run. provider selects a Runtime preset:
-# local (a subprocess on this machine, not a sandbox), docker (an isolated
-# container: add image: python:3.12-slim), or daytona (a remote sandbox).
-runtime:
-  provider: local
+# Where the Environment and Agent run. Unset, it is Docker: a container where the
+# App host runs as its own OS user, so the Agent can't read the Apps or Verifiers.
+# When Docker isn't running, plural run uses this machine instead, with a warning,
+# and its Trials have isolation none. To choose, add a runtime: block with
+# provider: docker, local (a subprocess on this machine), or daytona (a remote
+# sandbox, for results you'll publish).
 
 # Settings: which Agent harnesses may run here, and per-Trial limits.
 harness_policy:

@@ -836,8 +836,9 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --max-tasks           <int range> [x>=1]  With --traces: draft at most this many Tasks,          │
 │                                           preferring traces that call different tools.           │
 │                                           [default: 50]                                          │
-│ --runtime             <str>               Where a new Environment runs: local (a trusted         │
-│                                           subprocess), docker, or daytona. Default: local.       │
+│ --runtime             <str>               Where a new Environment runs: docker, local (a trusted │
+│                                           subprocess), or daytona. Default: Docker, or this      │
+│                                           machine with a warning when Docker isn't running.      │
 │ --json                                    Print machine-readable JSON.                           │
 │ --help                                    Show this message and exit.                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -1608,65 +1609,87 @@ This section is generated from the Typer application. Run `uv run python scripts
  are asked again.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --task              -t      <str>                 Task to run: NAME[@REF], where REF is a        │
-│                                                   revision number (@3), a release version        │
-│                                                   (@1.0.0), or a content hash.                   │
-│ --benchmark         -b      <str>                 Benchmark to run: NAME[@REF], where REF is a   │
-│                                                   revision number (@3), a release version        │
-│                                                   (@1.0.0), or a content hash.                   │
-│ --model             -m      <str>                 Catalog model id. Repeat it, or --harness, to  │
-│                                                   run one Agent per pair (a grid).               │
-│ --harness                   <str>                 Harness for --model. Default: native (Plural's │
-│                                                   built-in tool loop).                           │
-│ --agent             -a      <str>                 Saved Agent to run: NAME[@REF], where REF is a │
-│                                                   revision number (@3), a release version        │
-│                                                   (@1.0.0), or a content hash.                   │
-│ --record                                          Run here, and record the Job in the hosted     │
-│                                                   project as it runs. Inputs the hosted project  │
-│                                                   lacks are pushed first.                        │
-│ --evaluation-track          <str>                 Run a Benchmark under one of its evaluation    │
-│                                                   tracks, by id, so the results can be           │
-│                                                   published. Implies --record, and uses the      │
-│                                                   track's attempts.                              │
-│ --attempts                  <int range> [x>=1]    Advanced: Trials per Task (default 1).         │
-│ --heldout                                         Run only the Benchmark's held-out Tasks. Each  │
-│                                                   such run is a peek, and is counted.            │
-│ --concurrency       -n      <str>                 Trials to run at once: a number, or auto to    │
-│                                                   size it from this machine, the runtime, and    │
-│                                                   where the model runs.                          │
-│                                                   [default: auto]                                │
-│ --plural-version            <str>                 Plural to install in Docker and remote         │
-│                                                   sandboxes: a version, or latest. Default: this │
-│                                                   CLI's own code.                                │
-│ --dry-run                                         Advanced: validate and show the plan without   │
-│                                                   running.                                       │
-│ --listen                    <str>                 For an external Agent: HOST:PORT where this    │
-│                                                   run serves its episodes.                       │
-│                                                   [default: 127.0.0.1:0]                         │
-│ --public-url                <str>                 For an external Agent: the https base URL it   │
-│                                                   reaches this run at, when that differs from    │
-│                                                   --listen, such as behind a proxy.              │
-│ --tls-cert                  <path>                For an external Agent: the certificate to      │
-│                                                   serve https with.                              │
-│ --tls-key                   <path>                For an external Agent: the key of --tls-cert.  │
-│ --yes               -y                            Use an endpoint Agent's model without asking,  │
-│                                                   even one you have not accepted.                │
-│ --budget-usd                <float range> [x>=0]  At most what the Agents may spend on models.   │
-│                                                   Each Trial gets an even share as its cost      │
-│                                                   limit, and no Trial starts once it is spent.   │
-│ --detach                                          Run the Job in a Daytona sandbox the hosted    │
-│                                                   project starts, instead of on this machine,    │
-│                                                   and return. Only a Plural key is needed. Its   │
-│                                                   Environments must use the local Runtime, which │
-│                                                   runs inside the sandbox. It records the Job in │
-│                                                   the hosted project as it runs. Follow it with  │
-│                                                   plural job show.                               │
-│ --runtime                   <str>                 With --detach: the project's Daytona Runtime   │
-│                                                   to start the sandbox for, on Plural's account  │
-│                                                   or its own stored credentials. Needed when it  │
-│                                                   has several.                                   │
-│ --json                                            Print machine-readable JSON.                   │
-│ --help                                            Show this message and exit.                    │
+│ --task              -t                 <str>                 Task to run: NAME[@REF], where REF  │
+│                                                              is a revision number (@3), a        │
+│                                                              release version (@1.0.0), or a      │
+│                                                              content hash.                       │
+│ --benchmark         -b                 <str>                 Benchmark to run: NAME[@REF], where │
+│                                                              REF is a revision number (@3), a    │
+│                                                              release version (@1.0.0), or a      │
+│                                                              content hash.                       │
+│ --model             -m                 <str>                 Catalog model id. Repeat it, or     │
+│                                                              --harness, to run one Agent per     │
+│                                                              pair (a grid).                      │
+│ --harness                              <str>                 Harness for --model. Default:       │
+│                                                              native (Plural's built-in tool      │
+│                                                              loop).                              │
+│ --agent             -a                 <str>                 Saved Agent to run: NAME[@REF],     │
+│                                                              where REF is a revision number      │
+│                                                              (@3), a release version (@1.0.0),   │
+│                                                              or a content hash.                  │
+│ --record                --no-record                          Run here, and record the Job in the │
+│                                                              hosted project as it runs, so       │
+│                                                              Plural can verify its Trials.       │
+│                                                              Inputs the hosted project lacks are │
+│                                                              pushed first. On by default in a    │
+│                                                              bound project you're signed in to;  │
+│                                                              --no-record keeps the run on this   │
+│                                                              machine.                            │
+│ --evaluation-track                     <str>                 Run a Benchmark under one of its    │
+│                                                              evaluation tracks, by id, so the    │
+│                                                              results can be published. Implies   │
+│                                                              --record, and uses the track's      │
+│                                                              attempts.                           │
+│ --attempts                             <int range> [x>=1]    Advanced: Trials per Task (default  │
+│                                                              1).                                 │
+│ --heldout                                                    Run only the Benchmark's held-out   │
+│                                                              Tasks. Each such run is a peek, and │
+│                                                              is counted.                         │
+│ --concurrency       -n                 <str>                 Trials to run at once: a number, or │
+│                                                              auto to size it from this machine,  │
+│                                                              the runtime, and where the model    │
+│                                                              runs.                               │
+│                                                              [default: auto]                     │
+│ --plural-version                       <str>                 Plural to install in Docker and     │
+│                                                              remote sandboxes: a version, or     │
+│                                                              latest. Default: this CLI's own     │
+│                                                              code.                               │
+│ --dry-run                                                    Advanced: validate and show the     │
+│                                                              plan without running.               │
+│ --listen                               <str>                 For an external Agent: HOST:PORT    │
+│                                                              where this run serves its episodes. │
+│                                                              [default: 127.0.0.1:0]              │
+│ --public-url                           <str>                 For an external Agent: the https    │
+│                                                              base URL it reaches this run at,    │
+│                                                              when that differs from --listen,    │
+│                                                              such as behind a proxy.             │
+│ --tls-cert                             <path>                For an external Agent: the          │
+│                                                              certificate to serve https with.    │
+│ --tls-key                              <path>                For an external Agent: the key of   │
+│                                                              --tls-cert.                         │
+│ --yes               -y                                       Use an endpoint Agent's model       │
+│                                                              without asking, even one you have   │
+│                                                              not accepted.                       │
+│ --budget-usd                           <float range> [x>=0]  At most what the Agents may spend   │
+│                                                              on models. Each Trial gets an even  │
+│                                                              share as its cost limit, and no     │
+│                                                              Trial starts once it is spent.      │
+│ --detach                                                     Run the Job in a Daytona sandbox    │
+│                                                              the hosted project starts, instead  │
+│                                                              of on this machine, and return.     │
+│                                                              Only a Plural key is needed. Its    │
+│                                                              Environments must use the local     │
+│                                                              Runtime, which runs inside the      │
+│                                                              sandbox. It records the Job in the  │
+│                                                              hosted project as it runs. Follow   │
+│                                                              it with plural job show.            │
+│ --runtime                              <str>                 With --detach: the project's        │
+│                                                              Daytona Runtime to start the        │
+│                                                              sandbox for, on Plural's account or │
+│                                                              its own stored credentials. Needed  │
+│                                                              when it has several.                │
+│ --json                                                       Print machine-readable JSON.        │
+│ --help                                                       Show this message and exit.         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1694,7 +1717,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ edit       Change a project Runtime's settings or credentials.                                   │
 │ delete     Delete a project Runtime and its saved credentials.                                   │
 │ use        Run Environments on a project Runtime by copying its settings into environment.yaml.  │
-│ doctor     Check each sandbox provider, and the trust tier its Trials get.                       │
+│ doctor     Check each sandbox provider, and the isolation its Trials get.                        │
 │ sweep      Delete your sandboxes that no running Job is using.                                   │
 │ template   Runtime templates: an account's approved provider configurations. Admins only.        │
 │ policy     Which Runtimes an organization's members may create and run on.                       │
@@ -1771,10 +1794,10 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Usage: plural runtime doctor [OPTIONS]
 
- Check each sandbox provider, and the trust tier its Trials get.
+ Check each sandbox provider, and the isolation its Trials get.
 
  With --conformance, run the suite and cache the report; the engine reads it
- to give each Trial its tier. With --runtime, check the project Runtime whose
+ to label each Trial's isolation. With --runtime, check the project Runtime whose
  sandboxes Plural starts on its own Daytona account: its report is its own.
 
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮

@@ -13,7 +13,7 @@ from fakes import FakeProvider
 
 from plural.agents import AgentBinding, AgentDefinition
 from plural.apps.definition import AppAction, AppDefinition, SecretReference
-from plural.atif import validate_atif
+from plural.atif import episode_records, episode_to_atif, validate_atif
 from plural.common import (
     ErrorCode,
     ExecutionTarget,
@@ -40,6 +40,7 @@ from plural.sandbox import (
     SandboxHandle,
 )
 from plural.tasks import BenchmarkDefinition, TaskDefinition
+from plural.transcript import episode_to_messages
 from plural.verifiers import (
     Check,
     CodeVerifier,
@@ -531,16 +532,16 @@ async def test_retries_append_trial_executions_without_new_trial_identity(
     manifest = json.loads((execution / "artifacts/manifest.json").read_text())
     entries = {item["path"]: item for item in manifest["artifacts"]}
     assert entries["episode.jsonl"]["role"] == "episode"
-    assert entries["trajectory.json"]["role"] == "trajectory"
-    assert entries["atif-trajectory.json"]["role"] == "trajectory"
     assert entries["result.json"]["role"] == "result"
     assert entries["observation.json"]["role"] == "observation"
     assert entries["view.json"]["role"] == "rendering"
-    assert "trajectory.normalized.json" not in entries
+    # The episode is the record; every trajectory is a view built when it is read.
+    for view in ("trajectory.json", "atif-trajectory.json", "trajectory.normalized.json"):
+        assert view not in entries
     assert "verifier-results.json" not in entries
-    messages = json.loads((execution / "artifacts/trajectory.json").read_text())
-    assert "user" in [message["role"] for message in messages["messages"]]
-    atif = json.loads((execution / "artifacts/atif-trajectory.json").read_text())
+    records = episode_records((execution / "artifacts/episode.jsonl").read_bytes())
+    assert "user" in [message["role"] for message in episode_to_messages(records)["messages"]]
+    atif = episode_to_atif(records, agent_name="agent")
     assert validate_atif(atif) == []
     assert atif["final_metrics"]["total_cost_usd"] == 0.01
     assert result.trials[0].receipt.cost_usd == 0.01

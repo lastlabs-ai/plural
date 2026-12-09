@@ -183,7 +183,9 @@ take a seat in a [multi-agent Task](multi-agent.md) or be trained.
 Each Trial keeps what the App host **observed**, every action with its arguments and
 result, apart from the agent's **self-reported** trace, kept as `agent-trace.json` and
 shown as *Agent's own trace* on the Trajectory tab. The score comes from the App's
-State, never from anything the agent says. Each disagreement is an integrity finding:
+State, never from anything the agent says. Its model calls are
+[`direct`](runtimes.md#verified), since the agent makes them where Plural can't
+see, so its Trials aren't Verified. Each disagreement is an integrity finding:
 
 | Finding | Meaning |
 | --- | --- |

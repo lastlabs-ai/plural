@@ -57,7 +57,7 @@ class SandboxProvider(ABC):
 
     @property
     def sandbox_provider(self) -> str:
-        """The provider a Trial's trust tier and conformance report are for."""
+        """The provider a Trial's isolation label and conformance report are for."""
         return self.name
 
     @abstractmethod

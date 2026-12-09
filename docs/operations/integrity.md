@@ -121,5 +121,5 @@ token total, such as Claude Code's, is more than 1% away.
 Findings appear on the Trial, in `plural trial show`, and as a filter in the Trial
 table. A Benchmark release decides what a `critical` finding does
 with [`scoring.integrity`](../project/benchmarks.md#integrity). Integrity findings are
-about what an Agent did; a Trial's [trust tier](../project/runtimes.md#trust-tiers) is
-about whether the sandbox could have stopped it.
+about what an Agent did; whether a Trial is [Verified](../project/runtimes.md#verified)
+is about whether the sandbox could have stopped it, and whether its record holds up.

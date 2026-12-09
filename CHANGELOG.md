@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-08
+
+### Added
+
+- **Verified or Not verified.** Every Trial and Job shows one badge in the CLI, reports and the hosted UI. A Trial is Verified when its Agent ran isolated from the Apps (`sandbox` or `os_user`), its model calls went through Plural's gateway (`plural_gateway`), and pluralintel.com attested its record. Not verified always says why in plain words, with the fix: `Not verified: Docker isn't running (start Docker to verify)`, `Not verified: ran with your own OpenAI key (sign in with plural auth login to verify)`. A Job reads `Not verified: 2 of 3 Trials, …`. The three facts (isolation `sandbox`/`os_user`/`none`, model calls `plural_gateway`/`direct`, record `attested`/`unattested`) and their reasons are always in `--json`, the Trial record and exports. Nothing is blocked or ranked lower for being Not verified except publishing. `plural.trust` adds `verified`, `badge`, `why_not_verified`, `reasons_against`, `verification_counts` and `verification_text`.
+- **The default path is Verified.** `plural auth login`, then `plural run` in a bound project with Docker running and nothing configured: the run is recorded and its Trials come out Verified. Only pluralintel.com attests a record: once a recorded Job finishes, it checks that every Trial was registered at the Job's start and before its first result, matches the episode's model calls against the gateway's chained per-Trial log (model, output, tokens), and re-runs the code Verifiers from their pushed packages with the Trial's own Plural version, in a sandbox with no network and no secrets. A planned Trial that never reported is `unreported`, and counted on the Job.
+- `plural run` records by default in a project bound to the hosted platform you're signed in to; `--no-record` doesn't. A project with unfinished files isn't recorded automatically, and the run says so.
+- `python -m plural.execution.rescore BUNDLE` re-runs code Verifiers on a stored Trial from their packages, and writes the checks and scores to `BUNDLE/rescored.json`. Replayed checks (`plural verifier try`) now see the Trial's recorded workspace.
+- A published Benchmark result's manifest says how many of its Trials carry each fact's value (`labels`).
+- **Docker by default.** New projects leave `runtime` unset, so an Environment runs in Docker with the App host as its own OS user. When Docker isn't running, `plural run` warns in one line and runs on this machine, Not verified (`Docker isn't running`); an Environment that names a Runtime in `environment.yaml`, or sets `isolation: required`, stops with instructions instead.
+
+### Removed
+
+- The trust tier (`verified`, `standard`, `unverified`) and `plural.trust.trust_tier`; use `trust_labels`, `TrustLabels`, and `publishable`.
+- Trials no longer write `trajectory.json`, `atif-trajectory.json` or `trajectory.normalized.json`. `episode.jsonl` is the record; ATIF and the chat transcript are built from it when they are read (`plural.atif.files_atif`), and older uploads still display.
+- Self-reported submissions to a published Benchmark. Every published result, yours or another project's, needs every Trial `sandbox`, `plural_gateway` and `attested`.
+
+### Changed
+
+- The README no longer says model calls must go through a pluralintel.com account: your own keys and local models are first-class, and their Trials are Not verified (`ran with your own OpenAI key`).
+- `plural run`'s summary reads `pass rate 50% of judged Trials` instead of `pass rate 50% (passed every gate)`, and prints the Job's badge once.
+
 ## [0.37.0] - 2026-12-08
 
 ### Added
@@ -1170,7 +1192,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/lastlabs-ai/plural/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/lastlabs-ai/plural/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/lastlabs-ai/plural/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/lastlabs-ai/plural/compare/v0.34.0...v0.35.0

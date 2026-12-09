@@ -5,7 +5,7 @@ inside one sandbox. There, unlike on a person's machine, Plural can make OS
 users: the App host runs as one and the Agent as another, as in any Daytona
 sandbox, so the Agent can't read the Apps, their secrets, or the Verifiers. The
 sandbox's network was enforced and its image chosen when it was created, so a
-Trial reports that sandbox, not the local Runtime, and its trust tier is the
+Trial reports that sandbox, not the local Runtime, and its isolation is the
 one any Trial in such a sandbox gets.
 """
 

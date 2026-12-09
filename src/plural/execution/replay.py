@@ -31,13 +31,14 @@ from plural.rewards import (
 from plural.verifiers import (
     CodeVerifier,
     Episode,
+    EpisodeWorkspace,
     Step,
     StepTask,
     VerifierOutput,
     coerce_verifier_output,
 )
 
-__all__ = ["RecordedState", "Replay", "replay_verifier"]
+__all__ = ["RecordedState", "Replay", "recorded_workspace", "replay_verifier"]
 
 
 class RecordedState(dict[str, Any]):
@@ -279,6 +280,22 @@ def _step_metrics(
     return points, problems
 
 
+def recorded_workspace(artifacts: Path) -> EpisodeWorkspace:
+    """The final workspace a stored execution's App host snapshotted, as a check saw it.
+
+    Returns:
+        The workspace, or one marked unavailable when the Trial took no snapshot.
+    """
+    report_file, bundle = artifacts / "workspace.json", artifacts / "workspace.bundle"
+    report = json.loads(report_file.read_text("utf-8")) if report_file.is_file() else {}
+    final = report.get("final") if isinstance(report, dict) else None
+    if not final or not bundle.is_file():
+        problem = (report or {}).get("problem") or "the Trial took no workspace snapshot"
+        return EpisodeWorkspace(available=False, problem=str(problem))
+    skipped = [str(item.get("path")) for item in report.get("skipped") or ()]
+    return EpisodeWorkspace.from_bundle(bundle, str(final), skipped=skipped)
+
+
 def replay_verifier(
     verifier: CodeVerifier,
     artifacts: Path,
@@ -388,6 +405,7 @@ def replay_verifier(
                 observation=observation if isinstance(observation, dict) else {},
                 answer=outcome.get("response") if isinstance(outcome, dict) else None,
                 expected=task.expected if task is not None else None,
+                workspace=recorded_workspace(artifacts),
                 trajectory=events,
                 metric_series={
                     name: tuple(points)

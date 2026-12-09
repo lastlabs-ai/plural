@@ -313,7 +313,7 @@ class InspectorApp(App[InspectorState]):
 
     @_tool()
     def integrity(self) -> dict[str, Any]:
-        """The Trial's trust tier and integrity checks."""
+        """Whether the Trial is Verified, its three facts, and integrity checks."""
         return self._trial().integrity()
 
     # The system under test.

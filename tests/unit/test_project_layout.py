@@ -10,6 +10,8 @@ from typer.testing import CliRunner
 
 from plural.cli.main import app
 from plural.project import Project, ProjectError, ResourceRef, Workspace, check_name
+from plural.project.runs import RunPlan, RunRequest, plan_run, without_docker
+from plural.trust import FALLBACK_PLACEMENT
 
 runner = CliRunner()
 
@@ -93,7 +95,8 @@ def test_a_new_environment_runs_at_once_with_a_starter_task_and_verifier(
     ):
         assert (root / relative).is_file(), relative
     environment = (root / "environments/queue/environment.yaml").read_text()
-    assert "provider: local" in environment and "resources/policy.md" in environment
+    # No runtime: block, so it runs in Docker, or here with a warning when Docker is down.
+    assert "\nruntime:" not in environment and "resources/policy.md" in environment
 
     code, output = invoke("task", "validate", "queue-first")
     assert code == 0, output
@@ -107,6 +110,41 @@ def test_a_new_environment_runs_at_once_with_a_starter_task_and_verifier(
     code, output = invoke("env", "init", "bare", "--bare")
     assert code == 0, output
     assert not (root / "tasks/bare-first").exists()
+
+
+def test_without_docker_an_unset_runtime_runs_here_and_a_named_one_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    invoke("init", "desk")
+    root = tmp_path / "desk"
+    monkeypatch.chdir(root)
+    invoke("env", "init", "queue")
+    request = RunRequest(task="queue-first", models=("openai/gpt-5.6-luna",))
+
+    def plan() -> RunPlan:
+        return plan_run(Workspace(Project.at(root)), request)
+
+    running = plan()
+    assert without_docker(Workspace(Project.at(root)), running, docker_running=True) == []
+    assert running.spec.tasks[0].environment.runtime.provider == "docker"
+
+    stopped = plan()
+    docker_job = stopped.spec.job_id
+    assert without_docker(Workspace(Project.at(root)), stopped, docker_running=False) == ["queue"]
+    runtime = stopped.spec.tasks[0].environment.runtime
+    assert (runtime.provider, runtime.isolation_policy) == ("local", "best_effort")
+    assert runtime.placement == {FALLBACK_PLACEMENT: "docker"}
+    assert stopped.spec.job_id != docker_job
+    assert stopped.job.plan.trials[0].task_digest == stopped.spec.tasks[0].content_hash
+
+    manifest = root / "environments/queue/environment.yaml"
+    unset = manifest.read_text()
+    for block in ("runtime:\n  provider: docker\n", "runtime:\n  isolation: required\n"):
+        manifest.write_text(unset + block)
+        with pytest.raises(ProjectError, match="Start Docker") as stopped_with:
+            without_docker(Workspace(Project.at(root)), plan(), docker_running=False)
+        assert stopped_with.value.problems == ["queue"]
 
 
 def test_unfinished_work_runs_locally_but_is_never_pushed(

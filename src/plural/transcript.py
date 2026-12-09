@@ -1,15 +1,10 @@
-"""Export an episode as a plain chat transcript.
+"""Read an episode as a plain chat transcript.
 
-Every execution that records ``episode.jsonl`` also gets ``trajectory.json``:
-the conversation in the OpenAI chat shape most tooling already reads, beside
-``status``, ``time_elapsed``, and ``finalized``. Each message has a ``role`` and
+``episode_to_messages`` turns ``episode.jsonl`` into the conversation in the
+OpenAI chat shape most tooling already reads. Each message has a ``role`` and
 ``content``; assistant messages add ``reasoning_content`` and ``tool_calls``,
-and tool messages add ``tool_call_id`` and ``name``.
-
-``atif-trajectory.json`` is the interchange record, with per-call usage and
-timing. This file is the same turn-taking with nothing else, so it can be read
-at a glance or replayed as model input. Like ATIF, it holds only what reached
-the Agent.
+and tool messages add ``tool_call_id`` and ``name``. Like the episode, it holds
+only what reached the Agent, so it can be replayed as model input.
 """
 
 from __future__ import annotations
@@ -18,8 +13,6 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
-
-TRAJECTORY_FILE = "trajectory.json"
 
 
 def _text(value: Any) -> str:
@@ -266,4 +259,4 @@ def episode_to_messages(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-__all__ = ["TRAJECTORY_FILE", "episode_to_messages"]
+__all__ = ["episode_to_messages"]
