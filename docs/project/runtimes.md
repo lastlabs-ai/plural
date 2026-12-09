@@ -114,8 +114,11 @@ gives.
 
 A Trial is Verified when it is `sandbox` or `os_user`, `plural_gateway`, and
 `attested`. The hosted checks run once the Job finishes, and until then the Trial
-says "waiting for Plural's checks". A server with no sandbox account to re-score in,
-or a Plural version it can't install, leaves the record `unattested` with the reason.
+says "waiting for Plural's checks". A whole Job is re-scored in one sandbox, each Trial
+with its own Plural release, which pluralintel.com fetches from PyPI and checks against
+PyPI's digest. A release it can't install, such as a development build, or a server
+with no sandbox account, leaves the record `unattested` with "couldn't re-score" and
+the reason.
 
 Your own keys and local models are first-class: their Trials run, report, and count
 like any other, and show "Not verified: ran with your own keys". Only a Trial that is
