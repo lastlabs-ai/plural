@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The README no longer says model calls must go through a pluralintel.com account: your own keys and local models are first-class, and only their calls are labelled `reported`.
+- `plural run`'s summary reads `pass rate 50% of judged Trials` instead of `pass rate 50% (passed every gate)`, and prints the label counts once.
 
 ## [0.37.0] - 2026-12-08
 
