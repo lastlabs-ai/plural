@@ -85,9 +85,9 @@ versions of the page stay readable.
 ## Results from others
 
 Others can submit results against an exact release and track. Every submission waits
-for your review. A published result, yours or theirs, counts only Trials whose
-[trust labels](../project/runtimes.md#trust-labels) are isolation `sandbox`, model
-calls `witnessed`, and record `attested`: run on a conformant sandbox such as
+for your review. A result, yours or theirs, can be published only when every one of
+its Trials has the [trust labels](../project/runtimes.md#trust-labels) isolation
+`sandbox`, model calls `witnessed`, and record `attested`: run on a conformant sandbox such as
 Daytona, through Plural's gateway, and recorded with `--record`. The publish dialog
 lists any Trial that falls short, and why. Each result also says where it came from:
 

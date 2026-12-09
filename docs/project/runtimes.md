@@ -100,7 +100,10 @@ a Runtime gives.
 | --- | --- | --- |
 | Isolation | `sandbox`, `os_user`, `none` | `sandbox`: a provider that passed conformance ran the App host as its own OS user, with the network enforced. `os_user` keeps the separate users without the rest; `none` is the `local` Runtime, or an App host that shared the Agent's user |
 | Model calls | `witnessed`, `reported` | `witnessed`: Plural's gateway logged every call, on a key minted for the Trial. Your own keys or endpoint, a local model, an External Agent, an unrecorded run, or a custom Harness on an open network are `reported` |
-| Record | `attested`, `unattested` | `attested`: pluralintel.com registered the Trial before it ran, matched its model calls call for call against the gateway's log, and re-ran its code Verifiers in its own sandbox with the same result |
+| Record | `attested`, `unattested`, `unreported` | `attested`: pluralintel.com registered the Trial before any of its Job's results came in, matched its model calls call for call against the gateway's log, and re-ran its code Verifiers in a sandbox of its own, with no network and no secrets, with the same result. A planned Trial that never reported is `unreported` once its Job finishes |
+
+The hosted checks run once the Job finishes. Until then, and on a server with no
+sandbox account to re-score in, the record says `unattested` with the reason.
 
 `reported` and `unattested` aren't penalties: a model on your machine is a first-class
 way to run. They say what a reader of the result has to take on trust. Only a Trial

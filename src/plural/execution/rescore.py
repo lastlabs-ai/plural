@@ -8,8 +8,9 @@ before it attests a Trial's record::
 ``BUNDLE`` holds ``task.json`` (the Task's ``name``, ``info``, ``metadata``, and
 ``expected``), ``artifacts/`` (the execution's stored files), and
 ``verifiers/<name>.pkg`` (each code Verifier's source package, as it was pushed).
-It prints one JSON object: per Verifier, the checks and score its ``check`` gives
-on the stored episode, and any problem that kept it from running.
+It writes ``BUNDLE/rescored.json``: per Verifier, the checks and score its
+``check`` gives on the stored episode, and any problem that kept it from running.
+A file, rather than standard output, so nothing a Verifier prints can change it.
 """
 
 from __future__ import annotations
@@ -70,4 +71,5 @@ def rescore(bundle: Path) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    print(json.dumps(rescore(Path(sys.argv[1])), default=str))
+    folder = Path(sys.argv[1])
+    (folder / "rescored.json").write_text(json.dumps(rescore(folder), default=str), "utf-8")

@@ -287,6 +287,9 @@ class ManifestResult(FrozenModel):
         track: Track reference, ``id@version``.
         configuration: Configuration id.
         provenance: Who ran the evaluation and how it was checked.
+        labels: Per trust label (``isolation``, ``model_calls``, ``record``), how
+            many of the result's Trials carry each value. A result is published
+            only when every Trial is ``sandbox``, ``witnessed`` and ``attested``.
         status: ``accepted``, ``withdrawn``, or ``superseded`` by a correction.
         supersedes: Result this one corrects.
         status_reason: Why it was withdrawn or corrected.
@@ -301,6 +304,7 @@ class ManifestResult(FrozenModel):
     track: str
     configuration: str
     provenance: Provenance
+    labels: dict[str, dict[str, int]] = Field(default_factory=dict)
     status: ResultStatus = "accepted"
     supersedes: str | None = None
     status_reason: str | None = None

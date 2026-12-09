@@ -34,12 +34,14 @@ def test_a_stored_trial_scores_again_from_its_verifier_package(tmp_path: Path) -
     assert (wrong["checks"], wrong["score"]) == ({"correct": False}, 0.0)
 
 
-def test_it_runs_as_a_module_and_prints_json(tmp_path: Path) -> None:
+def test_it_runs_as_a_module_and_writes_its_result_beside_the_bundle(
+    tmp_path: Path,
+) -> None:
     bundle = _bundle(tmp_path, "refunded")
-    output = subprocess.run(
+    subprocess.run(
         [sys.executable, "-m", "plural.execution.rescore", str(bundle)],
         check=True,
         capture_output=True,
-        text=True,
-    ).stdout
-    assert json.loads(output)["verifiers"]["resolved"]["score"] == 1.0
+    )
+    written = json.loads((bundle / "rescored.json").read_text())
+    assert written["verifiers"]["resolved"]["score"] == 1.0
