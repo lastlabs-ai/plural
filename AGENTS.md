@@ -74,13 +74,16 @@ improving an Agent" section in step.
 - A Benchmark's **held-out** Tasks (`heldout:`) are kept back for confirmation.
   Diagnosis never looks at them, and their results stay hidden until revealed. Each run
   against them, and each reveal, is a **peek**, and is counted.
-- Three **trust labels** are computed for every Trial from how it ran: **isolation**
-  (`sandbox`, `os_user`, `none`), **model calls** (`witnessed`, `reported`), and
-  **record** (`attested`, `unattested`). Only the hosted platform attests a record,
-  after registering the Trial up front, matching its calls against the gateway's
-  per-Trial log, and re-running its code Verifiers. Published results take only
-  `sandbox` + `witnessed` + `attested` Trials. `reported` and `unattested` aren't
-  penalties: own keys and local models are first-class.
+- Every Trial and Job shows **Verified** or **Not verified**, and Not verified always
+  says why in plain words with the fix. Underneath are three facts computed from how
+  the Trial ran: **isolation** (`sandbox`, `os_user`, `none`), **model calls**
+  (`plural_gateway`, `direct`), and **record** (`attested`, `unattested`). Verified is
+  `sandbox` or `os_user` + `plural_gateway` + `attested`. Only the hosted platform
+  attests a record, after registering the Trial up front, matching its calls against
+  the gateway's hash-chained per-Trial log, and re-running its code Verifiers with the
+  Trial's own Plural version. Published results take only `sandbox` +
+  `plural_gateway` + `attested` Trials. Nothing else is blocked or ranked lower: own
+  keys and local models are first-class.
 - A **Checkpoint** is everything needed to restart a Trial exactly as it stood after
   step *k*: each App's State and RNG state, the workspace, the host counters, the
   Environment clock, and the Agent's context.

@@ -105,7 +105,7 @@ from plural.project.versions import holds_version, version_workspace, versioned
 from plural.sandbox import DaytonaProvider, default_registry
 from plural.sandbox.catalog import runtime_provider
 from plural.sandbox.hosted_daytona import HostedDaytonaAdapter
-from plural.trust import LABELS, counts_text, label_counts
+from plural.trust import verification_counts, verification_text
 from plural.verifiers import JudgeVerifier
 
 job_app = typer.Typer(help="List, inspect, rerun, and export Jobs.", no_args_is_help=True)
@@ -157,12 +157,14 @@ def run(
         None, "--agent", "-a", help=f"Saved Agent to run: {REF_HELP}."
     ),
     hosted: bool = typer.Option(False, "--hosted", hidden=True),
-    record: bool = typer.Option(
-        False,
-        "--record",
+    record: bool | None = typer.Option(
+        None,
+        "--record/--no-record",
         help=(
-            "Run here, and record the Job in the hosted project as it runs. Inputs the "
-            "hosted project lacks are pushed first."
+            "Run here, and record the Job in the hosted project as it runs, so Plural can "
+            "verify its Trials. Inputs the hosted project lacks are pushed first. On by "
+            "default in a bound project you're signed in to; --no-record keeps the run on "
+            "this machine."
         ),
     ),
     track: bool = TRACK_OPTION,
@@ -286,9 +288,10 @@ def run(
         )
     except ValidationError as exc:
         raise ProjectError(exc.errors()[0]["msg"].removeprefix("Value error, ")) from None
-    record = _recording(record, track) or bool(evaluation_track and not dry_run)
     space = workspace()
     current = session()
+    asked = _recording(record, track) or bool(evaluation_track and not dry_run)
+    record = bool(asked) or (record is None and not dry_run and _bound_session(space, current))
     environ = _run_environ(current, space)
     if plural_version:
         environ[RUNTIME_VERSION_VARIABLE] = plural_version
@@ -334,6 +337,13 @@ def run(
     use_credential_source(account_credential_source())
     plan = plan_run(space, request, environ=environ)
     unfinished = space.unfinished(run_roots(plan))
+    if unfinished and record and not asked:
+        record = False
+        typer.echo(
+            "Not recording this run, so its Trials won't be Verified: these files are "
+            "unfinished. Finish them and delete each PLURAL-TODO line to record it.",
+            err=True,
+        )
     if unfinished and record:
         raise ProjectError(
             "--record records this run in the hosted project, and these files are unfinished. "
@@ -389,9 +399,8 @@ def run(
         if moved:
             typer.echo(
                 f"! Docker isn't running, so {', '.join(moved)} "
-                f"{'runs' if len(moved) == 1 else 'run'} on this machine instead: the Agent "
-                "runs as you, and its Trials have isolation none. Start Docker to sandbox them, "
-                "or set isolation: required in the Runtime to refuse instead.",
+                f"{'runs' if len(moved) == 1 else 'run'} on this machine instead, and its "
+                "Trials won't be Verified. Start Docker to verify.",
                 err=True,
             )
     total = len(plan.job.plan.trials)
@@ -833,6 +842,8 @@ def job_show(
         if follow:
             _follow_local(space, job_id)
         payload = {"location": "local", **local_job(space, job_id)}
+        if payload.get("hosted_job_id"):
+            payload["verification"] = _hosted_verification(space, payload["hosted_job_id"])
         emit(payload, as_json=as_json, text=lambda: _print_job(payload))
         return
     client = _hosted_or_missing(space, "Job", job_id)
@@ -1471,6 +1482,18 @@ def _hosted_client(space: Workspace, *, required: bool) -> Client | None:
     return project_client(space, current)[0]
 
 
+def _hosted_verification(space: Workspace, hosted_job_id: str) -> dict[str, Any] | None:
+    """Whether Plural verified a recorded Job's Trials; None when it can't be asked."""
+    client = _hosted_client(space, required=False)
+    if client is None:
+        return None
+    try:
+        verification = client.jobs.get(hosted_job_id).get("verification")
+    except PluralError:
+        return None
+    return verification if isinstance(verification, dict) else None
+
+
 def _hosted_or_missing(space: Workspace, kind: str, item_id: str) -> Client:
     """The hosted project to look in once a local lookup found nothing."""
     client = _hosted_client(space, required=False)
@@ -1647,10 +1670,20 @@ def _stale_gateway(space: Workspace, current: Session, environ: dict[str, str]) 
     )
 
 
-def _recording(record: bool, track: bool) -> bool:
+def _recording(record: bool | None, track: bool) -> bool:
     if track:
         removed("--track", "use --record")
-    return record
+    return bool(record)
+
+
+def _bound_session(space: Workspace, current: Session) -> bool:
+    """Whether this project is bound to the platform you're signed in to, so runs record."""
+    binding = space.project.read_binding()
+    return (
+        binding is not None
+        and current.token is not None
+        and current.api_url.rstrip("/") == binding.api_url.rstrip("/")
+    )
 
 
 def _credit_watch(
@@ -1865,9 +1898,9 @@ def _print_result(
         typer.echo(f"  {aggregate.agent_name}: {line}")
         for seat_line in _seat_lines(aggregate.model_dump(mode="json").get("seats") or {}):
             typer.echo(seat_line)
-    labelled = [trial.trust for trial in result.trials if trial.trust is not None]
-    if labelled and not texts:
-        typer.echo("  " + counts_text(label_counts(labelled)))
+    verification = verification_text(verification_counts(trial.trust for trial in result.trials))
+    if verification and not texts:
+        typer.echo("  " + verification)
     for line in _reward_warnings(result.trials):
         typer.echo(f"! {line}", err=True)
     typer.echo(f"Details: plural job show {job_id}")
@@ -1962,6 +1995,9 @@ def _print_job(payload: dict[str, Any]) -> None:
         typer.echo(f"  Rerun of job {payload['rerun_of_job_id']}")
     if payload.get("hosted_job_id"):
         typer.echo(f"  Recorded as hosted Job {payload['hosted_job_id']}")
+    verification = payload.get("verification")
+    if isinstance(verification, dict) and verification.get("text"):
+        typer.echo(f"  Trust:  {verification['text']}")
     if payload.get("executor") == "client":
         client = payload.get("client_job_id")
         typer.echo("  Run by a client" + (f", as local Job {client}" if client else ""))
@@ -2072,12 +2108,8 @@ def _print_trial(payload: dict[str, Any]) -> None:
         typer.echo(f"  {'Interrupted:':<15} the runner stopped{_run_position(payload.get('run'))}")
         if ((payload.get("run") or {}).get("checkpoint") or {}).get("step") is not None:
             typer.echo(f"  Next: plural trial resume {payload['trial_id']}")
-    trust = payload.get("trust") or {}
-    for label in LABELS:
-        if trust.get(label):
-            reasons = "; ".join((trust.get("reasons") or {}).get(label) or [])
-            name = label.replace("_", " ").capitalize() + ":"
-            typer.echo(f"  {name:<15} {trust[label]}" + (f" ({reasons})" if reasons else ""))
+    if payload.get("verified"):
+        typer.echo(f"  {'Trust:':<15} {payload['verified']}")
     for verifier in payload.get("verifiers") or []:
         typer.echo(
             f"  Verifier {verifier.get('verifier_name')}: {verifier.get('status')} "

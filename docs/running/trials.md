@@ -160,7 +160,7 @@ summaries, but never model actions, earlier Verifier outcomes, or receipt pins. 
 analyses as new files; editing a captured artifact breaks its digest. Plural masks
 the credential values it injects in captured logs, but not encoded copies or anything
 your code writes. Hashes detect changes; they don't prove a custom Harness recorded
-truthfully (see [trust labels](../project/runtimes.md#trust-labels)).
+truthfully (see [Verified](../project/runtimes.md#verified)).
 
 ## Read a Trial
 

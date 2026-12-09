@@ -130,8 +130,8 @@ private network, and unreported for a remote one. To have calls observed, an
 organization admin can add the server under **Organization → Providers → Endpoints**,
 and calls routed there are recorded with `billing="organization"` and a reference
 cost. A Trial whose Agent calls its own endpoint has model calls
-[`reported`](runtimes.md#trust-labels); one routed through an organization endpoint is
-`witnessed`, since the gateway logs its calls.
+[`direct`](runtimes.md#verified), so it isn't Verified; one routed through an
+organization endpoint is `plural_gateway`, since the gateway logs its calls.
 :::
 
 ## Keep a long episode in context

@@ -81,7 +81,16 @@ from plural.project.sync import (
     unpushed_pins,
 )
 from plural.tasks import Benchmark, Task, TaskDefinition, attached
-from plural.trust import LABELS, TrustLabels, counts_text, label_counts
+from plural.trust import (
+    FALLBACK_PLACEMENT,
+    LABELS,
+    TrustLabels,
+    badge,
+    label_counts,
+    verification_counts,
+    verification_text,
+    verified,
+)
 from plural.verifiers import CodeVerifier, VerifierDefinition
 
 DEFAULT_HARNESS = "native"
@@ -470,25 +479,22 @@ def without_docker(
 ) -> list[str]:
     """Run the plan's Docker Environments on this machine when Docker isn't running.
 
-    Only an Environment that leaves ``isolation`` unset moves, and not one
-    whose party seats must be isolated; ``isolation: required`` keeps Docker
-    and fails instead. Its Trials record the ``local`` Runtime, so their
-    isolation is ``none``.
+    Only an Environment whose ``environment.yaml`` names no Runtime moves, and
+    not one with ``isolation: required`` or party seats that must be isolated.
+    Its Trials record the ``local`` Runtime, marked as a fallback, so their
+    isolation is ``none`` with "Docker isn't running" as the reason.
 
     Returns:
         The Environments that moved, by name; empty when none did.
+
+    Raises:
+        ProjectError: When Docker isn't running and an Environment names it.
     """
     from plural.environments.definition import EnvironmentRuntime
 
-    def movable(task: TaskDefinition) -> bool:
-        runtime, party = task.environment.runtime, task.environment.party
-        return (
-            runtime.provider == "docker"
-            and runtime.isolation is None
-            and (party is None or party.isolation == "shared")
-        )
-
-    if not any(movable(task) for task in plan.spec.tasks):
+    tasks = list(plan.spec.tasks)
+    dockers = [task for task in tasks if task.environment.runtime.provider == "docker"]
+    if not dockers:
         return []
     if docker_running is None:
         from plural.sandbox import DockerProvider
@@ -497,11 +503,32 @@ def without_docker(
     if docker_running:
         return []
 
+    def movable(task: TaskDefinition) -> bool:
+        runtime, party = task.environment.runtime, task.environment.party
+        return (
+            runtime.isolation != "required"
+            and (party is None or party.isolation == "shared")
+            and not _names_runtime(workspace, task.environment.name)
+        )
+
+    named = sorted({task.environment.name for task in dockers if not movable(task)})
+    if named:
+        raise ProjectError(
+            "Docker isn't running, and these Environments must run in it. Start Docker and "
+            "run again, or remove runtime: from environment.yaml to let Plural run them on "
+            "this machine instead (unverified).",
+            named,
+        )
+
     def moved(task: TaskDefinition) -> TaskDefinition:
-        if not movable(task):
+        if task.environment.runtime.provider != "docker":
             return task
         runtime = task.environment.runtime
-        local = EnvironmentRuntime.local(packages=runtime.packages, variables=runtime.variables)
+        local = EnvironmentRuntime.local(
+            packages=runtime.packages,
+            variables=runtime.variables,
+            placement={FALLBACK_PLACEMENT: "docker"},
+        )
         return task.model_copy(
             update={"environment": task.environment.model_copy(update={"runtime": local})}
         )
@@ -518,10 +545,29 @@ def without_docker(
         )
     else:
         source = source.model_copy(update={"task": moved(source.task)})
-    names = sorted({task.environment.name for task in plan.spec.tasks if movable(task)})
+    names = sorted({task.environment.name for task in dockers})
     plan.job.spec = plan.spec.model_copy(update={"source": source})
     plan.job.plan = plan.job.spec.plan(workspace.catalog)
     return names
+
+
+def _names_runtime(workspace: Workspace, environment: str) -> bool:
+    """Whether an Environment's ``environment.yaml`` names a Runtime itself.
+
+    Returns:
+        True when ``runtime`` has a ``provider`` or ``ref``, or the file can't be read.
+    """
+    import yaml
+
+    path = workspace.project.manifest_path(ResourceRef(ENVIRONMENT.name, environment))
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError):
+        return True
+    runtime = data.get("runtime") if isinstance(data, dict) else None
+    return isinstance(runtime, str) or (
+        isinstance(runtime, dict) and bool({"provider", "ref"} & set(runtime))
+    )
 
 
 def planned_record(workspace: Workspace, plan: RunPlan) -> tuple[JobSpec, RunRecord]:
@@ -1317,7 +1363,7 @@ def job_summaries(
     names: Mapping[str, str] | None = None,
     opponents: Collection[str] = (),
 ) -> list[dict[str, Any]]:
-    """Each Agent's headline score with its interval, pass^k, and trust labels.
+    """Each Agent's headline score with its interval, pass^k, and whether it is Verified.
 
     At a Task several Agents share, an Agent is scored by each seat it played.
 
@@ -1364,7 +1410,8 @@ def job_summaries(
             by_agent.get(digest, {}), threshold=threshold, seed=seed_for(job_id, digest)
         )
         mix = label_counts(labelled.get(digest, []))
-        trust = counts_text(mix)
+        verification = verification_counts(labelled.get(digest, []))
+        trust = verification_text(verification)
         if not scored:
             headline = "measured"
         elif summary is not None:
@@ -1380,6 +1427,7 @@ def job_summaries(
                 + (f"; {trust}" if trust else ""),
                 "opponent": digest in opponents,
                 "trust": mix,
+                "verification": verification,
             }
         )
     return output
@@ -1548,6 +1596,7 @@ def local_trial(workspace: Workspace, trial_id: str) -> dict[str, Any]:
             if result and result.trust
             else None
         ),
+        "verified": badge(result.trust) if result else None,
         "artifacts": str(latest / "artifacts") if latest else None,
         "logs": str(latest / "logs") if latest else None,
     }
@@ -2176,6 +2225,7 @@ def _trial_summary(result: TrialResult, agents: Mapping[str, str] | None = None)
             if result.trust is not None
             else None
         ),
+        "verified": verified(result.trust),
         "metrics": dict(result.metrics),
         "passed": result.passed,
         **({"fork": result.fork.model_dump(mode="json")} if result.fork is not None else {}),

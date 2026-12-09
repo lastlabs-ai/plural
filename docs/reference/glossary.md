@@ -79,14 +79,15 @@ Every word Plural uses, with the exact rule behind it. For the bigger picture, r
 - **Receipt:** the Trial's record of what ran: identities, Runtime, timing, and
   integrity information.
 - **Review:** a person's values for a pending human Verifier's checks.
-- **Trust labels:** three labels computed for every Trial from how it ran. Isolation
+- **Verified:** what every Trial and Job shows, or **Not verified** with the reason
+  and the fix. Underneath are three facts computed from how the Trial ran: isolation
   (`sandbox`, `os_user`, `none`) from the provider, its conformance, the App host's OS
-  user, and network enforcement; model calls (`witnessed`, `reported`) from whether
-  Plural's gateway logged them; record (`attested`, `unattested`) from whether
-  pluralintel.com registered the Trial up front, matched its calls against the
-  gateway's log, and re-ran its code Verifiers. Only `sandbox`, `witnessed`, and
-  `attested` Trials count toward a published result. See
-  [Runtimes](../project/runtimes.md#trust-labels).
+  user, and network enforcement; model calls (`plural_gateway`, `direct`) from whether
+  they went through Plural's gateway; record (`attested`, `unattested`, `unreported`)
+  from whether pluralintel.com registered the Trial up front, matched its calls against
+  the gateway's log, and re-ran its code Verifiers. Verified is `sandbox` or
+  `os_user`, `plural_gateway`, and `attested`; a published result needs `sandbox`. See
+  [Runtimes](../project/runtimes.md#verified).
 - **Conformance:** probes in real sandboxes, cached per provider version, that check a
   provider keeps the promises isolation `sandbox` depends on. See
   [Runtimes](../project/runtimes.md#conformance).

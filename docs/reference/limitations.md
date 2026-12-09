@@ -33,8 +33,8 @@ What Plural does not do yet, or does only with extra setup.
 - Runtime providers other than `local`, `docker`, and `daytona` need a separately
   installed `SandboxProvider`, whose extension API is in alpha. See
   [Security](../operations/security.md#choose-the-process-boundary).
-- Receipts are unsigned. A Trial's isolation
-  [label](../project/runtimes.md#trust-labels) comes from facts the machine that ran
+- Receipts are unsigned. A Trial's
+  [isolation](../project/runtimes.md#verified) comes from facts the machine that ran
   the Job reports; pluralintel.com recomputes it but cannot re-observe them. Its model
   calls and Verifier results it does check, against the gateway's log and its own
   re-run, before it attests the record.

@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from plural.cli.main import app
 from plural.project import Project, ProjectError, ResourceRef, Workspace, check_name
 from plural.project.runs import RunPlan, RunRequest, plan_run, without_docker
+from plural.trust import FALLBACK_PLACEMENT
 
 runner = CliRunner()
 
@@ -111,7 +112,7 @@ def test_a_new_environment_runs_at_once_with_a_starter_task_and_verifier(
     assert not (root / "tasks/bare-first").exists()
 
 
-def test_without_docker_an_unset_runtime_runs_here_and_required_isolation_refuses(
+def test_without_docker_an_unset_runtime_runs_here_and_a_named_one_stops(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -133,16 +134,17 @@ def test_without_docker_an_unset_runtime_runs_here_and_required_isolation_refuse
     assert without_docker(Workspace(Project.at(root)), stopped, docker_running=False) == ["queue"]
     runtime = stopped.spec.tasks[0].environment.runtime
     assert (runtime.provider, runtime.isolation_policy) == ("local", "best_effort")
+    assert runtime.placement == {FALLBACK_PLACEMENT: "docker"}
     assert stopped.spec.job_id != docker_job
     assert stopped.job.plan.trials[0].task_digest == stopped.spec.tasks[0].content_hash
 
     manifest = root / "environments/queue/environment.yaml"
-    manifest.write_text(
-        manifest.read_text() + "runtime:\n  provider: docker\n  isolation: required\n"
-    )
-    required = plan()
-    assert without_docker(Workspace(Project.at(root)), required, docker_running=False) == []
-    assert required.spec.tasks[0].environment.runtime.provider == "docker"
+    unset = manifest.read_text()
+    for block in ("runtime:\n  provider: docker\n", "runtime:\n  isolation: required\n"):
+        manifest.write_text(unset + block)
+        with pytest.raises(ProjectError, match="Start Docker") as stopped_with:
+            without_docker(Workspace(Project.at(root)), plan(), docker_running=False)
+        assert stopped_with.value.problems == ["queue"]
 
 
 def test_unfinished_work_runs_locally_but_is_never_pushed(

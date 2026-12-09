@@ -29,7 +29,7 @@ plural run -b support-triage -a careful --dry-run
 it also runs the Task's reference policy and a do-nothing player and scans what the
 Agent can read for the answers; `--no-probes` checks only the files.
 `plural benchmark validate` also reports the
-[isolation](../project/runtimes.md#trust-labels) the default Runtime gives. See
+[isolation](../project/runtimes.md#verified) the default Runtime gives. See
 [Integrity](../operations/integrity.md). `--dry-run` prints the version and content
 hash of every input and the number of Trials, and starts nothing. It needs no model
 credential, so it is a safe preflight for CI.
@@ -246,8 +246,8 @@ picks one). A Runtime on Plural's account bills the sandbox to your credits as
 compute; one with its own stored Daytona key never draws on credits. The sandbox
 lives up to two days, and ends after thirty idle minutes once the Job finishes. The
 App host and the Agent still run as separate OS users, with network limited to what
-the Environments allow, so a detached Trial can come out `sandbox`, `witnessed`, and
-`attested`. The sandbox gets
+the Environments allow, so a detached Trial can come out Verified, and `sandbox`
+enough to publish. The sandbox gets
 a key for this Job alone, revoked when the run finishes; your own key never leaves
 your machine.
 

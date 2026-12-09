@@ -89,34 +89,47 @@ its image once, and `local` installs nothing but names any your Python lacks. Wi
 `network: no-network`, bake them into the image instead. On a project Runtime, repeat
 `--set 'python_packages=duckdb>=1.1'`.
 
-## Trust labels
+## Verified
 
-Every Trial carries three labels, computed from what Plural observed while it ran,
-never from what the Harness reported. Each label below its top value lists its
-reasons. `plural benchmark validate` and `plural runtime doctor` report the isolation
-a Runtime gives.
+Every Trial and Job shows one word: **Verified** or **Not verified**. Not verified
+always says why and how to fix it, such as "Docker isn't running (start Docker to
+verify)" or "ran with your own OpenAI key (sign in with plural auth login to verify)".
+Nothing is blocked or ranked lower for it, except publishing.
 
-| Label | Values | Top value when |
+The default path is Verified with nothing to configure: `plural auth login`, then
+`plural run` in a project bound to pluralintel.com, with Docker running. A bound run
+you're signed in to records by default; `--no-record` keeps it on this machine.
+
+Underneath are three facts, computed from what Plural observed while the Trial ran,
+never from what the Harness reported. `plural trial show --json`, the API, the Trial
+record, and exports carry them, each with the reasons it isn't at its top value.
+`plural benchmark validate` and `plural runtime doctor` report the isolation a Runtime
+gives.
+
+| Fact | Values | Top value when |
 | --- | --- | --- |
 | Isolation | `sandbox`, `os_user`, `none` | `sandbox`: a provider that passed conformance ran the App host as its own OS user, with the network enforced. `os_user` keeps the separate users without the rest; `none` is the `local` Runtime, or an App host that shared the Agent's user |
-| Model calls | `witnessed`, `reported` | `witnessed`: Plural's gateway logged every call, on a key minted for the Trial. Your own keys or endpoint, a local model, an External Agent, an unrecorded run, or a custom Harness on an open network are `reported` |
-| Record | `attested`, `unattested`, `unreported` | `attested`: pluralintel.com registered the Trial before any of its Job's results came in, matched its model calls call for call against the gateway's log, and re-ran its code Verifiers in a sandbox of its own, with no network and no secrets, with the same result. A planned Trial that never reported is `unreported` once its Job finishes |
+| Model calls | `plural_gateway`, `direct` | `plural_gateway`: every call went through Plural's gateway, on a key minted for the Trial, so Plural has its own copy. Your own keys or endpoint, a local model, an External Agent, an unrecorded run, or a custom Harness on an open network are `direct` |
+| Record | `attested`, `unattested`, `unreported` | `attested`: pluralintel.com registered the Trial when its Job started, matched its model calls call for call against the gateway's hash-chained log, and re-ran its code Verifiers in a sandbox with no network and no secrets, with the Plural version the Trial ran, and got the same result. A planned Trial that never reported is `unreported`, counted on its Job |
 
-The hosted checks run once the Job finishes. Until then, and on a server with no
-sandbox account to re-score in, the record says `unattested` with the reason.
+A Trial is Verified when it is `sandbox` or `os_user`, `plural_gateway`, and
+`attested`. The hosted checks run once the Job finishes, and until then the Trial
+says "waiting for Plural's checks". A server with no sandbox account to re-score in,
+or a Plural version it can't install, leaves the record `unattested` with the reason.
 
-`reported` and `unattested` aren't penalties: a model on your machine is a first-class
-way to run. They say what a reader of the result has to take on trust. Only a Trial
-that is `sandbox`, `witnessed`, and `attested` counts toward a published Benchmark
-result, on the Hub or a Benchmark's [public page](../architecture/benchmark-publications.md).
+Your own keys and local models are first-class: their Trials run, report, and count
+like any other, and show "Not verified: ran with your own keys". Only a Trial that is
+`sandbox`, `plural_gateway`, and `attested` counts toward a published Benchmark result,
+on the Hub or a Benchmark's [public page](../architecture/benchmark-publications.md).
 
 Isolation fails closed: a Trial whose sandbox can't run the App host as a separate OS
 user (it needs passwordless `sudo` and `useradd`) does not run, unless `runtime` sets
-`isolation: best_effort`, the `local` default, which labels it `none`.
+`isolation: best_effort`, the `local` default, which leaves it Not verified.
 
 An Environment with no `runtime` runs in Docker. When Docker isn't running, `plural run`
-says so and runs it on this machine instead, with isolation `none`; set
-`isolation: required` to refuse instead.
+says so and runs it on this machine instead, Not verified. An Environment whose
+`runtime` names a provider, or sets `isolation: required`, stops with instructions
+instead.
 
 ### Network
 

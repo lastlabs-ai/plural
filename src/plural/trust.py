@@ -1,35 +1,42 @@
-"""Three labels that describe how a Trial ran, from what Plural observed.
+"""Whether a Trial is Verified, and the three facts underneath.
 
-None of them is a penalty, and none comes from what the Harness or the user
-reported:
+People see one word: **Verified** or **Not verified**, and Not verified always
+says why in plain words and how to fix it. Underneath are three facts, all
+from what Plural observed, never from what the Harness or the user reported:
 
-- **Isolation**, could the Agent cheat during the run (read the answer key,
-  the State, the Verifier)? ``sandbox``: a conformant provider, with the App
-  host as its own OS user and the network enforced. ``os_user``: separate
+- **Isolation**, could the Agent have cheated during the run (read the answer
+  key, the State, the Verifier)? ``sandbox``: a conformant provider, with the
+  App host as its own OS user and the network enforced. ``os_user``: separate
   users, but the network wasn't enforced or the provider isn't conformant.
   ``none``: the ``local`` Runtime, or an App host that shared the Agent's user.
-- **Model calls**, who saw them? ``witnessed``: Plural's gateway logged every
-  call this Trial made. ``reported``: the Agent's own keys or endpoint, a local
-  model, an External Agent, or a run that wasn't recorded.
-- **Record**, could anyone have changed it? ``attested`` only when the hosted
-  platform registered the Trial up front, matched its calls against the
-  gateway's log, and re-scored its code Verifiers; until then, ``unattested``.
+- **Model calls**, does Plural have its own copy of every call?
+  ``plural_gateway``: the calls went through Plural's gateway on a key of this
+  Trial's own. ``direct``: the user's own keys or endpoint, a local model, an
+  External Agent, or a run that wasn't recorded.
+- **Record**, could anyone have changed the results afterwards? ``attested``
+  only when pluralintel.com registered the Trial up front, matched its calls
+  against the gateway's log, and re-scored its code Verifiers; until then,
+  ``unattested``.
 
-Each label below its top value carries one-line reasons a person can act on.
+A Trial is Verified with ``sandbox`` or ``os_user``, ``plural_gateway`` and
+``attested``. Publishing needs ``sandbox`` itself. Every fact below its top
+value carries a reason, worded as what happened and, in brackets, the fix.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Literal
+from typing import Any, Literal
 
 from plural.common import FrozenModel
 
 Isolation = Literal["sandbox", "os_user", "none"]
-ModelCalls = Literal["witnessed", "reported"]
+ModelCalls = Literal["plural_gateway", "direct"]
 Record = Literal["attested", "unattested"]
 ConformanceStatus = Literal["passed", "failed", "missing"]
 LABELS = ("isolation", "model_calls", "record")
+FALLBACK_PLACEMENT = "fallback_from"
+"""The ``placement`` key a Runtime carries when a run moved it to ``local``."""
 
 
 class TrustFacts(FrozenModel):
@@ -58,6 +65,13 @@ class TrustFacts(FrozenModel):
             Plural can't see.
         custom_harness: Whether the Agent ran a project's own Harness code,
             which could call a model directly where the network was open.
+        docker_missing: Whether the run asked for Docker but fell back to the
+            ``local`` Runtime because Docker wasn't running.
+        own_credentials: ``"key"`` when the model calls used the user's own
+            provider key, ``"account"`` when a Harness signed in to the user's
+            own provider account; ``None`` otherwise.
+        model_vendor: The model's vendor, such as ``"openai"``, for naming
+            the user's own key.
     """
 
     provider: str
@@ -73,14 +87,17 @@ class TrustFacts(FrozenModel):
     own_endpoint: bool = False
     external: bool = False
     custom_harness: bool = False
+    docker_missing: bool = False
+    own_credentials: Literal["key", "account"] | None = None
+    model_vendor: str | None = None
 
 
 class TrustLabels(FrozenModel):
-    """A Trial's three labels, and why each is below its top value.
+    """A Trial's three facts, and why each is below its top value.
 
     Attributes:
         isolation: ``sandbox``, ``os_user`` or ``none``.
-        model_calls: ``witnessed`` or ``reported``.
+        model_calls: ``plural_gateway`` or ``direct``.
         record: ``attested`` or ``unattested``.
         reasons: Per label (``isolation``, ``model_calls``, ``record``), one
             line per fact that kept it below its top value.
@@ -96,40 +113,81 @@ class TrustLabels(FrozenModel):
 
 def _isolation(facts: TrustFacts) -> tuple[Isolation, list[str]]:
     shared: list[str] = []
-    if facts.provider == "local":
-        shared.append("local Runtime: the Agent ran as you, on this machine")
-    if facts.app_isolation == "none":
-        shared.append("the App host shared an OS user with the Agent")
+    if facts.docker_missing:
+        shared.append("Docker isn't running (start Docker to verify)")
+    elif facts.provider == "local":
+        shared.append("ran with the local Runtime, as you (use Docker to verify)")
+    if facts.app_isolation == "none" and facts.provider != "local":
+        shared.append(
+            "the Agent shared an OS user with the Apps and Verifiers "
+            "(remove isolation: best_effort to verify)"
+        )
     elif facts.app_isolation is None:
-        shared.append("the App host never started, so its isolation was not observed")
+        shared.append("the Apps never started, so Plural couldn't check isolation")
     if shared:
         return "none", shared
     open_: list[str] = []
     if facts.network == "public":
-        open_.append("open internet during the episode")
+        open_.append("the internet was open during the episode (set network: allowlist to publish)")
     elif facts.network not in {"no-network", "allowlist"}:
-        open_.append(f"network {facts.network!r} is not enforced by the provider")
+        open_.append(
+            f"{facts.provider} doesn't enforce network {facts.network!r} "
+            "(use allowlist or no-network to publish)"
+        )
     if facts.conformance == "missing":
         open_.append(
-            f"no conformance report for {facts.provider}; run plural runtime doctor --conformance"
+            f"{facts.provider} has no conformance report "
+            "(run plural runtime doctor --conformance to publish)"
         )
     elif facts.conformance == "failed":
         failed = ", ".join(facts.conformance_failures) or "some checks"
-        open_.append(f"{facts.provider} failed conformance: {failed}")
+        open_.append(f"{facts.provider} failed conformance: {failed} (fix it to publish)")
     return ("os_user", open_) if open_ else ("sandbox", [])
+
+
+VENDOR_NAMES = {
+    "openai": "OpenAI",
+    "anthropic": "Anthropic",
+    "google": "Google",
+    "xai": "xAI",
+    "deepseek": "DeepSeek",
+    "mistral": "Mistral",
+    "meta": "Meta",
+    "moonshot": "Moonshot",
+    "qwen": "Qwen",
+    "zhipu": "Zhipu",
+    "groq": "Groq",
+    "together": "Together",
+    "fireworks": "Fireworks",
+    "azure": "Azure",
+    "bedrock": "Bedrock",
+}
+NOT_RECORDED = (
+    "not recorded (run plural auth login in a project bound to pluralintel.com to verify)"
+)
 
 
 def _model_calls(facts: TrustFacts) -> tuple[ModelCalls, list[str]]:
     reasons: list[str] = []
+    vendor = VENDOR_NAMES.get(facts.model_vendor or "", facts.model_vendor or "provider")
     if facts.external:
-        reasons.append("an External Agent can call models Plural doesn't see")
+        reasons.append("an External Agent calls its models itself, so Plural has no copy")
     if facts.own_endpoint:
-        reasons.append("the Agent called its own endpoint: your keys or a local model")
+        reasons.append("ran with your own model endpoint (use a catalog model to verify)")
+    if facts.own_credentials == "key":
+        reasons.append(f"ran with your own {vendor} key (sign in with plural auth login to verify)")
+    elif facts.own_credentials == "account":
+        reasons.append(
+            f"ran signed in to your own {vendor} account (use auth: environment to verify)"
+        )
     if facts.custom_harness and facts.network not in {"no-network", "allowlist"}:
-        reasons.append("the network was open, so the Harness's own code could call any model")
+        reasons.append(
+            "your Harness could call models directly over the open internet "
+            "(set network: allowlist to verify)"
+        )
     if not facts.gateway_log and not reasons:
-        reasons.append("not recorded, so Plural's gateway kept no log of this Trial's calls")
-    return ("reported", reasons) if reasons else ("witnessed", [])
+        reasons.append(NOT_RECORDED)
+    return ("direct", reasons) if reasons else ("plural_gateway", [])
 
 
 def trust_labels(facts: TrustFacts, *, record: tuple[str, ...] = ()) -> TrustLabels:
@@ -154,7 +212,7 @@ def trust_labels(facts: TrustFacts, *, record: tuple[str, ...] = ()) -> TrustLab
         ... )
         >>> labels = trust_labels(facts)
         >>> (labels.isolation, labels.model_calls, labels.record)
-        ('sandbox', 'witnessed', 'unattested')
+        ('sandbox', 'plural_gateway', 'unattested')
         >>> trust_labels(TrustFacts(provider="local", app_isolation="none")).isolation
         'none'
     """
@@ -162,11 +220,11 @@ def trust_labels(facts: TrustFacts, *, record: tuple[str, ...] = ()) -> TrustLab
     calls, calls_because = _model_calls(facts)
     unattested = list(record)
     if facts.host_report_signed is False:
-        unattested.append("the App host's report was not signed")
+        unattested.append("the App host's report wasn't signed, so the results could be edited")
     elif facts.host_report_signed is None:
-        unattested.append("the App host did not finish its report")
+        unattested.append("the App host didn't finish its report")
     if not unattested:
-        unattested.append("only the hosted platform attests a record")
+        unattested.append(AWAITING if facts.gateway_log else NOT_RECORDED)
     return TrustLabels(
         isolation=isolation,
         model_calls=calls,
@@ -178,6 +236,9 @@ def trust_labels(facts: TrustFacts, *, record: tuple[str, ...] = ()) -> TrustLab
         },
         facts=facts,
     )
+
+
+AWAITING = "waiting for Plural's checks"
 
 
 def attested(labels: TrustLabels) -> TrustLabels:
@@ -205,35 +266,122 @@ def label_counts(items: Iterable[TrustLabels | None]) -> dict[str, dict[str, int
     return counts
 
 
-def counts_text(counts: Mapping[str, Mapping[str, int]]) -> str:
-    """Label counts in one line, such as ``isolation 3 sandbox; model calls 3 witnessed``.
+def verified(labels: TrustLabels | None) -> bool:
+    """Whether a Trial is Verified: isolated, through Plural's gateway, and attested.
+
+    Returns:
+        True with ``sandbox`` or ``os_user``, ``plural_gateway`` and ``attested``.
+    """
+    return (
+        labels is not None
+        and labels.isolation in {"sandbox", "os_user"}
+        and labels.model_calls == "plural_gateway"
+        and labels.record == "attested"
+    )
+
+
+def reasons_against(
+    isolation: str | None,
+    model_calls: str | None,
+    record: str | None,
+    reasons: Mapping[str, Iterable[str]],
+) -> tuple[str, ...]:
+    """Why three facts don't make a Trial Verified; empty when they do.
+
+    Only facts below what Verified needs contribute: an ``os_user`` Trial's
+    isolation reasons matter for publishing, not here.
+
+    Returns:
+        One line per reason, without repeats.
+    """
+    lines: list[str] = []
+    if isolation not in {"sandbox", "os_user"}:
+        lines.extend(
+            reasons.get("isolation", ()) or ["Plural didn't observe the Trial's isolation"]
+        )
+    if model_calls != "plural_gateway":
+        lines.extend(reasons.get("model_calls", ()) or ["Plural has no copy of the model calls"])
+    if record != "attested":
+        lines.extend(reasons.get("record", ()) or [AWAITING])
+    return tuple(dict.fromkeys(lines))
+
+
+def why_not_verified(labels: TrustLabels | None) -> tuple[str, ...]:
+    """Why a Trial isn't Verified, in plain words with the fix; empty when it is.
+
+    Returns:
+        One line per reason, without repeats.
+    """
+    if labels is None:
+        return ("the Trial stopped before it started, so Plural observed nothing",)
+    return reasons_against(labels.isolation, labels.model_calls, labels.record, labels.reasons)
+
+
+def badge(labels: TrustLabels | None) -> str:
+    """The one-word answer: ``Verified``, or ``Not verified: <why>``.
+
+    Returns:
+        The badge text.
+    """
+    reasons = why_not_verified(labels)
+    return "Not verified: " + "; ".join(reasons) if reasons else "Verified"
+
+
+def verification_counts(items: Iterable[TrustLabels | None]) -> dict[str, Any]:
+    """How many Trials are Verified, and how often each reason kept one from it.
+
+    Returns:
+        ``{"verified": n, "not_verified": n, "reasons": {reason: n}}``.
+    """
+    counts: dict[str, Any] = {"verified": 0, "not_verified": 0, "reasons": {}}
+    for item in items:
+        reasons = why_not_verified(item)
+        counts["not_verified" if reasons else "verified"] += 1
+        for reason in reasons:
+            counts["reasons"][reason] = counts["reasons"].get(reason, 0) + 1
+    return counts
+
+
+def verification_text(counts: Mapping[str, Any]) -> str:
+    """A Job's badge in one line, such as ``Verified`` or ``Not verified: 1 of 3 ...``.
 
     Returns:
         The line, empty with no Trials.
     """
-    return "; ".join(
-        f"{label.replace('_', ' ')} "
-        + ", ".join(f"{count} {value}" for value, count in sorted(values.items()))
-        for label, values in counts.items()
-        if values
+    verified_, missing = int(counts.get("verified") or 0), int(counts.get("not_verified") or 0)
+    if not verified_ + missing:
+        return ""
+    if not missing:
+        return "Verified"
+    reasons = counts.get("reasons") or {}
+    why = "; ".join(
+        reason if missing == count else f"{reason} ({count} of {missing})"
+        for reason, count in sorted(reasons.items(), key=lambda item: -item[1])
     )
+    total = verified_ + missing
+    head = "Not verified" if not verified_ else f"Not verified: {missing} of {total} Trials"
+    return f"{head}{': ' if not verified_ else ', '}{why}"
 
 
 def publishable(labels: TrustLabels | None) -> bool:
-    """Whether a Trial may count toward a public result: sandbox, witnessed, attested.
+    """Whether a Trial may count toward a public result: sandbox, plural_gateway, attested.
 
     Returns:
-        True only with all three top labels.
+        True only with all three top facts.
     """
     return labels is not None and (
         labels.isolation,
         labels.model_calls,
         labels.record,
-    ) == ("sandbox", "witnessed", "attested")
+    ) == ("sandbox", "plural_gateway", "attested")
 
 
 __all__ = [
+    "AWAITING",
+    "FALLBACK_PLACEMENT",
     "LABELS",
+    "NOT_RECORDED",
+    "VENDOR_NAMES",
     "ConformanceStatus",
     "Isolation",
     "ModelCalls",
@@ -241,8 +389,13 @@ __all__ = [
     "TrustFacts",
     "TrustLabels",
     "attested",
-    "counts_text",
+    "badge",
     "label_counts",
     "publishable",
+    "reasons_against",
     "trust_labels",
+    "verification_counts",
+    "verification_text",
+    "verified",
+    "why_not_verified",
 ]

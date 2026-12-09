@@ -287,9 +287,9 @@ class ManifestResult(FrozenModel):
         track: Track reference, ``id@version``.
         configuration: Configuration id.
         provenance: Who ran the evaluation and how it was checked.
-        labels: Per trust label (``isolation``, ``model_calls``, ``record``), how
+        labels: Per fact (``isolation``, ``model_calls``, ``record``), how
             many of the result's Trials carry each value. A result is published
-            only when every Trial is ``sandbox``, ``witnessed`` and ``attested``.
+            only when every Trial is ``sandbox``, ``plural_gateway`` and ``attested``.
         status: ``accepted``, ``withdrawn``, or ``superseded`` by a correction.
         supersedes: Result this one corrects.
         status_reason: Why it was withdrawn or corrected.

@@ -39,11 +39,12 @@ Plural's Inspector finds the step where it went wrong and tests why.
 
 ## Get started
 
-You need Python 3.10 or newer. Call catalog models through an account at
-[pluralintel.com](https://pluralintel.com), which logs each call so the run's model calls
-are witnessed, or point an Agent at
-[your own endpoint](https://pluralintel.com/docs/project/agents#use-your-own-endpoint):
-your provider keys, or a model on your machine, with no account needed.
+You need Python 3.10 or newer. Sign in to [pluralintel.com](https://pluralintel.com)
+and run in a bound project with Docker running, and your Trials come out Verified with
+nothing to configure. Your own provider keys,
+[your own endpoint](https://pluralintel.com/docs/project/agents#use-your-own-endpoint),
+or a model on your machine work just as well, with no account needed; their Trials say
+Not verified and why.
 
 ```bash
 pip install "plural[mcp]"

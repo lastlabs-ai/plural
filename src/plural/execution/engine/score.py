@@ -64,7 +64,13 @@ from plural.sandbox import (
     DownloadedFile,
 )
 from plural.tasks import TaskDefinition
-from plural.trust import ConformanceStatus, TrustFacts, TrustLabels, trust_labels
+from plural.trust import (
+    FALLBACK_PLACEMENT,
+    ConformanceStatus,
+    TrustFacts,
+    TrustLabels,
+    trust_labels,
+)
 from plural.verifiers import score_of, scored_values
 
 if TYPE_CHECKING:
@@ -96,7 +102,18 @@ def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels |
     if handle is None or requirements is None or attempt.app_isolation is None:
         return None
     status, failures = attempt.conformance
-    agent = self.agent.agent
+    binding = self.agent
+    agent = binding.agent
+    own: Literal["key", "account"] | None = None
+    if binding.auth == "oauth":
+        own = "account"
+    elif binding.auth == "api_key" or (
+        binding.auth == "environment"
+        and agent.endpoint is None
+        and binding.external is None
+        and not self._job_environ.get("PLURAL_API_KEY")
+    ):
+        own = "key"
     return trust_labels(
         TrustFacts(
             provider=provider,
@@ -113,6 +130,10 @@ def _trust(self: TrialRunner, provider: str, attempt: _Attempt) -> TrustLabels |
             external=agent.external is not None,
             custom_harness=agent.harness_package is not None
             and agent.harness_package.definition.name not in BUILTIN_HARNESS_NAMES,
+            docker_missing=provider == "local"
+            and self.task.environment.runtime.placement.get(FALLBACK_PLACEMENT) == "docker",
+            own_credentials=own,
+            model_vendor=self.spec.model.catalog_model_id.partition("/")[0] or None,
         )
     )
 

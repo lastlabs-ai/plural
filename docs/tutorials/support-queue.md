@@ -218,7 +218,7 @@ Job job_2b7228c86c568fa5284de827 succeeded.
 
 Your ids will differ. The run is one **Job**, and each attempt at one ticket is a
 **Trial**. The summary gives the score with its 95% interval, the success rate, and
-the Trials' [trust labels](../project/runtimes.md#trust-labels). Add `--attempts 3` to
+whether the Trials are [Verified](../project/runtimes.md#verified). Add `--attempts 3` to
 run each Task three times and see how steady the scores are.
 
 ## Run it with a model

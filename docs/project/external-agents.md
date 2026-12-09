@@ -184,8 +184,8 @@ Each Trial keeps what the App host **observed**, every action with its arguments
 result, apart from the agent's **self-reported** trace, kept as `agent-trace.json` and
 shown as *Agent's own trace* on the Trajectory tab. The score comes from the App's
 State, never from anything the agent says. Its model calls are
-[`reported`](runtimes.md#trust-labels), since the agent makes them where Plural can't
-see. Each disagreement is an integrity finding:
+[`direct`](runtimes.md#verified), since the agent makes them where Plural can't
+see, so its Trials aren't Verified. Each disagreement is an integrity finding:
 
 | Finding | Meaning |
 | --- | --- |
