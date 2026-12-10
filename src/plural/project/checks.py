@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -380,6 +381,8 @@ def run_checks(
         One check per Task, in the plan's order.
     """
     from plural import Agent, Benchmark, Job
+    from plural.common import ErrorCode
+    from plural.execution.engine.errors import ExecutionFailure
     from plural.execution.store import JobStore
     from plural.project.resources import load_harness_directory
     from plural.project.runs import tasks_without_docker
@@ -445,7 +448,13 @@ def run_checks(
                     catalog=workspace.catalog,
                     store=store,
                 )
-                for trial in job.run().trials:
+                try:
+                    run = job.run()
+                except ExecutionFailure as exc:
+                    if exc.code is not ErrorCode.AUTHENTICATION:
+                        raise
+                    raise ProjectError(f"The probes could not run. {exc}") from None
+                for trial in run.trials:
                     name = trial.receipt.task_pin.name
                     found[name] = trial
                     if kind == "noop":
@@ -637,6 +646,14 @@ def check_report(
             if load_check(workspace, name, plan.graders.get(name, ())) is None
         ]
     )
+    unsigned = [name for name in stale if _judged(workspace, plan, name)]
+    if unsigned and not _signed_in():
+        for name in unsigned:
+            plan.skipped[name] = (
+                "its Verifier is a model judge, which calls the Plural gateway, so its probes "
+                "need you signed in: run `plural auth login`, then validate again"
+            )
+        stale = [name for name in stale if name not in unsigned]
     probes: tuple[Any, ...] = ("reference", "noop", "echo") + (("random",) if random_steps else ())
     ran: list[TaskCheck] = []
     if stale:
@@ -662,6 +679,28 @@ def check_report(
         ),
         ran,
     )
+
+
+def _judged(workspace: Workspace, plan: CheckPlan, name: str) -> bool:
+    """Whether a Task's probes are graded by a model judge, so they call the gateway.
+
+    Returns:
+        True when any of its Verifiers, or the Benchmark's graders, is a judge.
+    """
+    task = workspace.load(ResourceRef(TASK.name, name)).value
+    verifiers = (*task.verifiers, *plan.graders.get(name, ()))
+    return any(isinstance(verifier, JudgeVerifier) for verifier in verifiers)
+
+
+def _signed_in() -> bool:
+    """Whether a Job here could reach the gateway: a Plural API key, set or stored.
+
+    Returns:
+        True when a key is available.
+    """
+    from plural.jobs import _stored_api_key
+
+    return bool(os.environ.get("PLURAL_API_KEY")) or _stored_api_key() is not None
 
 
 def _heldout_sections(heldout: int | None) -> tuple[CheckSection, ...]:
@@ -740,9 +779,14 @@ def _grader_lines(checks: Mapping[str, TaskCheck], skipped: Mapping[str, str]) -
             )
         )
         lines.extend(_failures(kind, results))
+    by_reason: dict[str, list[str]] = {}
     for name, reason in skipped.items():
+        by_reason.setdefault(reason, []).append(name)
+    for reason, names in by_reason.items():
         lines.append(
-            CheckLine(mark="warning", text=f"{name}: not checked, {reason}", tasks=(name,))
+            CheckLine(
+                mark="warning", text=f"{_names(names)}: not checked, {reason}", tasks=tuple(names)
+            )
         )
     return lines
 
