@@ -19,6 +19,8 @@ def isolated_user_config(
     for name in ("PLURAL_API_KEY", "PLURAL_PROJECT", "PLURAL_ACCOUNT", "PLURAL_PROFILE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PLURAL_API_URL", "https://plural.test")
+    # A `plural` subprocess doesn't inherit the patched store below, so it gets no keyring.
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.null.Keyring")
     store = FileCredentialStore(Path(config) / "credentials.json")
     monkeypatch.setattr("plural.auth.default_credential_store", lambda path=None: store)
     yield

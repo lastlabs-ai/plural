@@ -59,15 +59,7 @@ def _check(project: Path, *command: str, signed_in: bool = True) -> tuple[int, d
         run = subprocess.run(
             [str(CLI), *(command or ("benchmark", "validate", "quoting")), "--json"],
             cwd=project,
-            env={
-                **env,
-                # The OS keyring can hold a real login; signed out means no key anywhere.
-                **(
-                    gateway
-                    if signed_in
-                    else {"PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"}
-                ),
-            },
+            env={**env, **(gateway if signed_in else {})},
             text=True,
             capture_output=True,
             check=False,
