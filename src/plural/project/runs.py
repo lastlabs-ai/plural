@@ -2254,6 +2254,22 @@ def _trial_summary(result: TrialResult, agents: Mapping[str, str] | None = None)
         "metrics": dict(result.metrics),
         "passed": result.passed,
         **({"fork": result.fork.model_dump(mode="json")} if result.fork is not None else {}),
+        **(
+            {
+                "seats": [
+                    {
+                        "seat": seat.seat,
+                        "agent": seat.agent_name,
+                        "score": seat.score,
+                        "steps": seat.steps,
+                        "error": seat.error_message,
+                    }
+                    for seat in result.seats
+                ]
+            }
+            if result.seats
+            else {}
+        ),
     }
 
 

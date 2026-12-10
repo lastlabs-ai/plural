@@ -518,7 +518,8 @@ def _media_type(path: Path) -> str:
 
 def _artifact_role(path: Path) -> str | None:
     name = path.as_posix().lower()
-    if name in {"state.json", "final-state.json"}:
+    if name in {"state.json", "final-state.json", "personas.jsonl"}:
+        # Personas' instructions are private like State.
         return "state"
     if name in {"observation.json", "final-observation.json"}:
         return "observation"

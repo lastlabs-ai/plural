@@ -74,7 +74,8 @@ A party's `isolation` says what seats can share:
   [what each seat sees](#what-each-seat-sees-and-what-it-cannot).
 - **`shared`** (`Party(..., isolation="shared")`): every seat runs as one user, and can
   read and write the others' files. Use it for a team on the same files, or on
-  `Runtime.local()`, which supports only this mode.
+  `Runtime.local()`, which supports only this mode. On the local Runtime, each seat's
+  folder, `HOME`, and `TMPDIR` are inside the run's sandbox folder, as in a container.
 
 In a `shared` party, nothing enforces each seat's folder, token, and `observe` view, so
 any seat could act for another. The App host still keeps State and secrets from all
@@ -115,7 +116,9 @@ class Player(Harness):
 
 `view` also has `your_turn` and `waiting_for`. `environment.turn()` asks without
 waiting, and `environment.seated` says whether the Harness is in a party. A seat never calls
-`environment.reset()`.
+`environment.reset()`. `wait_for_turn()` gives up after 10 minutes and raises
+`TimeoutError`, naming the seats the episode waits for. Pass `timeout_seconds` to wait
+longer, or `None` to wait until the Harness's own time limit.
 
 :::details A Harness that is not written in Python
 The run request's `environment` holds a `turn_command`. Run from the Environment
@@ -165,6 +168,19 @@ the Task in a Benchmark, or use `Job(..., party=[...])`.
 An Agent's score is the mean of the seats it played. A Trial result's `seats` lists
 each seat's Agent, score, steps, and trace. The hosted project files the Trial
 under the Agent in `seat_1`.
+
+### When a seat fails
+
+A seat whose Harness crashes or runs out of time fails the Trial. Its status is
+`failed`, with error code `HARNESS_FAILED` and a message that names each failed seat
+and why. The failed seat has no score, so it counts as its
+Agent's failure. The other seats keep the scores their Verifiers gave them. The
+Trial has no score of its own, and its gates don't pass.
+
+`plural run` prints each seat's line, with the reason on a failed one, and a warning
+such as `! Trial 3f2a: seat seat_2 (steady-haggler) failed, which counts as
+steady-haggler's failure: harness execution timed out`. `plural job report` lists the
+failed seats under *Why it fails*.
 
 ## Put a party in a Benchmark
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import urllib.error
 import urllib.request
@@ -219,6 +220,52 @@ def answer(
     }
 
 
+def environment_cost(calls: Sequence[Mapping[str, Any]]) -> float | None:
+    """What the personas' model calls cost, replayed and scripted calls costing nothing.
+
+    Args:
+        calls: The Trial's ``personas.jsonl`` records.
+
+    Returns:
+        The total, or ``None`` when no persona called a model.
+    """
+    live = [item for item in calls if item.get("mode") == "live"]
+    if not live:
+        return None
+    return math.fsum(float(item.get("cost_usd") or 0.0) for item in live)
+
+
+def episode_personas(calls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Each persona a Trial asked something, with its instructions and its calls.
+
+    Args:
+        calls: The Trial's ``personas.jsonl`` records.
+
+    Returns:
+        Persona name to :class:`~plural.verifiers.EpisodePersona`.
+    """
+    from plural.verifiers import EpisodePersona
+
+    grouped: dict[str, dict[str, Any]] = {}
+    for item in calls:
+        name = str(item.get("persona") or "")
+        if not name:
+            continue
+        entry = grouped.setdefault(
+            name, {"name": name, "model": "", "instructions": "", "calls": []}
+        )
+        entry["model"] = entry["model"] or str(item.get("model") or "")
+        entry["instructions"] = entry["instructions"] or str(item.get("instructions") or "")
+        entry["calls"].append(
+            {
+                key: item[key]
+                for key in ("step", "sim_time", "input", "output", "mode", "error")
+                if key in item
+            }
+        )
+    return {name: EpisodePersona.model_validate(entry) for name, entry in grouped.items()}
+
+
 __all__ = [
     "CHARACTER_FRAME",
     "DEFAULT_PERSONA_MODEL",
@@ -227,5 +274,7 @@ __all__ = [
     "PersonaUnavailable",
     "answer",
     "call_key",
+    "environment_cost",
+    "episode_personas",
     "in_character",
 ]

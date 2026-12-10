@@ -623,8 +623,14 @@ class ExecutionLimits(FrozenModel):
     )
 
 
-ClockUnit = Literal["second", "minute", "hour", "day"]
-UNIT_SECONDS: dict[str, float] = {"second": 1.0, "minute": 60.0, "hour": 3600.0, "day": 86400.0}
+ClockUnit = Literal["second", "minute", "hour", "day", "week"]
+UNIT_SECONDS: dict[str, float] = {
+    "second": 1.0,
+    "minute": 60.0,
+    "hour": 3600.0,
+    "day": 86400.0,
+    "week": 604800.0,
+}
 WAIT_ACTION = "wait"
 """The built-in action an Environment with a clock offers: let simulated time pass."""
 

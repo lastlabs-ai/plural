@@ -1902,6 +1902,15 @@ def _print_result(
     verification = verification_text(verification_counts(trial.trust for trial in result.trials))
     if verification and not texts:
         typer.echo("  " + verification)
+    for trial in result.trials:
+        for seat in trial.seats:
+            if seat.error_message:
+                reason = seat.error_message.strip().splitlines()[0][:200]
+                typer.echo(
+                    f"! Trial {trial.receipt.trial_id}: seat {seat.seat} ({seat.agent_name}) "
+                    f"failed, which counts as {seat.agent_name}'s failure: {reason}",
+                    err=True,
+                )
     for line in _reward_warnings(result.trials):
         typer.echo(f"! {line}", err=True)
     typer.echo(f"Details: plural job show {job_id}")
@@ -2111,6 +2120,14 @@ def _print_trial(payload: dict[str, Any]) -> None:
             typer.echo(f"  Next: plural trial resume {payload['trial_id']}")
     if payload.get("verified"):
         typer.echo(f"  {'Trust:':<15} {payload['verified']}")
+    for seat in payload.get("seats") or []:
+        score = "-" if seat.get("score") is None else f"{seat['score']:.3f}"
+        line = (
+            f"  Seat {seat.get('seat')} ({seat.get('agent') or seat.get('agent_name')}): "
+            f"score {score}, {counted(int(seat.get('steps') or 0), 'step')}"
+        )
+        error = seat.get("error") or seat.get("error_message")
+        typer.echo(line + (f", failed: {str(error).strip()[:200]}" if error else ""))
     for verifier in payload.get("verifiers") or []:
         typer.echo(
             f"  Verifier {verifier.get('verifier_name')}: {verifier.get('status')} "

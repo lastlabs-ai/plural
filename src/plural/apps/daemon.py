@@ -48,6 +48,7 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import secrets as token_source
 import shutil
 import socket
@@ -581,6 +582,15 @@ def _abandoned(owner: int | None, sandbox: Path | None) -> bool:
     return sandbox is not None and not sandbox.exists()
 
 
+class _Pending:
+    """One request waiting for the main thread, and its answer once handled."""
+
+    def __init__(self, request: dict[str, Any]) -> None:
+        self.request = request
+        self.response: dict[str, Any] = {"ok": False, "error": "The App host is stopping."}
+        self.done = threading.Event()
+
+
 def serve(root: Path, private: Path | None = None) -> None:
     """Run the App host for one workspace until stopped, idle, or abandoned."""
     not_dumpable()
@@ -626,9 +636,14 @@ def serve(root: Path, private: Path | None = None) -> None:
         # The Job's own reset, from the Task's state, before the Harness can act.
         host.start(**_task_inputs(private, inputs))
     server = _bind(root)
-    lock = threading.RLock()
     stopping = threading.Event()
+    exited = threading.Event()
     activity = [time.monotonic()]
+    # Requests run one at a time on this, the main, thread, where the host can cut
+    # off an action that runs past its timeout; other threads only carry bytes.
+    work: queue.Queue[_Pending] = queue.Queue()
+    stopped = {"ok": False, "error": "The App host is stopping."}
+    answering: list[threading.Thread] = []
 
     def answer(connection: socket.socket) -> None:
         with connection:
@@ -639,26 +654,34 @@ def serve(root: Path, private: Path | None = None) -> None:
                 return
             connection.settimeout(None)
             activity[0] = time.monotonic()
-            stop = False
             if request.get("op") == "ping":
                 response: dict[str, Any] = {"ok": True, "result": "pong"}
+            elif stopping.is_set():
+                response = stopped
             else:
-                with lock:
-                    if stopping.is_set():
-                        response = {"ok": False, "error": "The App host is stopping."}
-                    else:
-                        try:
-                            response, stop = _handle(host, private, request, control)
-                        except Exception as exc:  # noqa: BLE001 - every failure answers the caller
-                            traceback.print_exc()
-                            response = _failure(request, exc)
-                        if stop:
-                            stopping.set()
-                            host.close()
+                pending = _Pending(request)
+                work.put(pending)
+                while not pending.done.wait(1.0) and not exited.is_set():
+                    pass
+                response = pending.response
             with contextlib.suppress(OSError):
                 _send(connection, control.sign(request, response))
             activity[0] = time.monotonic()
 
+    def accept() -> None:
+        while not stopping.is_set():
+            try:
+                connection, _ = server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            replier = threading.Thread(target=answer, args=(connection,), daemon=True)
+            answering[:] = [item for item in answering if item.is_alive()]
+            answering.append(replier)
+            replier.start()
+
+    threading.Thread(target=accept, name="plural-accept", daemon=True).start()
     try:
         while (
             not stopping.is_set()
@@ -669,16 +692,35 @@ def serve(root: Path, private: Path | None = None) -> None:
             and not _abandoned(owner, sandbox)
         ):
             try:
-                connection, _ = server.accept()
-            except TimeoutError:
+                pending = work.get(timeout=1.0)
+            except queue.Empty:
                 continue
-            threading.Thread(target=answer, args=(connection,), daemon=True).start()
-    finally:
-        with lock:
-            if not stopping.is_set():
+            activity[0] = time.monotonic()
+            stop = False
+            try:
+                pending.response, stop = _handle(host, private, pending.request, control)
+            except Exception as exc:  # noqa: BLE001 - every failure answers the caller
+                traceback.print_exc()
+                pending.response = _failure(pending.request, exc)
+            if stop:
                 stopping.set()
                 host.close()
+            pending.done.set()
+            activity[0] = time.monotonic()
+    finally:
+        if not stopping.is_set():
+            stopping.set()
+            host.close()
+        exited.set()
+        while not work.empty():
+            leftover = work.get_nowait()
+            leftover.response = stopped
+            leftover.done.set()
         server.close()
+        # Replies are written off this thread; the stop's own must reach its caller.
+        deadline = time.monotonic() + 5.0
+        for replier in list(answering):
+            replier.join(max(0.0, deadline - time.monotonic()))
         with contextlib.suppress(FileNotFoundError):
             os.unlink(socket_path(root))
         if private != root:

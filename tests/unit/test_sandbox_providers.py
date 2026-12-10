@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -42,6 +43,67 @@ async def test_local_provider_exec_timeout_transfer_and_cleanup(tmp_path: Path) 
     assert result.timed_out is True
     await provider.destroy(handle)
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell decoy")
+async def test_local_runtime_keeps_a_seats_home_and_tmpdir_in_the_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "python").write_text("#!/bin/sh\necho decoy >&2\nexit 3\n")
+    (decoy / "python").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{decoy}{os.pathsep}{os.environ['PATH']}")
+    provider = LocalProvider(base_dir=tmp_path)
+    handle = await provider.create(SandboxRequirements(network=NetworkMode.FULL))
+    script = (
+        "import os, sys, plural; "
+        "open(os.path.join(os.environ['HOME'], 'seat-log.json'), 'w').write('{}'); "
+        "print(os.environ['HOME']); print(os.environ['TMPDIR']); print(sys.executable)"
+    )
+    for folder in ("seats/seat_1", "seats/seat_1/.tmp"):
+        await provider.upload_files(handle, (FileUpload(path=f"{folder}/.keep", data=b""),))
+    result = await provider.exec(
+        handle,
+        ExecRequest(
+            command=("python", "-c", script),
+            env={"HOME": "/workspace/seats/seat_1", "TMPDIR": "/workspace/seats/seat_1/.tmp"},
+        ),
+    )
+    assert result.exit_code == 0, result.stderr
+    home, tmpdir, executable = result.stdout.decode().split()
+    root = provider._root(handle)
+    assert Path(home) == root / "workspace/seats/seat_1"
+    assert Path(tmpdir) == root / "workspace/seats/seat_1/.tmp"
+    assert (Path(home) / "seat-log.json").is_file()
+    assert not Path("/workspace/seats/seat_1").exists()
+    # The decoy python, first on PATH and without Plural, is never what runs.
+    assert executable == sys.executable
+    await provider.destroy(handle)
+
+
+def test_a_python_inside_the_sandbox_is_kept(tmp_path: Path) -> None:
+    from plural.sandbox.local import resolve_local_command
+
+    bin_dir = tmp_path / "workspace" / ".venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python").write_text("#!/bin/sh\n")
+    (bin_dir / "python").chmod(0o755)
+    search = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    assert resolve_local_command(["python", "x.py"], root=tmp_path, search=search)[0] == "python"
+    assert resolve_local_command(["python", "x.py"], root=tmp_path / "other", search=search) == [
+        sys.executable,
+        "x.py",
+    ]
+
+
+def test_the_harness_side_runs_plurals_own_commands_with_its_own_interpreter() -> None:
+    from plural.harness.native_runner import _local_command
+
+    assert _local_command(["python", "-m", "plural.apps.daemon", "step", "x"])[0] == (
+        sys.executable
+    )
+    assert _local_command(["python"])[0] in {"python", sys.executable}
 
 
 async def test_local_preflight_rejects_unenforceable_network() -> None:

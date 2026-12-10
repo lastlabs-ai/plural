@@ -184,7 +184,8 @@
             "second",
             "minute",
             "hour",
-            "day"
+            "day",
+            "week"
           ],
           "title": "Unit",
           "type": "string"

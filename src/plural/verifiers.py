@@ -122,6 +122,25 @@ class EpisodeUsage(FrozenModel):
     completion_tokens: int | None = None
     total_tokens: int | None = None
     cost_usd: float | None = None
+    """What the Agent's model calls cost."""
+    environment_cost_usd: float | None = None
+    """What the Environment's personas' model calls cost, never part of ``cost_usd``,
+    so a profit metric can subtract what the simulated world spent. ``None`` when
+    no persona called a model."""
+
+
+class EpisodePersona(FrozenModel):
+    """One of the Environment's personas, as a Verifier sees it.
+
+    ``instructions`` are private like State: a Verifier and the Inspector read
+    them, and the Agent never does.
+    """
+
+    name: str
+    model: str = ""
+    instructions: str = ""
+    calls: tuple[dict[str, Any], ...] = ()
+    """Each call: its ``step``, ``input``, ``output``, and ``mode``."""
 
 
 StopReason = Literal[
@@ -408,6 +427,9 @@ class Episode(FrozenModel):
     metric_series: dict[str, tuple[tuple[int, float], ...]] = Field(default_factory=dict)
     """Each running metric's points so far, ``(step, value)``, from every
     Verifier's ``measure`` hook, so ``check`` can use them."""
+    personas: dict[str, EpisodePersona] = Field(default_factory=dict)
+    """Each persona that was asked something, by name, with its instructions and
+    calls. Never shown to the Agent."""
     rewards = removed_attribute("rewards", NO_REWARD_SCORE)
     seat_rewards = removed_attribute("seat_rewards", NO_REWARD_SCORE)
     workspace: EpisodeWorkspace = Field(default_factory=EpisodeWorkspace, exclude=True)
@@ -1467,6 +1489,7 @@ __all__ = [
     "CheckValue",
     "CodeVerifier",
     "Episode",
+    "EpisodePersona",
     "EpisodeUsage",
     "EvidenceMissing",
     "HumanVerifier",

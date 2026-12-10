@@ -21,24 +21,52 @@ from plural.apps.definition import (
     SecretReference,
     derive_control,
 )
-from plural.environments.action_registry import action_options, function_schema, iter_env_actions
+from plural.environments.action_registry import (
+    action_options,
+    function_schema,
+    is_env_action,
+    iter_env_actions,
+)
 from plural.environments.types import Observation, State, StateT
 from plural.parts import is_parts, split
 
-_LIFECYCLE = frozenset(
+RESERVED_ACTION_NAMES = frozenset(
     {
+        # Hooks the App host calls.
         "reset",
         "snapshot",
+        "restore",
         "call",
         "close",
         "view",
         "terminated",
         "truncated",
+        "turn",
+        "observe",
+        "step_info",
+        "sim_time",
         "advance",
         "next_event_time",
         "action_duration",
+        # Methods the App base class provides.
+        "actions",
+        "definition",
+        "due_events",
+        "has_reset",
+        "has_snapshot",
+        "is_local",
+        "now",
+        "peer",
+        "resolved_control",
+        "restore_status",
+        "schedule",
     }
 )
+"""Names an ``@action`` may not take, as its method name or its ``name=``.
+
+Each is an App hook or a method of :class:`App`. An action with one of these
+names would replace the hook, such as a seat's ``observe`` view, so it is
+refused when the App class is defined."""
 
 
 def _snake(name: str) -> str:
@@ -113,6 +141,9 @@ class App(Generic[StateT]):
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         cls._source_file = _defining_file(cls)
+        for attr, value in cls.__dict__.items():
+            if callable(value) and is_env_action(value):
+                _refuse_reserved(cls, attr, value)
 
     def __new__(cls, *args: Any, **kwargs: Any) -> App[Any]:
         """Keep the constructor keywords so the App can be rebuilt in a Runtime.
@@ -432,11 +463,7 @@ class App(Generic[StateT]):
         """Return every action this App offers the Agent."""
         declared: list[AppAction] = []
         for action_name, func in iter_env_actions(type(self)):
-            if action_name in _LIFECYCLE:
-                raise TypeError(
-                    f"{type(self).__name__}.{action_name} is an App hook; "
-                    "do not mark it with @action"
-                )
+            _refuse_reserved(type(self), func.__name__, func)
             options = action_options(func)
             declared.append(
                 AppAction(
@@ -571,6 +598,22 @@ class App(Generic[StateT]):
         )
 
 
+def _refuse_reserved(cls: type, attr: str, func: Any) -> None:
+    """Raise when an ``@action`` would take the name of an App hook or method.
+
+    Raises:
+        TypeError: When the method name or the action name is reserved.
+    """
+    action_name = str(getattr(func, "__plural_action__", attr))
+    for name in (attr, action_name):
+        if name in RESERVED_ACTION_NAMES:
+            raise TypeError(
+                f"{cls.__name__}.{attr}: {name!r} is an App hook or method, so it can't "
+                "be an @action; give the action another name. Reserved names: "
+                f"{', '.join(sorted(RESERVED_ACTION_NAMES))}"
+            )
+
+
 def _defining_file(cls: type) -> Path | None:
     """The file that defines ``cls``, read while its module is still registered.
 
@@ -618,4 +661,4 @@ def observation_payload(value: Any) -> tuple[Any, str]:
     return payload, json.dumps(payload, sort_keys=True)
 
 
-__all__ = ["App", "observation_payload"]
+__all__ = ["RESERVED_ACTION_NAMES", "App", "observation_payload"]

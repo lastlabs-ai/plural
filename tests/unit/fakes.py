@@ -141,6 +141,7 @@ class FakeProvider(SandboxProvider):
         self.environments: dict[str, dict[str, Any]] = {}
         self.control_requests: list[dict[str, Any]] = []
         self.host_steps: list[dict[str, Any]] = []
+        self.host_personas: list[dict[str, Any]] = []
         self.uploads: dict[str, bytes] = {}
         self.sealed: list[tuple[str, ...]] = []
         self.episode = _EPISODE
@@ -269,6 +270,7 @@ class FakeProvider(SandboxProvider):
                 "apps": apps,
                 "steps": list(self.host_steps),
                 "states": [{"step": 0, "state": {"game": {"step": 0}}}],
+                **({"personas": list(self.host_personas)} if self.host_personas else {}),
                 "observation": {"text": "board"},
                 "view": {"kind": "text", "text": "board"},
             }

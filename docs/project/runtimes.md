@@ -88,7 +88,9 @@ runtime:
 
 Plural installs any missing package when the Runtime starts, and Docker builds them
 into its image once. The `local` provider installs nothing, but names any that your
-Python lacks. With `network: no-network`, build them into the image instead. On a project
+Python lacks. It runs the App host and Plural's own commands with the Python that runs
+`plural`, even when another `python` comes first on your `PATH`. A Python inside the
+sandbox folder that comes first is kept. With `network: no-network`, build them into the image instead. On a project
 Runtime, repeat `--set 'python_packages=duckdb>=1.1'`.
 
 ## Verified

@@ -91,8 +91,17 @@ SHA-256 hash.
 
 When an action raises `ValueError`, the Agent sees `Error: ` and the message, and the
 episode continues. Any other exception is a bug in the App, and the Trial fails. The
-option `read_only=True` says the action never changes the App's State, and
-`timeout_seconds` limits one call (default 30).
+option `read_only=True` says the action never changes the App's State.
+
+`timeout_seconds` limits one call, 30 seconds by default. The App host enforces it for
+every Harness. An action that runs past it is stopped, the Agent sees an error that says
+so, and the episode continues. A Python App with `snapshot` and `restore` is put back as
+it was before the action. An action that needs longer, such as one that waits on a slow
+service, declares it: `@action(timeout_seconds=120)`.
+
+An action can't take the name of an App hook or method, such as `observe`, `turn`, or
+`step_info`. Plural refuses the App when the class is defined, and
+`plural.apps.RESERVED_ACTION_NAMES` lists every reserved name.
 
 ## Compose Apps into an Environment
 

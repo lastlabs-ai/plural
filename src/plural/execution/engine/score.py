@@ -63,6 +63,7 @@ from plural.rewards import (
 from plural.sandbox import (
     DownloadedFile,
 )
+from plural.sim import environment_cost
 from plural.tasks import TaskDefinition
 from plural.trust import (
     AWAITING,
@@ -187,18 +188,6 @@ def _episode_totals(
         "reward_failures": reward_failures(_episode_records(artifacts)),
         "turns": max(outcome.turns, 0),
     }
-
-
-def _environment_cost(calls: Sequence[Mapping[str, Any]]) -> float | None:
-    """What the personas' model calls cost, replayed calls costing nothing.
-
-    Returns:
-        The total, or ``None`` when no persona called a model.
-    """
-    live = [item for item in calls if item.get("mode") == "live"]
-    if not live:
-        return None
-    return math.fsum(float(item.get("cost_usd") or 0.0) for item in live)
 
 
 def _fork_fields(self: TrialRunner, players: Sequence[_Player]) -> dict[str, Any]:
@@ -545,7 +534,29 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
             )
         ),
     )
-    status: Literal["succeeded", "awaiting_review"] = "awaiting_review" if awaiting else "succeeded"
+    status: Literal["succeeded", "failed", "awaiting_review"] = (
+        "awaiting_review" if awaiting else "succeeded"
+    )
+    lost = [item for item in players if item.error] if self.seat_names else []
+    failure: dict[str, Any] = {}
+    if lost:
+        # A seat whose Harness failed is its Agent's failure, and the Trial's.
+        status = "failed"
+        failure = {
+            "error_code": ErrorCode.HARNESS_FAILED,
+            "error_message": "; ".join(
+                f"Seat {item.seat} ({item.binding.name}) failed: {item.error}" for item in lost
+            )[:1000],
+        }
+        failed_seats = {str(item.seat) for item in lost}
+        attempt.seats_out = tuple(
+            seat.model_copy(
+                update={"score": None, "passed": None if seat.passed is None else False}
+            )
+            if seat.seat in failed_seats
+            else seat
+            for seat in attempt.seats_out
+        )
     totals = _episode_totals(artifacts, failed=False, training=self.job_spec.mode is JobMode.TRAIN)
     attempt.cost_usd = _metered_cost(attempt.cost_usd, totals, metered)
     totals["turns"] = self._carried_turns(totals["turns"])
@@ -571,15 +582,18 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
         latency_seconds=receipt.timings.get("total_seconds"),
         turns=totals["turns"],
         stop_reason=totals["stop_reason"],
-        succeeded=True,
+        succeeded=not lost,
         total_tokens=metered.total_tokens if metered and metered.calls else None,
     )
+    gates = self._gates(metrics, awaiting=awaiting)
+    if lost and any(spec.gate for spec in task_metric_specs(task).values()):
+        gates["passed"] = False
     return TrialResult(
         status=status,
         receipt=receipt,
-        score=None if awaiting else score,
+        score=None if awaiting or lost else score,
         scored=task.scored,
-        scores={} if awaiting else scores,
+        scores={} if awaiting or lost else scores,
         verifier_results=verifier_results,
         trace_id=attempt.trace_id,
         credentials=attempt.credential_uses,
@@ -592,10 +606,11 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
         model_identity=self.model_identity,
         metrics=metrics,
         metric_failures=metric_failures(host_report.metric_failures),
-        environment_cost_usd=_environment_cost(host_report.personas),
-        **self._gates(metrics, awaiting=awaiting),
+        environment_cost_usd=environment_cost(host_report.personas),
+        **gates,
         **self._fork_fields(players),
         **totals,
+        **failure,
     )
 
 
@@ -670,7 +685,7 @@ async def _failed(self: TrialRunner, attempt: _Attempt, exc: BaseException) -> T
             total_tokens=metered.total_tokens if metered and metered.calls else None,
         ),
         metric_failures=metric_failures(host_report.metric_failures),
-        environment_cost_usd=_environment_cost(host_report.personas),
+        environment_cost_usd=environment_cost(host_report.personas),
         passed=False if any(spec.gate for spec in task_metric_specs(self.task).values()) else None,
         **self._fork_fields(players),
         **totals,

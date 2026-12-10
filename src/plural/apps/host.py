@@ -21,7 +21,9 @@ import importlib.util
 import json
 import math
 import random
+import signal
 import sys
+import threading
 import time
 import traceback
 import uuid
@@ -62,6 +64,17 @@ EPISODE_OVER = "The episode is over; the App host takes no more actions."
 
 RUN_BUNDLE_FILE = "run-workspace.bundle"
 """In the host's private folder: the workspace snapshots as of the latest run checkpoint."""
+
+DEFAULT_ACTION_TIMEOUT = 30.0
+"""Seconds an action may run when it declares no ``timeout_seconds``."""
+
+
+class ActionTimeout(BaseException):
+    """Raised inside an action that ran past its ``timeout_seconds``.
+
+    It is not an ``Exception``, so an App's own ``except Exception`` can't
+    swallow it and keep running.
+    """
 
 
 class AppHandle:
@@ -231,6 +244,8 @@ class AppHost:
         self.definition = environment.definition()
         self.apps: dict[str, App[Any]] = {item.name: item for item in environment.apps}
         self.routes = {item.name: (item.app, item.action) for item in self.definition.actions}
+        self.timeouts = {item.name: item.timeout_seconds for item in self.definition.actions}
+        self._straggler: tuple[threading.Thread, Callable[[], None] | None] | None = None
         self.workspace = Path(workspace) if workspace is not None else None
         if self.workspace is not None:
             for app in self.apps.values():
@@ -671,6 +686,8 @@ class AppHost:
             "sim_time": self.now,
             "persona": persona.name,
             "model": persona.model,
+            # Private like State: Verifiers and the Inspector read it, the Agent never.
+            "instructions": persona.instructions,
             "key": key,
             "seed": seed,
         }
@@ -1012,6 +1029,63 @@ class AppHost:
         )
         self._measure_hook(hook, step, "")
 
+    def _within(
+        self, seconds: float, call: Callable[[], Any], undo: Callable[[], None] | None = None
+    ) -> Any:
+        """Run one action, stopping it once it has run ``seconds``.
+
+        On the main thread a real-time timer interrupts the action, even while it
+        sleeps or waits on a socket. Elsewhere the action runs on a thread of its
+        own that is left behind on timeout, and the next action waits for it, so
+        two never change an App at once; ``undo`` then runs again, once it ends.
+
+        Returns:
+            What the action returned.
+
+        Raises:
+            ActionTimeout: When the action ran past ``seconds``.
+        """
+        if self._straggler is not None:
+            worker, late = self._straggler
+            worker.join()
+            self._straggler = None
+            if late is not None:
+                late()
+        if (
+            threading.current_thread() is threading.main_thread()
+            and hasattr(signal, "setitimer")
+            and signal.getitimer(signal.ITIMER_REAL)[0] == 0
+        ):
+
+            def expire(signum: int, frame: Any) -> None:
+                del signum, frame
+                raise ActionTimeout
+
+            previous = signal.signal(signal.SIGALRM, expire)
+            signal.setitimer(signal.ITIMER_REAL, seconds)
+            try:
+                return call()
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous)
+        outcome: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                outcome["value"] = call()
+            except BaseException as exc:  # noqa: BLE001 - handed back to the caller
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=run, name="plural-action", daemon=True)
+        worker.start()
+        worker.join(seconds)
+        if worker.is_alive():
+            self._straggler = (worker, undo)
+            raise ActionTimeout
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("value")
+
     def _run(
         self, name: str, arguments: Mapping[str, Any], *, unknown: bool = False
     ) -> dict[str, Any]:
@@ -1045,19 +1119,37 @@ class AppHost:
         app = self.apps[app_name]
         watched = bool(self.verifiers) and app.snapshot_on_step
         previous = self._snapshot(app) if watched else None
+        local = app.kind == "python" and app.restore_status()[0]
+        before = app.snapshot() if local else None
+        undo = None if before is None else (lambda: app.restore(before))
         self._effects = []
         started = time.monotonic()
+        seconds = self.timeouts.get(name, DEFAULT_ACTION_TIMEOUT)
+        error: str | None = None
+        internal: str | None = None
+        timed_out = False
         try:
-            result = app.call(action_name, arguments)
+            result = self._within(seconds, lambda: app.call(action_name, arguments), undo)
+        except ActionTimeout:
+            timed_out = True
+            if undo is not None:
+                undo()
+                kept = "it was stopped and changed nothing"
+            else:
+                kept = "it was stopped, and what it changed before then is kept"
+            error = (
+                f"{name} ran past its {seconds:g} s timeout, so {kept}. "
+                "An action that needs longer declares @action(timeout_seconds=...)."
+            )
         except Exception as exc:  # noqa: BLE001 - a failed action is the Agent's feedback
-            self.turns += 1
-            internal: str | None = None
             if isinstance(exc, ValueError):
                 error = str(exc)
             else:
                 traceback.print_exc()
                 internal = f"{type(exc).__name__}: {exc}"
                 error = f"The {app_name} App could not complete {name}."
+        if error is not None:
+            self.turns += 1
             step = self._step_view(
                 app_name, action_name, arguments, None, error, previous, previous
             )
@@ -1068,6 +1160,9 @@ class AppHost:
             failed: dict[str, Any] = {**app.step_info(), "step": self.steps, "error": error}
             if internal is not None:
                 failed["internal_error"] = internal
+            if timed_out:
+                failed["timed_out"] = True
+                failed["timeout_seconds"] = seconds
             return self._logged(
                 self._envelope(
                     "step",

@@ -61,6 +61,7 @@ from plural.sandbox import (
     ExecRequest,
     FileUpload,
 )
+from plural.sim import PERSONAS_FILE, environment_cost, episode_personas
 from plural.tasks import TaskDefinition
 from plural.verifiers import (
     EPISODE_WORKSPACE,
@@ -373,6 +374,7 @@ def _episode(
                 continue
             break
     outcome = _episode_outcome(artifacts)
+    persona_calls = _jsonl_artifact(artifacts, PERSONAS_FILE)
     if hosted:
         # The Harness reports these; with Apps the host saw what happened.
         terminated, truncated = episode_terminated(_jsonl_artifact(artifacts, STEPS_FILE))
@@ -387,9 +389,11 @@ def _episode(
         usage=EpisodeUsage(
             turns=outcome.turns,
             cost_usd=self._cost_usd,
+            environment_cost_usd=environment_cost(persona_calls),
         ),
         outcome=outcome,
         seats=self.seat_names,
+        personas=episode_personas(persona_calls),
         metric_series={
             key: tuple(points) for key, points in series_by_metric(metric_lines(artifacts)).items()
         },
