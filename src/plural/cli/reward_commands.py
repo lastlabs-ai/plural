@@ -243,12 +243,12 @@ def verifier_try(
             parts = [] if summary["score"] is None else [f"score {summary['score']:g}"]
             if replay.rewards:
                 parts.append(
-                    f"{counted(summary['step_rewards'], 'step reward')} totalling "
+                    f"{counted(summary['step_rewards'], 'step reward')} totaling "
                     f"{summary['step_total']:+g}"
                 )
             if summary["hindsight_rewards"]:
                 parts.append(
-                    f"{summary['hindsight_rewards']} hindsight totalling "
+                    f"{summary['hindsight_rewards']} hindsight totaling "
                     f"{summary['hindsight_total']:+g}"
                 )
             typer.echo(f"{trial_dir.name}: {', '.join(parts) or 'no score'}")

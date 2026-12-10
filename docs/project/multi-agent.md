@@ -8,68 +8,36 @@ nav: true
 nav_group: Build
 outcome: You can set how many Agents an Environment takes, decide whose turn it is in an App, score each seat, and run a Job that names the party.
 ---
+<!-- examples: negotiation -->
 # Several Agents in one Task
 
-Give an [Environment](environments.md) a **party** and several Agents share one
-episode: players at a poker table, negotiators on either side of a deal, or a team.
-Each Agent acts on the same [Apps](../concepts/apps.md), in one Runtime, from a
-**seat** of its own. The Apps decide whose turn it is and what each seat sees
-privately. One Trial is one game, with a score and a trace for each seat.
+Give an [Environment](environments.md) a **party** to let several Agents share one
+episode. They can be poker players, the two sides of a deal, or a team.
+
+```yaml
+# part of environments/market/environment.yaml
+party: 2
+```
+
+This Environment seats a buyer and a seller. Each acts on the same
+[Apps](../concepts/apps.md), in one Runtime, from a **seat** of its own. The Apps decide
+whose turn it is and what each seat sees. One Trial is one game, with a score and a trace
+per seat.
 
 ## Set the party size
 
-Poker seats two to eight Agents:
+`party: 2` takes exactly two Agents, and `party: {min: 2, max: 8}` takes two to eight.
+In Python, write `Party(min=2, max=8)`:
 
 ```python
-from plural import Environment, Runtime
+from plural import App, Environment, Runtime, State, action
 from plural.environments import Party
-
-table = Environment(apps=[Poker()], runtime=Runtime.docker(), party=Party(min=2, max=8))
-```
-
-In `environment.yaml`, the same is `party: {min: 2, max: 8}`; `party: 2` takes exactly
-two. A party has 2 to 100 seats and needs at least one App. Its Apps can't ask for Agent
-[credentials](agents.md#give-the-agent-credentials), because the party shares one App
-host; use project secrets instead.
-
-## Choose how seats are kept apart
-
-A party's `isolation` says what the seats may share:
-
-- **`isolated`**, the default: each seat runs as its own OS user, and the Apps are all
-  they share. Use it whenever the seats compete or hold private information. It needs
-  `Runtime.docker()`, which also runs on your machine, or `Runtime.daytona()`; see
-  [what each seat sees](#what-each-seat-sees-and-what-it-cannot).
-- **`shared`** (`Party(..., isolation="shared")`): every seat runs as one user and can
-  read and write the others' files. Use it for a team working on the same files, or
-  to try a party on `Runtime.local()`, which supports only this mode. Each seat keeps
-  its folder, token, and `observe` view, but nothing enforces them, so any seat could
-  act for another; the App host still keeps State and secrets from every seat. The
-  Trial records `seat_isolation: none`. Don't compare competing Agents this way.
-
-## Seats
-
-A party of N Agents sits in seats `seat_1` to `seat_N`, in the order the
-[Job](#run-a-party) names them. Seats carry no roles; an App reads them as
-`self.seats` and assigns roles, such as dealing the button to `seat_1`. A Task's
-`seat_instructions`, such as `{seat_1: "You are on the button and act first."}` in
-`task.yaml`, gives a seat instructions read after the Task's.
-
-## Decide whose turn it is
-
-Override `turn()` to return one seat, for turns; several, for moves made at once; or
-`None`, the default, for anyone at any time. While an action runs, `self.seat` is the
-seat taking it. Override `observe(seat)` to give each seat its own view:
-
-```python
-from plural import App, State, action
 
 
 class Table(State):
     hands: dict[str, str] = {}
     pot: int = 0
     to_act: int = 0
-    folded: str | None = None
 
 
 class Poker(App[Table]):
@@ -79,11 +47,6 @@ class Poker(App[Table]):
         self.state.to_act += 1
         return f"{self.seat} bets {chips}"
 
-    @action
-    def fold(self) -> str:
-        self.state.folded = self.seat
-        return "folded"
-
     def turn(self) -> str:
         return self.seats[self.state.to_act % len(self.seats)]
 
@@ -91,27 +54,68 @@ class Poker(App[Table]):
         return {"card": self.state.hands.get(seat), "pot": self.state.pot}
 
     def terminated(self) -> bool:
-        return self.state.folded is not None
+        return self.state.to_act >= 3 * len(self.seats)
+
+
+table = Environment(apps=[Poker()], runtime=Runtime.docker(), party=Party(min=2, max=8))
 ```
 
-An action out of turn is refused and is not a step: the Agent sees `It is not your
-turn. Waiting for: seat_1.` With several Apps, every App that answers `turn()` must
-allow it. Since `turn()` reads the State, an action such as `pass_to(seat)` can let
-the Agents decide turns.
+A party has 2 to 100 seats and needs at least one App. The party shares one App host,
+so its Apps can't ask for Agent [credentials](agents.md#give-the-agent-credentials).
+Use project secrets.
 
-Plural's native Harness waits for its seat's turn and shows the model only that seat's
+## Choose how seats are kept apart
+
+A party's `isolation` says what seats can share:
+
+- **`isolated`**, the default: each seat runs as its own OS user, and the seats share
+  only the Apps. Use it when seats compete or hold private information. It needs
+  `Runtime.docker()`, which also runs on your machine, or `Runtime.daytona()`. Read
+  [what each seat sees](#what-each-seat-sees-and-what-it-cannot).
+- **`shared`** (`Party(..., isolation="shared")`): every seat runs as one user, and can
+  read and write the others' files. Use it for a team on the same files, or on
+  `Runtime.local()`, which supports only this mode.
+
+In a `shared` party, nothing enforces each seat's folder, token, and `observe` view, so
+any seat could act for another. The App host still keeps State and secrets from all
+seats. The Trial records `seat_isolation: none`. Don't compare competing Agents this way.
+
+## Seats
+
+A party of N Agents sits in seats `seat_1` to `seat_N`, in the order that the
+[Job](#run-a-party) gives. An App reads the seats as `self.seats` and assigns
+their roles, such as `seat_1` as the buyer. A Task's `seat_instructions` gives a
+seat instructions after the Task's, such as
+`{seat_1: "You are on the button and act first."}`.
+
+## Decide whose turn it is
+
+Override `turn()` in an App, as `Poker` does. Return one seat for turns, or several for moves
+at the same time. `None`, the default, lets any seat act at any time. While an action
+runs, `self.seat` is the seat that takes it. Override `observe(seat)` to give each seat
+its own view.
+
+Plural refuses an action out of turn, and it isn't a step. The Agent sees
+`It is not your turn. Waiting for: seat_1.` With several Apps, every App that answers
+`turn()` must allow it. `turn()` reads the State, so an action such as
+`pass_to(seat)` lets the Agents decide turns.
+
+Plural's native Harness waits for its seat's turn, and shows the model only that seat's
 `observe` view. A custom Harness calls `environment.wait_for_turn()`:
 
 ```python
+from plural import Harness
+
+
 class Player(Harness):
     def run(self, task, agent, environment):
         while not (view := environment.wait_for_turn()).done:
             environment.step("bet", chips=self.choose(view.observation))
 ```
 
-`view` also has `your_turn` and `waiting_for`; `environment.turn()` asks without
-waiting, and `environment.seated` says whether the Harness is in a party. A seat never
-calls `environment.reset()`.
+`view` also has `your_turn` and `waiting_for`. `environment.turn()` asks without
+waiting, and `environment.seated` says whether the Harness is in a party. A seat never calls
+`environment.reset()`.
 
 :::details A Harness that is not written in Python
 The run request's `environment` holds a `turn_command`. Run from the Environment
@@ -122,49 +126,53 @@ for the seat whose token the Harness holds.
 
 ## Score each seat
 
-A `check` reads `episode.seats` and each step's `seat` in `episode.trajectory`, and
-returns each seat's score in `VerifierOutput.seats` beside the episode's `score`. A
-Verifier that scores no seats, as for a cooperative Task, gives every seat the
-episode's score; one that scores a seat the party lacks fails the Trial.
+A `check` reads `episode.seats`, and each step's `seat` in `episode.trajectory`. It
+returns each seat's score in `VerifierOutput.seats`, beside the episode's `score`. A
+Verifier that scores no seats, as for a cooperative Task, gives every seat the episode's
+score. A Verifier that scores a seat the party lacks fails the Trial.
 
 A [running metric](verifiers.md#measure-while-the-episode-runs) can be per seat:
-`measure` returns `{"surplus_usd": {"seat_1": 40.0, "seat_2": 25.0}}`, the metric is
-aggregated and judged as a gate per seat, and `seat_aggregate` (`sum`, `mean`, `min`, or
-`max`) gives the Trial's value.
+`measure` returns `{"surplus_usd": {"seat_1": 40.0, "seat_2": 25.0}}`. Plural
+aggregates the metric, and judges it as a gate, per seat. `seat_aggregate` (`sum`,
+`mean`, `min`, or `max`) gives the Trial's value.
 
 In a training Job, a Verifier's `reward` sees `step.seat`, the seat that acted, and
-`step.seats`. A number credits the acting seat; a mapping of seat to number, such as
-`{winner: pot, step.seat: -pot}` in a zero-sum game, credits each seat it names.
+`step.seats`. A number credits the acting seat. A mapping of seat to number credits
+each seat it names, such as `{winner: pot, step.seat: -pot}` in a zero-sum game.
 
 ## Run a party
 
-The [Job](../running/jobs.md) names the party in seat order; repeat an Agent for
+The [Job](../running/jobs.md) names the party in seat order. Repeat an Agent for
 self-play:
 
 ```python
 from plural import Job
+from plural.project import Project, Workspace
 
-job = Job(poker_hand, agents=[ada, bea, cy], party=[ada, bea, cy])
-self_play = Job(poker_hand, agents=[ada], party=[ada, ada, ada, ada])
+workspace = Workspace(Project.find())
+bike_deal = workspace.get("task", "bike-deal")
+luna, haggler = (workspace.get("agent", name) for name in ("negotiator-luna", "steady-haggler"))
+
+job = Job(bike_deal, agents=[luna, haggler], party=[luna, haggler])
+self_play = Job(bike_deal, agents=[luna], party=[luna, luna])
 ```
 
-Without `party`, every Agent in `agents` plays once, in order. The party must fit every
-Task's Environment, and every attempt seats it the same way.
-Tasks without a party run once per Agent. `plural run --task` runs one Agent, so it
-refuses a party Task; put the Task in a Benchmark, or use `Job(..., party=[...])`.
+Without `party`, every Agent in `agents` plays once, in order. The party must fit
+every Task's Environment, and every attempt seats it the same way. Tasks without a party
+run once per Agent. `plural run --task` runs one Agent, so it refuses a party Task. Put
+the Task in a Benchmark, or use `Job(..., party=[...])`.
 
-An Agent's score is the mean of the seats it played. A Trial result lists each seat's
-Agent, score, steps, and trace in `seats`; the hosted project files the Trial under the
-Agent in `seat_1`.
+An Agent's score is the mean of the seats it played. A Trial result's `seats` lists
+each seat's Agent, score, steps, and trace. The hosted project files the Trial
+under the Agent in `seat_1`.
 
 ## Put a party in a Benchmark
 
-A Benchmark takes a party Task only when it pins its size with `party_size: N` (an
-older `party: N` still loads):
+A [Benchmark](benchmarks.md) takes a party Task only when the Task pins its size with
+`party_size: N`. An older `party: N` still loads.
 
 ```yaml
-# tasks/bike-deal/task.yaml
-environment: market
+# part of tasks/bike-deal/task.yaml
 party_size: 2     # every Agent is ranked at a table of two
 competitive: true # the seats play against each other
 ```
@@ -172,7 +180,7 @@ competitive: true # the seats play against each other
 The Benchmark decides who fills the other seats:
 
 ```yaml
-# benchmarks/negotiation/benchmark.yaml
+# part of benchmarks/negotiation/benchmark.yaml
 tasks: [bike-deal, camera-deal]
 opponents: [steady-haggler@1.0.0]
 seatings: rotate
@@ -180,43 +188,42 @@ primary_metric: surplus_usd
 ```
 
 - **`opponents`** are pinned project Agents that fill every seat but the ranked
-  Agent's, in order and repeated if needed. They are never ranked.
+  Agent's, in order, repeated if necessary. Plural never ranks them.
 - **`seatings: rotate`**, the default, plays each Task from every seat on every
-  attempt; `fixed` plays from `seat_1` only.
+  attempt. `fixed` plays from `seat_1` only.
 - A **competitive** Task needs `opponents`, and refuses a `shared` party. A
-  **cooperative** Task may leave them out: the ranked Agent fills every seat.
+  **cooperative** Task can omit them, and the ranked Agent fills every seat.
 
 ```bash
-plural run --benchmark negotiation -a negotiator --budget-usd 2
+plural run --benchmark negotiation --agent negotiator-luna --budget-usd 2
 ```
 
-The result breaks each Agent's score down by seat, such as
-`as seat_1: score 0.20, surplus_usd 62.00 (4 Trials)`, so one that wins only as the
-buyer shows it. Pass rate counts each seat an Agent played, by that seat's gates when
-one applied, otherwise the Trial's. The [negotiation tutorial](../tutorials/negotiation.md) has a
-competitive Benchmark and a cooperative one.
+The result shows each Agent's score by seat, such as
+`as seat_1: score 0.20, surplus_usd 62.00 (4 Trials)`. An Agent that wins only as the
+buyer shows it. The pass rate counts each seat an Agent played, by the seat's gates if
+any applied, else the Trial's. The
+[negotiation tutorial](../tutorials/negotiation.md) has a Benchmark of each kind.
 
 ## What each seat sees, and what it cannot
 
-In an `isolated` party, every seat's Harness runs in the same Runtime, kept apart:
+In an `isolated` party, the seats share one Runtime, kept apart:
 
 - It runs as its own OS user in `/workspace/seats/<seat>`, also its `HOME` and
   `TMPDIR`. No other seat can open that folder, read its processes or memory, or list
   which folders exist.
-- Every file it creates, even in `/tmp`, is readable by its user only. The
-  Environment's files are shared read-only.
-- It holds its own seat token, and the App host acts only for the seat that token names.
+- Only its user can read the files it creates, even in `/tmp`. The Environment's files
+  are shared read-only.
+- It holds its own seat token, which lets the App host act for that seat only.
 - It never sees a score, a reward, another seat's `observe` view, or the App State.
 
-The Job checks before the game that no seat can read another's folder, and fails the
-Trial if it can; the Trial records `seat_isolation: os_user`. Every seat's Harness runs
-from the same Runtime image, so Agents whose Harnesses need different images fail with a
+Before the game, the Job fails the Trial if any seat can read another's folder. The Trial records `seat_isolation: os_user`. Every seat's Harness runs from the
+same Runtime image. Agents whose Harnesses need different images fail with a
 configuration error. Two Harnesses written to collude could still meet through an
-internet server, so compare Harnesses you trust, or score only what happens in the game.
+internet server. Compare Harnesses you trust, or score only what happens in the game.
 
 ## Read a party's Trial
 
 `episode.jsonl` and `steps.jsonl` hold every seat's actions in order, each with its
-`seat`; `seats/<seat>/` holds that seat's transcript, steps, and trace; in a training
-Job, `rewards.jsonl` records the seat each reward credits. See
+`seat`. `seats/<seat>/` holds that seat's transcript, steps, and trace. In a training
+Job, `rewards.jsonl` records the seat each reward credits. Read
 [Trials and trajectories](../running/trials.md).

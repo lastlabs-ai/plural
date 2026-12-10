@@ -7,17 +7,17 @@ audience: all
 nav: true
 nav_group: Build
 ---
+<!-- examples: walkthrough -->
+
 # Start from a system
 
-**You start with** the systems the work happens in: Salesforce behind an MCP server, an
-HTTP API with an OpenAPI document, or data in files or a database.
+Add the systems your work happens in to an [Environment](../project/environments.md)
+as [Apps](../concepts/apps.md), such as Salesforce behind an MCP server, an HTTP API,
+or a database. Then write a [Verifier](../project/verifiers.md) that checks the
+systems, not what the Agent says, and run models on a Benchmark.
 
-**You end with** an Environment with each system as an App, a Verifier that checks
-the systems themselves rather than the Agent's claims, and a Benchmark you can run
-any model on.
-
-This page uses the open-source memory MCP server, so every command runs as written. It
-needs [Node.js](https://nodejs.org).
+This page uses the open-source memory MCP server, which needs
+[Node.js](https://nodejs.org), so every command runs as written.
 
 ## 1. Pick the connection type
 
@@ -25,13 +25,13 @@ needs [Node.js](https://nodejs.org).
 | --- | --- |
 | An MCP server, started locally or reached at a URL | `plural env app add ENV --mcp URL_OR_COMMAND` |
 | An HTTP API with an OpenAPI document | `plural env app add ENV --openapi SPEC` |
-| Recorded conversations of an agent using it | `plural env app add ENV --traces FILE`; see [Start from traces](from-traces.md) |
-| Files: documents, CSV, JSON, JSONL, or SQLite | `plural env app add ENV --files-server`; see [Plural's files server](../guides/connect-mcp-server.md#start-from-plurals-files-server) |
-| A database, warehouse, or data lake | Your own FastMCP server; see [Work in a data lake](../guides/connect-mcp-server.md#work-in-a-data-lake-or-warehouse) |
-| Nothing an Agent can call yet | `plural env init`, then write the tools; see [MCP servers](../guides/connect-mcp-server.md) |
+| Recorded conversations of your agent using it | `plural env app add ENV --traces FILE`; read [Start from traces](from-traces.md) |
+| Files: documents, CSV, JSON, JSONL, or SQLite | `plural env app add ENV --files-server`; read [Plural's files server](../guides/connect-mcp-server.md#start-from-plurals-files-server) |
+| A database, warehouse, or data lake | Your own FastMCP server; read [Work in a data lake](../guides/connect-mcp-server.md#work-in-a-data-lake-or-warehouse) |
+| Nothing an Agent can call yet | `plural env init`, then write the tools; read [MCP servers](../guides/connect-mcp-server.md) |
 
-Each `plural env app add` adds one system as an App, creating the Environment the
-first time; on pluralintel.com, use **Add system** on the Environment's Apps tab.
+Each `plural env app add` adds one system as an App, and creates the Environment the
+first time. On pluralintel.com, use **Add system** on the Environment's Apps tab.
 Create a project:
 
 ```bash
@@ -60,36 +60,46 @@ App memory (mcp, owned) offers:
   search_nodes  [read-only]
 ```
 
-Plural created the `office` Environment with one App, `memory`, whose actions are the
-server's tools; `[read-only]` marks tools that say they change nothing. `--server-env`
-keeps the graph in `${PLURAL_APP_DIR}`, a new empty folder every episode, so no Trial
-sees another's data. The drafted starter Task, `office-first`, only reads and is
-judged by a model.
+Plural created the `office` Environment with one App, `memory`. Its actions are
+the server's tools, and `[read-only]` marks tools that say they change nothing.
+`--server-env` keeps the graph in `${PLURAL_APP_DIR}`, a new empty folder every
+episode, so no Trial sees another's data. A model judges the drafted starter
+Task, `office-first`, which only reads.
 
 ## 3. Give the Agent its credentials
 
 The memory server needs none. A system that does, such as a CRM added with
 `--header 'Authorization=Bearer ${CRM_TOKEN}'`, takes the credential of the Agent that
-runs, so each Agent acts as its own user with its own scopes. The Agent declares
-`CRM_TOKEN` under `credentials:` in its `agent.yaml`, and you save your own value:
+runs. So each Agent acts as its own user, with its own scopes. Create the Agent and
+save your value:
 
 ```bash
-plural agent init sales-bot
+plural agent init sales-bot --model openai/gpt-5.6-luna
 plural secret set CRM_TOKEN --for agent
 ```
 
-Runs that use the App then take `--agent sales-bot`; a `--model` run carries no
-credentials. See [Supply credentials](../guides/connect-mcp-server.md#4-supply-credentials).
+The Agent declares it in `agent.yaml`:
+
+```yaml
+# part of agents/sales-bot/agent.yaml
+credentials:
+  CRM_TOKEN:
+    scopes: [read:accounts, write:opportunities]
+```
+
+Runs that use the App take `--agent sales-bot`. A `--model` run carries no
+credentials. Read [Supply credentials](../guides/connect-mcp-server.md#4-supply-credentials).
 
 ## 4. Choose a control level
 
-`plural env validate office` prints each App's
-[control level](../concepts/apps.md#control-levels), which decides where it can be
-used. A server started with `command` or `server`, like this one, is `owned`: fresh
-for every Trial. A remote server is `live`, which training refuses and a Benchmark
-allows only if every action reads, until a `reset` hook on a sandbox makes it
-`sandboxed`; see
-[Make a remote server safe to benchmark](../guides/connect-mcp-server.md#5-make-a-remote-server-safe-to-benchmark).
+`plural env validate office` prints the
+[control level](../concepts/apps.md#control-levels) of each App, which decides where
+you can use it. A server started with `command` or `server`, like this one, is
+`owned`: fresh for every Trial.
+
+A remote server is `live`: training refuses it, and a Benchmark allows it only if
+every action reads. A `reset` hook on a sandbox makes it `sandboxed`. Read how
+to [make a remote server safe](../guides/connect-mcp-server.md#5-make-a-remote-server-safe-to-benchmark).
 
 ## 5. Write a Verifier that queries the App
 
@@ -101,9 +111,10 @@ plural verifier init remembered --type code
 ```
 
 In `verifiers/remembered/verifier.yaml`, rename the starter check `done` to
-`remembered`, and replace `verifiers/remembered/verify.py` with:
+`remembered`. Replace `verifiers/remembered/verify.py` with:
 
 ```python
+# verifiers/remembered/verify.py
 import json
 
 from plural import Episode, VerifierOutput
@@ -120,10 +131,9 @@ def check(episode: Episode) -> VerifierOutput:
     )
 ```
 
-`query` calls one of the App's read-only tools while the Trial's Runtime is still
-running, so the Verifier checks what is actually in the system. An App with a
-`snapshot` hook also offers `episode.apps["memory"].final`. See
-[Verifiers](../project/verifiers.md).
+`query` calls one of the App's read-only tools while the Trial's Runtime still runs,
+so the Verifier checks what is in the system. An App with a `snapshot` hook also
+offers `episode.apps["memory"].final`.
 
 ## 6. Write a Task and a Benchmark
 
@@ -140,11 +150,8 @@ Store this in memory: Ada Lovelace is a person. Add the observation that she was
 mathematician who wrote the first published algorithm.
 ```
 
-Fill in each `PLURAL-TODO` in `benchmarks/memory/`, then check:
-
-```bash
-plural benchmark validate memory
-```
+Fill in each `PLURAL-TODO` in `benchmarks/memory/`, then run
+`plural benchmark validate memory`.
 
 ## 7. Run a Job
 
@@ -162,8 +169,8 @@ The evidence is the server's answer, not the model's.
 
 ## Several systems in one Environment
 
-When the work spans systems, add each to the same Environment. Every
-`plural env app add` appends an App and keeps everything already there:
+When the work spans systems, add each to the same Environment. Each
+`plural env app add` adds an App and keeps the Apps already there:
 
 ```bash
 plural env app add support --mcp https://mcp.example.com/v1 --app crm \
@@ -172,15 +179,15 @@ plural env app add support --openapi billing.yaml \
   --header 'Authorization=Bearer ${BILLING_TOKEN}'
 ```
 
-The Agent gets one list of tools from all of them, which `plural env validate` shows
-exactly as the model will; only a name two Apps share is prefixed, such as
-`crm__search`. Each App keeps its own control level and credentials, and one `check`
-can query both `episode.apps["crm"]` and `episode.apps["billing"]`. For a rule such as
-"a refund also closes the ticket", see
+The Agent gets one list of tools from all Apps. `plural env validate` shows the
+list exactly as the model sees it. Only a name two Apps share gets a prefix,
+such as `crm__search`. Each App keeps its own control level and credentials. One
+`check` can query both `episode.apps["crm"]` and `episode.apps["billing"]`. For a
+rule such as "a refund also closes the ticket", read
 [Compose Apps](../concepts/apps.md#compose-apps-into-an-environment).
 
 ## Where you are now
 
-You have a Benchmark, `memory`, that you can rerun on any model with
-`plural run --benchmark memory --model <model>`, or repeat exactly with
+You have a Benchmark, `memory`, that you can run again on any model with
+`plural run --benchmark memory --model <model>`. To repeat a Job exactly, run
 `plural job rerun <job-id>`. Next, add Tasks for the work you care about.

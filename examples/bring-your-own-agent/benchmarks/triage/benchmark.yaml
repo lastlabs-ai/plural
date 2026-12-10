@@ -14,7 +14,7 @@ categories:
     name: Accounts and orders
     tasks: [lost-parcel, password-reset]
 scoring:
-  metric: Success rate
+  metric: Tickets routed right
   description: Share of tickets sent to the right team.
   aggregation: weighted_mean
   score_range: [0.0, 1.0]

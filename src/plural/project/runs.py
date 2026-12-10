@@ -31,9 +31,9 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from plural.agents import Agent
 from plural.agents.models import AgentDefinition
@@ -92,6 +92,8 @@ from plural.trust import (
     verified,
 )
 from plural.verifiers import CodeVerifier, VerifierDefinition
+
+TaskT = TypeVar("TaskT", Task, TaskDefinition)
 
 DEFAULT_HARNESS = "native"
 """The Harness a run uses when none is named: Plural's built-in action loop.
@@ -490,21 +492,57 @@ def without_docker(
     Raises:
         ProjectError: When Docker isn't running and an Environment names it.
     """
+    _, names = tasks_without_docker(workspace, plan.spec.tasks, docker_running=docker_running)
+    if not names:
+        return []
+    source = plan.spec.source
+    if isinstance(source, BenchmarkJobSource):
+        benchmark = source.benchmark
+        tasks, _ = tasks_without_docker(workspace, benchmark.tasks, docker_running=False)
+        source = source.model_copy(
+            update={"benchmark": benchmark.model_copy(update={"tasks": tuple(tasks)})}
+        )
+    else:
+        (task,), _ = tasks_without_docker(workspace, [source.task], docker_running=False)
+        source = source.model_copy(update={"task": task})
+    plan.job.spec = plan.spec.model_copy(update={"source": source})
+    plan.job.plan = plan.job.spec.plan(workspace.catalog)
+    return names
+
+
+def tasks_without_docker(
+    workspace: Workspace,
+    tasks: Sequence[TaskT],
+    *,
+    docker_running: bool | None = None,
+) -> tuple[list[TaskT], list[str]]:
+    """The Tasks, with their Docker Environments moved to this machine when Docker is down.
+
+    The rule is :func:`without_docker`'s, for any list of Tasks, such as the
+    ones ``validate`` probes. A Task may be a ``TaskDefinition`` or an authored
+    ``Task``, whose Environment becomes its definition.
+
+    Returns:
+        The Tasks in order, and the names of the Environments that moved.
+
+    Raises:
+        ProjectError: When Docker isn't running and an Environment names it.
+    """
     from plural.environments.definition import EnvironmentRuntime
 
-    tasks = list(plan.spec.tasks)
+    tasks = list(tasks)
     dockers = [task for task in tasks if task.environment.runtime.provider == "docker"]
     if not dockers:
-        return []
+        return tasks, []
     if docker_running is None:
         from plural.sandbox import DockerProvider
 
         docker_running = asyncio.run(DockerProvider().doctor()).healthy
     if docker_running:
-        return []
+        return tasks, []
 
-    def movable(task: TaskDefinition) -> bool:
-        runtime, party = task.environment.runtime, task.environment.party
+    def movable(task: TaskT) -> bool:
+        runtime, party = task.environment.runtime, getattr(task.environment, "party", None)
         return (
             runtime.isolation != "required"
             and (party is None or party.isolation == "shared")
@@ -520,35 +558,22 @@ def without_docker(
             named,
         )
 
-    def moved(task: TaskDefinition) -> TaskDefinition:
-        if task.environment.runtime.provider != "docker":
+    def moved(task: TaskT) -> TaskT:
+        environment = task.environment
+        if environment.runtime.provider != "docker":
             return task
-        runtime = task.environment.runtime
         local = EnvironmentRuntime.local(
-            packages=runtime.packages,
-            variables=runtime.variables,
+            packages=environment.runtime.packages,
+            variables=environment.runtime.variables,
             placement={FALLBACK_PLACEMENT: "docker"},
         )
+        if not isinstance(environment, BaseModel):
+            environment = environment.definition()
         return task.model_copy(
-            update={"environment": task.environment.model_copy(update={"runtime": local})}
+            update={"environment": environment.model_copy(update={"runtime": local})}
         )
 
-    source = plan.spec.source
-    if isinstance(source, BenchmarkJobSource):
-        benchmark = source.benchmark
-        source = source.model_copy(
-            update={
-                "benchmark": benchmark.model_copy(
-                    update={"tasks": tuple(moved(task) for task in benchmark.tasks)}
-                )
-            }
-        )
-    else:
-        source = source.model_copy(update={"task": moved(source.task)})
-    names = sorted({task.environment.name for task in dockers})
-    plan.job.spec = plan.spec.model_copy(update={"source": source})
-    plan.job.plan = plan.job.spec.plan(workspace.catalog)
-    return names
+    return [moved(task) for task in tasks], sorted({task.environment.name for task in dockers})
 
 
 def _names_runtime(workspace: Workspace, environment: str) -> bool:

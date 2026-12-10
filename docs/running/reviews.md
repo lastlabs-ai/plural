@@ -10,18 +10,9 @@ outcome: You know when a Trial waits for a person and what that person is allowe
 ---
 # Reviews
 
-Some work can only be judged by a person. Was the reply to the customer polite? Does
-the plan follow company policy? For those, you add a **human Verifier**: a form of
-checks a person fills in after the attempt.
-
-After the Agent and any automatic Verifiers finish, the Trial waits at
-`awaiting_review` until the required review is submitted, and its final score is ready
-only then. In the web app, reviews live under **Reviews**.
-
-## Submit a review
-
-Read the Trial's evidence and the Verifier's checks before grading. List the local
-Trials waiting for review, open one, then grade each check:
+Use a review when only a person can judge the work. Was the reply polite? Does the
+plan follow company policy? Add a **human [Verifier](../project/verifiers.md)**: a form
+of checks that a person fills in after the attempt.
 
 ```bash
 plural trial review list
@@ -33,37 +24,48 @@ plural trial review submit TRIAL_ID \
   --feedback "Compliant and actionable."
 ```
 
-Repeat `--check name=value` once for each check: `pass` or `fail` for a pass/fail
-check, a number for a scale or number, and `n/a` when it does not apply. `--verifier`
-names the human Verifier and is required only when the Trial has more than one. `--feedback` is optional notes
-for the record.
+These commands list the local [Trials](trials.md) that wait for a review, open one,
+and grade each check. Read the evidence and the checks before you grade.
+
+The Agent and any automatic Verifiers finish first. Then the Trial waits at
+`awaiting_review` until a person submits the required review. Its final score is ready
+only then. On the website, reviews are under **Reviews**.
+
+## Grade each check
+
+Repeat `--check name=value` once for each check:
+
+- `pass` or `fail` for a pass/fail check;
+- a number for a scale or a number check;
+- `n/a` when the check doesn't apply.
+
+A scale value must be inside its scale. `--verifier` names the human Verifier, and is
+required only when the Trial has more than one. `--feedback` adds optional notes.
 
 ## How the score is applied
 
-A scale value must fall within its scale. The reviewed checks join the other
-Verifiers' checks, and Plural computes the Trial's score from all of them: the mean of
-the applicable pass/fail and scale checks, each scale mapped to 0 to 1. See
-[The score](../project/verifiers.md#the-score).
+The reviewed checks join the checks of the other Verifiers. The Trial's score is the
+mean of all the applicable pass/fail and scale checks, with each scale mapped to 0 to
+1. See [The score](../project/verifiers.md#the-score).
 
 ## Evidence and access
 
 `plural trial review list` reports the pending Trial, Job, and Verifier identifiers; it
 does not expose the full contracted evidence view. Open the evidence with
-`plural trial show TRIAL_ID` and the artifacts directory it prints. Whoever can read
-that directory can read all of the Trial's evidence, including the hidden State, so
-control reviewer access to it separately.
+`plural trial show TRIAL_ID` and the artifacts directory it prints. A person who can
+read that directory can read all of the Trial's evidence, including the hidden State.
+Control reviewer access to it separately.
 
-Only one submission is accepted for a given Trial and human Verifier, and it never
-changes. Plural updates the Trial and Job `result.json` summaries with the review and
-the new score.
+Plural accepts one submission for each Trial and human Verifier, and the submission
+never changes. Plural adds the review and the new score to the Trial and Job
+`result.json` summaries.
 
 ## Hosted reviews
 
-Reviews for Jobs recorded in your hosted project come as review assignments. Use the
-same commands with `--hosted`, after `plural auth login` with a project selected:
+A Job recorded in your hosted project sends its reviews as review assignments. Sign in
+with `plural auth login`, select a project, and add `--hosted`:
 
 ```bash
 plural trial review list --hosted
 plural trial review submit ASSIGNMENT_ID --hosted --check quality=4
 ```
-

@@ -91,6 +91,36 @@ jobs:
         run: uv run mkdocs build --strict
       - name: Documentation contract
         run: uv run python scripts/check_docs.py
+      - name: Documentation style
+        run: uv run python scripts/lint_docs.py
+      - name: llms.txt
+        run: uv run python scripts/generate_llms.py --check
+
+  # Every example in the docs, run against the wheel this commit releases, installed
+  # into a clean environment with the docs' own dependencies.
+  docs-examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Build the wheel
+        run: uv build --wheel -o dist
+      - name: Install the wheel in a clean environment
+        run: |
+          uv export --only-group docs --no-emit-project --no-hashes -o /tmp/docs-requirements.txt
+          uv venv /tmp/released
+          uv pip install --python /tmp/released/bin/python "$(ls dist/*.whl)[all]" -r /tmp/docs-requirements.txt
+      # Activated as an installed user's would be: the local Runtime starts the App
+      # host with the `python` on PATH.
+      - name: Every docs example
+        run: |
+          export VIRTUAL_ENV=/tmp/released PATH="/tmp/released/bin:$PATH"
+          python scripts/check_doc_examples.py
 
   # The re-score runs a release offline in the sandbox image, so the image this
   # Dockerfile builds must hold every runtime dependency. Publish checks the
@@ -112,7 +142,7 @@ jobs:
   # One stable check name for branch protection, whatever the matrix holds.
   required:
     if: always()
-    needs: [lint, test, examples, docs, rescore-image]
+    needs: [lint, test, examples, docs, docs-examples, rescore-image]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

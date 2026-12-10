@@ -10,27 +10,24 @@ outcome: Your agent is registered with Plural, its runs are traced with the fiel
 ---
 # Trace an External Agent
 
-An agent built with LangGraph, the OpenAI Agents SDK, or your own code can stay where
-it runs. Add `plural[external]` and one config file, and Plural records each run as a
-trace. Point a Job at the same service and it becomes an
-[External Agent](external-agents.md), scored on your Tasks. The agent never needs your
-Tasks, Verifiers, or Apps.
+Use this page to send a trace of each run of your agent to Plural, from wherever it
+runs. Your agent can use any framework.
 
 ```bash
 pip install "plural[external]"
-```
-
-## 1. Generate the config
-
-```bash
 plural agent init support-bot --config --model acme/support-v3 \
   --external https://agents.acme.dev/plural
 ```
 
-This writes `plural-agent.yaml`, with a comment on every field. Commit it beside the
-agent:
+These commands install the tracer and write a commented `plural-agent.yaml`. A Job can then run the
+same service as an [External Agent](external-agents.md).
+
+## 1. Read the config
+
+Commit the file beside your agent:
 
 ```yaml
+# plural-agent.yaml
 agent:
   name: support-bot
   version: 0.1.0
@@ -62,61 +59,62 @@ tracing:
   tags: {}
 ```
 
-The file names variables and secrets, never values: `plural.api_key` is the variable
-holding your Plural API key, and `agent.signing_key` the secret the Job's project keeps
-the signing key in (it can't start with `PLURAL_`). The service reads the same key from
-`PLURAL_SIGNING_KEY`. The tracer reads the file from the working directory, or the path
-in `PLURAL_AGENT_CONFIG`.
+The file names variables and secrets, never values. `plural.api_key` names the
+variable with your Plural API key. `agent.signing_key` names the Job project's secret
+with the signing key, and can't start with `PLURAL_`. The service reads that key from
+`PLURAL_SIGNING_KEY`. The tracer reads the file from the working
+directory, or from `PLURAL_AGENT_CONFIG`.
 
-Every trace carries its id, the agent's name and version, times, status, and each
-step's source, time, and model. `capture` decides the rest; a field turned off never
-leaves your service. `usage` is each model call's tokens, cost, and latency, and
-`metadata` the values from `run.metadata(...)`. `redact` takes regular expressions and
-replaces every match with `[REDACTED]`; your API key and signing key are always
-redacted. A trace over `max_trace_bytes` keeps its first steps and says how many it
-dropped.
+Every trace has its id, the Agent's name and version, times, status, and each step's
+source, time, and model. `capture` decides the rest. A field turned off never leaves
+your service:
 
-`flush` sends the trace at the `end` of the run, and with `interval:5` or `steps:10`
-also every 5 seconds or 10 steps; each earlier write is replaced by the next, and the
-final one is immutable. Writes run on a background thread, so call `tracer().flush()`
-before a short-lived process exits.
+- `usage` is each model call's tokens, cost, and latency.
+- `metadata` is the values from `run.metadata(...)`.
+- `redact` replaces each match of its regular expressions with `[REDACTED]`. Your keys
+  are always redacted.
+- A trace over `max_trace_bytes` keeps its first steps and says how many it dropped.
+
+`flush: end` sends the trace when the run ends. `interval:5` or `steps:10` also sends it
+every 5 seconds or 10 steps. Each write replaces the last, and the final one is
+immutable. Writes run on a background thread, so call `tracer().flush()` before a
+short process exits.
 
 :::details Override the file per deploy or per run
 `PLURAL_TRACE_ENABLED`, `PLURAL_TRACE_PRODUCTION`, `PLURAL_TRACE_SAMPLE_RATE`, and
-`PLURAL_TRACE_FLUSH` override the matching `tracing` fields, and
-`PLURAL_AGENT_VERSION` overrides `agent.version`, for setting it on each release. In
-code, `tracer().run(flush="steps:5", capture={"tool_results": False})` changes one run
-only.
+`PLURAL_TRACE_FLUSH` override the matching `tracing` fields. `PLURAL_AGENT_VERSION`
+overrides `agent.version` on each release. In code,
+`tracer().run(flush="steps:5", capture={"tool_results": False})` changes one run only.
 :::
 
-## 2. Register the agent
+## 2. Register your agent
 
 ```bash
 plural agent key
-export PLURAL_API_KEY=... PLURAL_SIGNING_KEY=whsec_...
+export PLURAL_API_KEY=YOUR_API_KEY PLURAL_SIGNING_KEY=YOUR_SIGNING_KEY
 plural agent register
 plural agent check
 ```
 
-`register` creates the Agent in your project from the config, or adds a revision when
-the version or URL changed. `check` confirms the config loads, the API key is set, the
-Agent is registered, and the service answers a signed ping. Whoever runs Jobs then
-pulls the Agent and stores the same key:
+`register` creates the Agent from the config, or adds a revision when the version or
+URL changed. `check` confirms that the config loads, the API key is set, the Agent is
+registered, and the service answers a signed ping. Whoever runs Jobs then pulls
+the Agent and stores the key:
 
 ```bash
 plural agent pull support-bot
 plural secret set SUPPORT_BOT_SIGNING_KEY
 ```
 
-With `production: false`, the default, only the episodes of Plural Jobs are traced,
-sent to the Job with each episode's own token, and no API key is needed. Set
-`production: true` to trace runs outside Jobs too; it needs `PLURAL_API_KEY`
-wherever the agent runs, or the tracer refuses to start.
+With `production: false`, the default, Plural traces only the episodes of Jobs. Each
+trace goes to the Job with the episode's token, and needs no API key. Set
+`production: true` to trace runs outside Jobs too. The tracer then refuses to start
+without `PLURAL_API_KEY`.
 
-## 3. Trace the agent
+## 3. Trace your agent
 
-Each adapter turns a framework's run into one trace, with its model calls, tool calls,
-and final answer, using `tracer()`, the one for `plural-agent.yaml`, unless you pass a
+Each adapter turns a framework's run into one trace with its model calls, tool calls,
+and answer. It uses `tracer()`, from `plural-agent.yaml`, unless you pass a
 `Tracer`.
 
 === "OpenTelemetry"
@@ -127,20 +125,22 @@ and final answer, using `tracer()`, the one for `plural-agent.yaml`, unless you 
     otel.instrument()
     ```
 
-    This adds a span processor to the global tracer provider, installing one if there
-    is none. It reads the GenAI semantic conventions, OpenLLMetry, and OpenInference.
-    Each root span is one run; one that ends in error is a failed run.
+    This adds a span processor to the global tracer provider. It installs a provider
+    if there is none. It reads the GenAI semantic conventions, OpenLLMetry, and
+    OpenInference. Each root span is one run, and failed if it ends in error.
 
 === "LangChain and LangGraph"
 
     ```python
+    from langchain_core.runnables import RunnableLambda
     from plural.external.langchain import PluralCallbackHandler
 
-    graph.invoke(state, config={"callbacks": [PluralCallbackHandler()]})
+    chain = RunnableLambda(lambda question: {"answer": question.upper()})
+    chain.invoke("Where is my parcel?", config={"callbacks": [PluralCallbackHandler()]})
     ```
 
-    The final answer is the last AI message of a LangGraph state, or the chain's
-    `output`, `answer`, or `result`.
+    Pass it to a LangGraph `graph.invoke` in the same way. The final answer is the last
+    AI message of a LangGraph run, or the chain's `output`, `answer`, or `result`.
 
 === "OpenAI Agents SDK"
 
@@ -152,11 +152,15 @@ and final answer, using `tracer()`, the one for `plural-agent.yaml`, unless you 
 
 === "Anything else"
 
+    <!-- example: not run, calls a model -->
     ```python
+    from openai import OpenAI
     from plural.external import ToolCall, tracer
 
-    with tracer().run(input=question) as run:
-        reply = client.chat.completions.create(model=model, messages=messages)
+    model = "openai/gpt-5.6-luna"
+    messages = [{"role": "user", "content": "Where is order 42?"}]
+    with tracer().run(input=messages[0]["content"]) as run:
+        reply = OpenAI().chat.completions.create(model=model, messages=messages)
         run.llm(
             model=model,
             messages=messages,
@@ -164,17 +168,18 @@ and final answer, using `tracer()`, the one for `plural-agent.yaml`, unless you 
             tool_calls=[ToolCall(id="c1", name="lookup", arguments={"id": 42})],
             usage={"prompt_tokens": 812, "completion_tokens": 64},
         )
-        run.tool("lookup", arguments={"id": 42}, result=order, call_id="c1")
-        run.finish(answer)
+        run.tool("lookup", arguments={"id": 42}, result={"status": "shipped"}, call_id="c1")
+        run.finish("Order 42 has shipped.")
     ```
 
-    A run that raises is recorded as failed, with the error.
+    A run that raises is failed, with the error.
 
 ## 4. Take episodes from Jobs
 
-To evaluate the agent on Tasks, serve the episode endpoint at `agent.url`:
+To run your agent on Tasks, serve the episode endpoint at `agent.url`:
 
 ```python
+# service.py
 from plural.external import serve
 
 
@@ -185,23 +190,20 @@ def work(episode, run):
 app = serve.app(work)  # uvicorn service:app
 ```
 
-In an existing FastAPI or Starlette app, mount `serve.endpoint(work)` on a `POST`
-route instead. The endpoint checks signatures, answers pings, and runs `work` in the
-background for each episode; what it returns is the agent's answer. Every adapter
-inside `work` records into that episode's run, so the trace reaches the Job with
-nothing more to set up.
+In an existing FastAPI or Starlette service, mount `serve.endpoint(work)` on a `POST`
+route instead. The endpoint checks signatures and answers pings. It runs `work` in the
+background for each episode, and its return value is the answer. Adapters inside
+`work` record into that episode's run, which goes to the Job.
 
-Use `episode.act(...)` when the Environment has Apps. With no Apps, a Verifier
-compares [`episode.answer`](verifiers.md#check-the-final-answer) with the Task's answer
-key, `episode.expected`; see
-[Bring your own agent](../guides/connect-external-agent.md).
+Use `episode.act(...)` when the Environment has Apps. With no Apps, a Verifier compares
+[`episode.answer`](verifiers.md#check-the-final-answer) with the Task's answer key,
+`episode.expected`, as in [Bring your own agent](../guides/connect-external-agent.md).
 
 ## What the Trial shows
 
 On a Trial's Trajectory tab, **Observed by Plural** shows every action through the App
-host, which is what the score comes from. **Agent's own trace** shows the agent's
-prompts, model calls, tool calls, and answer; Plural can't verify it, so the Overview
-lists every disagreement (see
-[What the results show](external-agents.md#what-the-results-show)). Production traces
-appear under **Traces**, linked to the registered Agent. Neither key is ever written to
-a trace.
+host. The score comes from it. **Agent's own trace** shows the service's prompts,
+model calls, tool calls, and answer. Plural can't verify that trace, so the Overview
+lists each disagreement as an
+[integrity flag](external-agents.md#what-the-results-show). Production traces appear
+under **Traces**, linked to the registered Agent. No trace ever holds either key.

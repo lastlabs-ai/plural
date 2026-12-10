@@ -382,10 +382,18 @@ def run_checks(
     from plural import Agent, Benchmark, Job
     from plural.execution.store import JobStore
     from plural.project.resources import load_harness_directory
+    from plural.project.runs import tasks_without_docker
 
     tasks = {name: workspace.load(ResourceRef(TASK.name, name)).value for name in plan.tasks}
     if not tasks:
         return []
+    moved, environments = tasks_without_docker(workspace, list(tasks.values()))
+    tasks = dict(zip(tasks, moved, strict=True))
+    if environments and progress is not None:
+        progress(
+            f"! Docker isn't running, so the probes run {', '.join(environments)} on this "
+            "machine instead. Start Docker to check them in Docker."
+        )
     store = JobStore(workspace.project.root / CHECKS_DIRECTORY / "jobs")
     trials: dict[ProbeKind, dict[str, TrialResult]] = {}
     scans: dict[str, Mapping[str, Any]] = {}
@@ -823,6 +831,12 @@ _LEAK_FIXES = {
 }
 
 
+def _docker_running() -> bool:
+    from plural.sandbox import DockerProvider
+
+    return asyncio.run(DockerProvider().doctor()).healthy
+
+
 def _isolation_lines(
     workspace: Workspace, tasks: Sequence[str], environ: Mapping[str, str] | None
 ) -> list[CheckLine]:
@@ -844,6 +858,16 @@ def _isolation_lines(
                     mark="warning",
                     text=f"{where} runs on the local Runtime, so Trials have isolation none",
                     detail="use runtime: {provider: daytona} for results you'll publish",
+                )
+            )
+            continue
+        if provider == "docker" and not _docker_running():
+            lines.append(
+                CheckLine(
+                    mark="warning",
+                    text=f"{where} runs on this machine while Docker isn't running, so "
+                    "Trials have isolation none",
+                    detail="start Docker to verify",
                 )
             )
             continue

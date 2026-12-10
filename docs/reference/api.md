@@ -2037,7 +2037,7 @@ Returns:
 
 Raises:
     EvidenceMissing: When the result gives no evidence and the Verifier
-        requires it, as a hosted project would refuse it.
+        sets ``evidence_required``.
 ```
 
 ### plural.CodeVerifier.model_post_init

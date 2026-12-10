@@ -117,6 +117,7 @@ def test_the_service_calls_models_through_the_gateway_it_is_given(
             return None
 
     monkeypatch.setenv("PLURAL_SIGNING_KEY", KEY)
+    monkeypatch.chdir(EXAMPLE / "service")
     spec = importlib.util.spec_from_file_location("byoa_gateway", EXAMPLE / "service/service.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

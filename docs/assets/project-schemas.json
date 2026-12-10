@@ -1707,7 +1707,7 @@
             "type": "string"
           },
           "evidence_required": {
-            "default": true,
+            "default": false,
             "title": "Evidence Required",
             "type": "boolean"
           }
@@ -2818,7 +2818,7 @@
         "type": "string"
       },
       "evidence_required": {
-        "default": true,
+        "default": false,
         "title": "Evidence Required",
         "type": "boolean"
       }
@@ -4753,7 +4753,7 @@
             "type": "string"
           },
           "evidence_required": {
-            "default": true,
+            "default": false,
             "title": "Evidence Required",
             "type": "boolean"
           }

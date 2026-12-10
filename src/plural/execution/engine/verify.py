@@ -75,6 +75,7 @@ from plural.verifiers import (
     VerifierDefinition,
     VerifierOutput,
     VerifierRuntime,
+    coerce_verifier_output,
     hindsight_hooks,
     resolve_checks,
 )
@@ -512,8 +513,8 @@ async def _run_score_command(
         if verifier is None:
             raise ExecutionFailure(ErrorCode.VERIFIER_FAILED, f"Verifier {name!r} is unknown")
         try:
-            output = VerifierOutput.model_validate_json(files[0].data).validated_finite()
-            output = resolve_checks(output, verifier)
+            output = coerce_verifier_output(json.loads(files[0].data), verifier)
+            output = output.validated_finite()
         except ValueError as exc:
             raise ExecutionFailure(ErrorCode.VERIFIER_FAILED, f"Verifier {name!r}: {exc}") from exc
         self._check_seats(name, output.seats)

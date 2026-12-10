@@ -55,7 +55,7 @@ built on Plural. No new resource kinds and no new top-level command groups. Use 
 words, and only these, for the things they name. Keep the glossary's "Evaluating and
 improving an Agent" section in step.
 
-- A **Metric** is a named measurement on a Trial: each of its Verifiers' checks, and the
+- A **metric** is a named measurement on a Trial: each of its Verifiers' checks, and the
   built-in `cost_usd`, `latency_seconds`, `turns`, `total_tokens`, and `succeeded`. A
   check is `pass_fail`, a `scale` with described `levels`, or a `number` with a unit;
   its values come from a code Verifier's `run`, a judge, or a review. A **running
@@ -76,28 +76,39 @@ improving an Agent" section in step.
   against them, and each reveal, is a **peek**, and is counted.
 - Every Trial and Job shows **Verified** or **Not verified**, and Not verified always
   says why in plain words with the fix. Underneath are three facts computed from how
-  the Trial ran: **isolation** (`sandbox`, `os_user`, `none`), **model calls**
-  (`plural_gateway`, `direct`), and **record** (`attested`, `unattested`). Verified is
-  `sandbox` or `os_user` + `plural_gateway` + `attested`. Only the hosted platform
+  the Trial ran: **isolation** (`sandbox`, `os_user`, `external`, `none`), **model
+  calls** (`plural_gateway`, `direct`), and **record** (`attested`, `unattested`).
+  Verified is `sandbox`, `os_user` or `external` + `plural_gateway` + `attested`. An
+  External Agent is always `external`, and gets `plural_gateway` only when its model
+  calls use the per-Trial gateway key its episode carries. Only the hosted platform
   attests a record, after registering the Trial up front, matching its calls against
   the gateway's hash-chained per-Trial log, and re-running its code Verifiers with the
   Trial's own Plural version. Published results take only `sandbox` +
   `plural_gateway` + `attested` Trials. Nothing else is blocked or ranked lower: own
   keys and local models are first-class.
-- A **Checkpoint** is everything needed to restart a Trial exactly as it stood after
+- A **checkpoint** is everything needed to restart a Trial exactly as it stood after
   step *k*: each App's State and RNG state, the workspace, the host counters, the
   Environment clock, and the Agent's context.
-- A **Fork** is a Trial started from another Trial's Checkpoint, by another Agent or, as
+- A **fork** is a Trial started from another Trial's checkpoint, by another Agent or, as
   a **control**, by the original Agent.
-- A **change** is one thing a Fork alters at the fork point other than the Agent (an
-  observation, a message, the next action), registered with `@change("name")`. A Fork
+- A **change** is one thing a fork alters at the fork point other than the Agent (an
+  observation, a message, the next action), registered with `@change("name")`. A fork
   with a change is **diagnostic**: it explains a cause, and is never shipped.
 - The **Inspector** is Plural's investigating agent, an Agent built on Plural with
-  read-only evidence tools over a Job and Forks as experiments.
-- A **Finding** is the Inspector's conclusion about one failed Trial: the critical step,
+  read-only evidence tools over a Job and forks as experiments.
+- A **finding** is the Inspector's conclusion about one failed Trial: the critical step,
   a cause dimension (model, context, tools, instructions, Harness, environment, grader,
-  task, integrity, or one a project adds), the cause, the evidence, the Forks that
+  task, integrity, or one a project adds), the cause, the evidence, the forks that
   tested it, and a status (`confirmed`, `inferred`, `refuted`, `inconclusive`).
 
 In code: `Check` (each compiles to a `MetricSpec`), `Checkpoint`, `ForkSpec`, and `Finding`. A fix is a new Agent
 revision, never a resource of its own.
+
+### Writing docs
+
+Every page follows `docs/STYLE.md`, and `scripts/lint_docs.py` checks it in CI. In prose,
+capitalize only the primitives (App, Environment, Runtime, Harness, Agent, Task,
+Verifier, Benchmark, Job, Trial) and State and Inspector. Checkpoint, fork, finding,
+metric, score, reward, gate, episode, and check stay lowercase; the class names
+(`Checkpoint`, `Finding`) are code. An integrity problem on a Trial is an **integrity
+flag**, never a finding.
