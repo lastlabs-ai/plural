@@ -208,6 +208,7 @@ class SeatedProvider(FakeProvider):
         self.seat_requests: dict[str, dict[str, Any]] = {}
         self.seat_env: dict[str, dict[str, str]] = {}
         self.seat_user: dict[str, str | None] = {}
+        self.failing: set[str] = set()
 
     async def isolate_seats(self, handle: SandboxHandle, seats: Sequence[str]) -> dict[str, str]:
         return {seat: self.seat_users[seat] for seat in seats if seat in self.seat_users}
@@ -223,6 +224,8 @@ class SeatedProvider(FakeProvider):
         self.seat_requests[seat] = payload
         self.seat_env[seat] = dict(request.env)
         self.seat_user[seat] = request.user
+        if seat in self.failing:
+            return ExecResult(exit_code=1, stderr=b"seat crashed", duration_seconds=0)
         number = 1 if seat == "seat_1" else 2
         episode = [
             {"kind": "model.call", "sequence": 1, "event_id": "e1", "turn": 1, "messages": []},
@@ -525,6 +528,43 @@ async def test_each_seat_runs_its_own_harness_apart_and_is_scored_alone(tmp_path
 
     rows = {row.agent_name: row.mean_score for row in result.aggregates}
     assert rows == {"alice": 1.0, "bob": 0.0}
+
+
+async def test_a_failed_seat_fails_the_trial_and_counts_as_its_agents_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from plural.cli.run_commands import _print_result
+    from plural.common import ErrorCode
+
+    spec = JobSpec(
+        source=TaskJobSource(task=_seated_task(scored_by_seat)), agents=_agents("alice", "bob")
+    )
+    provider = SeatedProvider()
+    provider.failing = {"seat_1"}
+    provider.host_steps = [_seat_step(2, "seat_2", [])]
+    result = await JobRunner(spec, provider=provider, store=JobStore(tmp_path / "j")).run()
+
+    (trial,) = result.trials
+    assert trial.status == "failed"
+    assert trial.error_code is ErrorCode.HARNESS_FAILED
+    assert (trial.error_message or "").startswith("Seat seat_1 (alice) failed: ")
+    assert "seat crashed" in (trial.error_message or "")
+    assert trial.score is None
+    by_seat = {item.seat: item for item in trial.seats}
+    # seat_1 would have won; its Harness failing is alice's failure all the same.
+    assert by_seat["seat_1"].score is None and "seat crashed" in (
+        by_seat["seat_1"].error_message or ""
+    )
+    assert by_seat["seat_2"].score == 0.0 and by_seat["seat_2"].error_message is None
+    assert trial.verifier_results
+    rows = {row.agent_name: row for row in result.aggregates}
+    assert rows["alice"].mean_score == 0.0
+    assert rows["bob"].mean_score == 0.0
+    assert result.status == "failed"
+
+    _print_result(result.job_id, result)
+    err = capsys.readouterr().err
+    assert "seat seat_1 (alice) failed, which counts as alice's failure" in err
 
 
 async def test_a_verifier_scoring_a_seat_the_task_lacks_fails(tmp_path: Path) -> None:

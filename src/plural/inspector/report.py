@@ -190,6 +190,18 @@ class FailuresSection(FrozenModel):
     findings: list[FindingRow] = Field(default_factory=list)
 
 
+class FailedSeat(FrozenModel):
+    """One seat whose Harness failed, in a Trial several Agents shared.
+
+    It counts as its Agent's failure, and fails the Trial.
+    """
+
+    trial_id: str
+    seat: str
+    agent: str
+    error: str
+
+
 class MeasureChange(FrozenModel):
     """One measure compared between two Jobs on one split.
 
@@ -353,6 +365,7 @@ class JobReport(FrozenModel):
         performance: Per Agent: pass and success rates, score, every metric.
         grid: For a run of several models or Harnesses, the grid.
         failures: The breakdown by cause and the Findings, when inspected.
+        failed_seats: Each seat whose Harness failed, with why.
         changes: The paired comparison, on dev and held-out Tasks.
         trust: Whether the Trials are Verified, Task checks, and integrity findings.
         facts: Every number, with the Trials behind it.
@@ -367,6 +380,7 @@ class JobReport(FrozenModel):
     performance: list[PerformanceRow]
     grid: GridSection | None = None
     failures: FailuresSection | None = None
+    failed_seats: list[FailedSeat] = Field(default_factory=list)
     changes: ChangesSection | None = None
     trust: TrustSection
     facts: tuple[Fact, ...]
@@ -476,6 +490,17 @@ def build_report(
         performance=performance,
         grid=grid,
         failures=failures,
+        failed_seats=[
+            FailedSeat(
+                trial_id=trial.receipt.trial_id,
+                seat=seat.seat,
+                agent=seat.agent_name,
+                error=seat.error_message.strip().splitlines()[0][:300],
+            )
+            for trial in job.result.trials
+            for seat in trial.seats
+            if seat.error_message and seat.error_message.strip()
+        ],
         changes=changes,
         trust=trust,
         facts=tuple(facts.items),
@@ -1306,6 +1331,17 @@ def render_markdown(report: JobReport) -> str:
     if grid is not None:
         lines += _grid_lines(grid, v)
     lines += ["## Why it fails", ""]
+    if data["failed_seats"]:
+        lines += [
+            "Seats whose Harness failed, each its Agent's failure:",
+            "",
+            *[
+                f"- Trial {item['trial_id']}, seat {item['seat']} ({item['agent']}): "
+                f"{_escape(item['error'])}"
+                for item in data["failed_seats"]
+            ],
+            "",
+        ]
     failures = data["failures"]
     if failures is None:
         lines += ["Not inspected yet. Next: `plural job inspect " + report.job_id + "`.", ""]
@@ -1492,6 +1528,7 @@ __all__ = [
     "MeasureChange",
     "ChangesSection",
     "Fact",
+    "FailedSeat",
     "FailuresSection",
     "FindingRow",
     "IntegritySection",

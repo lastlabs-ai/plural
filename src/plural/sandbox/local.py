@@ -28,12 +28,37 @@ from plural.sandbox.models import (
 )
 
 
-def resolve_local_command(command: Sequence[str]) -> list[str]:
-    """Rewrite a bare ``python`` argv to this interpreter when needed."""
+def resolve_local_command(
+    command: Sequence[str], *, root: Path | None = None, search: str | None = None
+) -> list[str]:
+    """Rewrite a bare ``python`` argv to this interpreter, the one running Plural.
+
+    A ``python`` inside the sandbox ``root`` that comes first on ``search``,
+    such as a Harness's own virtual environment, is kept. Any other ``python``
+    on the machine's PATH may not have Plural, so the App host, the seats'
+    setup, and every probe run with this one, as ``plural run`` does.
+
+    Returns:
+        The argv to run.
+    """
     resolved = [str(item) for item in command]
-    if resolved and resolved[0] == "python" and shutil.which("python") is None:
+    if not resolved or resolved[0] != "python":
+        return resolved
+    found = shutil.which("python", path=search)
+    if found is None or root is None or not Path(found).resolve().is_relative_to(root):
         resolved[0] = sys.executable
     return resolved
+
+
+_RUNTIME_FOLDERS = ("HOME", "TMPDIR")
+"""Variables that may name a Runtime folder, which the local Runtime keeps under its root."""
+
+
+def _local_path(root: Path, value: str) -> str:
+    """``value`` under ``root`` when it is a Runtime path in ``/workspace``, else unchanged."""
+    if value == "/workspace" or value.startswith("/workspace/"):
+        return str(root / value.removeprefix("/"))
+    return value
 
 
 class LocalProvider(SandboxProvider):
@@ -136,12 +161,13 @@ class LocalProvider(SandboxProvider):
         if "PATH" in env:
             # A Runtime path on PATH, such as a Harness's installed tools, lives under root.
             env["PATH"] = os.pathsep.join(
-                str(root / entry.removeprefix("/"))
-                if entry == "/workspace" or entry.startswith("/workspace/")
-                else entry
-                for entry in env["PATH"].split(os.pathsep)
+                _local_path(root, entry) for entry in env["PATH"].split(os.pathsep)
             )
-        command = resolve_local_command(request.command)
+        for name in _RUNTIME_FOLDERS:
+            # A seat's HOME and TMPDIR are its own folder, a Runtime path like its cwd.
+            if name in env:
+                env[name] = _local_path(root, env[name])
+        command = resolve_local_command(request.command, root=root, search=env.get("PATH"))
         if request.user and request.user not in {"root", ""}:
             command = ["sudo", "-n", "-u", request.user, "--", *command]
         started = time.monotonic()

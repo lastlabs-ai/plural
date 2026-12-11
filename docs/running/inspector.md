@@ -32,7 +32,8 @@ F1 trl_0c4c9d039816ff11b163e147 quote-002: instructions, confirmed, step 5, expl
 ```
 
 The Inspector is an Agent built on Plural that reads a failed Trial's evidence through
-read-only tools. It names the step where the Trial went wrong, and the cause. When the
+read-only tools, including each simulated person's private instructions and replies.
+It names the step where the Trial went wrong, and the cause. When the
 cause is in your Agent, a [fork](forks.md) with the cause removed tests it. Each cause
 is a **finding**, so a Trial that failed for two separate reasons gets two.
 
@@ -197,7 +198,9 @@ A report has four sections:
    share of Tasks where all *k* attempts reached the success threshold. A failed attempt
    counts as a miss. When the Benchmark has `categories`, pass^k is also given for
    each category.
-2. **Why it fails**: the breakdown by cause, and with `--findings`, each finding.
+2. **Why it fails**: the breakdown by cause, and with `--findings`, each finding. In a
+   party, each seat whose Harness failed, with its Agent and the reason. Each counts as
+   its Agent's failure.
 3. **What changed**: with `--compare`, a paired comparison of pass rate and success
    rate on the Tasks both Jobs ran, with dev and held-out Tasks apart. Each has a
    verdict: `better`, `worse`, `within_noise`, or `not_enough_data`.

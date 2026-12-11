@@ -1518,6 +1518,103 @@ def _print_local(payload: dict[str, Any]) -> None:
 
 
 @handled
+def validate_project(
+    probes: bool = typer.Option(
+        True,
+        "--probes/--no-probes",
+        help="Run every valid Task's reference and probe Agents. --no-probes checks the "
+        "files only.",
+    ),
+    rerun: bool = typer.Option(
+        False, "--rerun", help="Run the probes again, even for unchanged Tasks."
+    ),
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Check every Environment, Verifier, Harness, Task, Agent and Benchmark in the project.
+
+    Each resource is loaded with everything it depends on, as `plural <kind>
+    validate` loads one, and every problem is listed rather than only the first.
+    Then each valid Task runs its reference policy, which must pass, and the
+    do-nothing and echo probes, which must fail. A Task's probes are kept until
+    the Task changes. Problems exit 1.
+    """
+    from plural.project.checks import check_report, refused_task_files
+
+    space = workspace()
+    results: list[dict[str, Any]] = []
+    for kind in KINDS:
+        for name in space.project.names(kind):
+            ref = ResourceRef(kind.name, name)
+            try:
+                resource = space.load(ref)
+                problems = (
+                    [
+                        "files over the model gateway's caps, which it refuses for every "
+                        f"model: {line}"
+                        for line in refused_task_files(space, ref)
+                    ]
+                    if kind is TASK
+                    else []
+                )
+                results.append(
+                    {
+                        "resource": str(ref),
+                        "valid": not problems,
+                        "content_hash": resource.content_hash,
+                        "problems": problems,
+                        "unfinished": space.unfinished([ref]),
+                    }
+                )
+            except ProjectError as exc:
+                results.append(_invalid_payload(space, ref, exc))
+    if not results:
+        raise ProjectError(
+            "This project has no resources yet. Add one with `plural <kind> init NAME`."
+        )
+    ready = [
+        item["resource"].partition("/")[2]
+        for item in results
+        if item["resource"].startswith(f"{TASK.name}/")
+        and item["valid"]
+        and not item.get("unfinished")
+    ]
+
+    def progress(line: str) -> None:
+        if not as_json:
+            typer.echo(muted(line), err=True)
+
+    report = None
+    if probes and ready:
+        report, ran = check_report(space, ready, rerun=rerun, progress=progress)
+        _share_checks(ran)
+    invalid = [item for item in results if not item["valid"]]
+    payload = {
+        "valid": not invalid and not (report is not None and report.problems),
+        "resources": results,
+        "checks": report.model_dump(mode="json") if report is not None else None,
+    }
+
+    def text() -> None:
+        for item in results:
+            mark = _CHECK_MARKS["ok" if item["valid"] else "problem"]
+            typer.echo(f"{mark} {item['resource']}")
+            for problem in item["problems"]:
+                typer.echo(f"    {problem}")
+            for marker in item.get("unfinished") or ():
+                typer.echo(f"    unfinished: {marker}")
+        if report is not None:
+            _print_report(report)
+        if invalid:
+            typer.echo(f"\n{counted(len(invalid), 'resource')} with problems.")
+        elif report is None or not report.problems:
+            typer.echo(f"\n{counted(len(results), 'resource')}, all valid.")
+
+    emit(payload, as_json=as_json, text=text)
+    if not payload["valid"]:
+        raise typer.Exit(1)
+
+
+@handled
 def verifier_check(
     name: str = typer.Argument(help="The Verifier, by name."),
     probes: bool = typer.Option(

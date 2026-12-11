@@ -184,6 +184,8 @@ class GoogleProvider:
             generation["topP"] = request.top_p
         if request.max_tokens is not None:
             generation["maxOutputTokens"] = request.max_tokens
+        if request.seed is not None:
+            generation["seed"] = request.seed
         if request.stop is not None:
             generation["stopSequences"] = (
                 [request.stop] if isinstance(request.stop, str) else list(request.stop)

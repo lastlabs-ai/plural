@@ -39,7 +39,9 @@ plural task validate ticket-1
 ```
 
 `validate` loads the Environment and each [Verifier](verifiers.md). It reports every
-problem, such as a `PLURAL-TODO` that `init` left.
+problem, such as a `PLURAL-TODO` that `init` left. `plural validate` checks the whole
+project at once: every Environment, Verifier, Harness, Task, Agent, and Benchmark,
+then each valid Task's probes. Add `--no-probes` to check the files only.
 
 ## What goes in a Task
 

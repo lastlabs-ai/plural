@@ -75,6 +75,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
 │ init       Create a project in ./<name>, or register the project you are in.                     │
 │ run        Run one Task or Benchmark with a model or a saved Agent. Every run is a new Job.      │
+│ validate   Check every Environment, Verifier, Harness, Task, Agent and Benchmark in the project. │
 │ job        List, inspect, rerun, and export Jobs.                                                │
 │ trial      Inspect, rerun, checkpoint, fork, review, and export Trials.                          │
 │ agent      Create, validate, push, pull, and inspect Agents.                                     │
@@ -2760,6 +2761,30 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --follow          Stream progress until it finishes.                                             │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural validate`
+
+```text
+
+ Usage: plural validate [OPTIONS]
+
+ Check every Environment, Verifier, Harness, Task, Agent and Benchmark in the project.
+
+ Each resource is loaded with everything it depends on, as `plural <kind>
+ validate` loads one, and every problem is listed rather than only the first.
+ Then each valid Task runs its reference policy, which must pass, and the
+ do-nothing and echo probes, which must fail. A Task's probes are kept until
+ the Task changes. Problems exit 1.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --probes    --no-probes      Run every valid Task's reference and probe Agents. --no-probes      │
+│                              checks the files only.                                              │
+│                              [default: probes]                                                   │
+│ --rerun                      Run the probes again, even for unchanged Tasks.                     │
+│ --json                       Print machine-readable JSON.                                        │
+│ --help                       Show this message and exit.                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

@@ -540,6 +540,8 @@ def _final_body(
     return {
         "status": result.status,
         "result": report,
+        # A party whose seat failed was still graded; the other seats keep their scores.
+        **({"verifier_results": verifier_results} if verifier_results else {}),
         "error_code": result.error_code,
         "error_message": result.error_message,
     }

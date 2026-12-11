@@ -145,3 +145,13 @@ def test_clock_labels() -> None:
     assert Clock(unit="day", start=1).label(12) == "Day 12"
     calendar = Clock(unit="hour", start="2026-01-01T09:00:00")
     assert calendar.label(calendar.origin + 2) == "2026-01-01 11:00"
+
+
+def test_a_clock_can_count_weeks() -> None:
+    assert Clock(unit="week", start=1).label(364) == "Week 364"
+    weekly = Clock(unit="week", start="2026-01-05T00:00:00")
+    assert weekly.label(2) == "2026-01-19 00:00"
+    environment = EnvironmentDefinition.model_validate(
+        {"name": "distillery", "clock": {"unit": "week"}}
+    )
+    assert environment.clock is not None and environment.clock.unit == "week"

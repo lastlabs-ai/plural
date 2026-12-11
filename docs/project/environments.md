@@ -185,7 +185,7 @@ due. Give the Environment a `clock`, and its Apps share one simulated time:
 ```yaml
 # part of environments/support-queue/environment.yaml
 clock:
-  unit: day        # second, minute, hour, or day
+  unit: day        # second, minute, hour, day, or week
   start: 1         # a number, or an ISO-8601 time that only labels the clock
 horizon:
   sim_time: 365    # end the episode after a year; max_steps also works
@@ -252,6 +252,13 @@ class Suppliers(App[Orders]):
 Plural seeds each call from the App's random number generator and records it in
 `personas.jsonl`, so a fork or a resumed Trial replays the answer. A `script` lets a
 persona answer without a model.
+
+A persona's instructions are private, like State. They can hold what the Agent must
+discover, such as a supplier's hidden price floor. A Verifier reads them as
+`episode.personas["pinecrest"].instructions`, beside the persona's model and each call,
+and the [Inspector](../running/inspector.md) reads them as evidence. They never reach
+the Agent, its Harness, a published trace, or a chat export. The Environment's model
+cost is `episode.usage.environment_cost_usd`.
 
 Return the persona's words as an ordinary observation, with no name, role, or model
 details. The Agent must not be able to tell that it talks to a simulation. A reply

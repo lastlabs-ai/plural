@@ -715,6 +715,30 @@ class TrialEvidence:
                 running.setdefault(name, []).append({"step": item.get("step"), "value": value})
         return {"final": dict(self.result.metrics), "running": running}
 
+    def personas(self) -> dict[str, Any]:
+        """Each persona's instructions and calls, from the App host's private record.
+
+        Returns:
+            Persona name to its model, instructions, and each call's step, input,
+            output, and mode.
+        """
+        from plural.sim import PERSONAS_FILE, episode_personas
+
+        return {
+            name: {
+                **item.model_dump(mode="json", exclude={"calls"}),
+                "calls": [
+                    {
+                        **call,
+                        "input": clip(str(call.get("input") or ""), 1200),
+                        "output": clip(str(call.get("output") or ""), 1200),
+                    }
+                    for call in item.calls
+                ],
+            }
+            for name, item in episode_personas(list(_jsonl(self.artifacts / PERSONAS_FILE))).items()
+        }
+
     def verifier_output(self) -> list[dict[str, Any]]:
         """What each Verifier decided, and why.
 

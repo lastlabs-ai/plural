@@ -52,19 +52,20 @@ def _project(tmp_path: Path, traps: tuple[str, ...]) -> Path:
     return project
 
 
-def _check(project: Path, *command: str) -> tuple[int, dict[str, Any]]:
+def _check(project: Path, *command: str, signed_in: bool = True) -> tuple[int, dict[str, Any]]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("PLURAL_")}
     env["PLURAL_CONFIG_HOME"] = str(project.parent / "config")
     with judge_gateway() as gateway:
         run = subprocess.run(
             [str(CLI), *(command or ("benchmark", "validate", "quoting")), "--json"],
             cwd=project,
-            env={**env, **gateway},
+            env={**env, **(gateway if signed_in else {})},
             text=True,
             capture_output=True,
             check=False,
         )
     assert run.stdout, run.stderr
+    assert "Traceback" not in run.stderr, run.stderr
     payload = json.loads(run.stdout)
     return run.returncode, payload["checks"]
 
@@ -113,6 +114,35 @@ def test_a_second_check_reuses_the_saved_results(tmp_path: Path) -> None:
     assert [path.stat().st_mtime_ns for path in saved] == stamps
 
 
+def test_a_judged_task_is_skipped_with_how_to_sign_in_when_signed_out(tmp_path: Path) -> None:
+    project = _project(tmp_path, ())
+    code, result = _check(project, signed_in=False)
+
+    assert (code, result["problems"]) == (0, 0)
+    (line,) = [line for line in result["sections"][0]["lines"] if "not checked" in line["text"]]
+    assert line["mark"] == "warning"
+    assert "model judge" in line["text"] and "plural auth login" in line["text"]
+    assert sorted(line["tasks"]) == sorted(SUBSET)
+    # Nothing is saved, so signing in runs the probes.
+    assert not list((project / ".plural/checks").glob("*.json"))
+    code, result = _check(project)
+    assert (code, result["problems"]) == (0, 0)
+    assert len(list((project / ".plural/checks").glob("*.json"))) == len(SUBSET)
+
+
+def test_a_stale_probe_lock_is_cleared_instead_of_a_traceback(tmp_path: Path) -> None:
+    project = _project(tmp_path, ())
+    first = _check(project)
+    locks = sorted((project / ".plural/checks/jobs").glob("*/lock.json"))
+    assert locks
+    for lock in locks:
+        payload = json.loads(lock.read_text())
+        payload["spec_hash"] = "sha256:" + "0" * 64
+        lock.write_text(json.dumps(payload))
+
+    assert _check(project, "benchmark", "validate", "quoting", "--rerun") == first
+
+
 def test_task_validate_checks_one_task_and_files_only_skips_the_probes(tmp_path: Path) -> None:
     project = _project(tmp_path, ("broken-check",))
     code, result = _check(project, "task", "validate", "quote-024")
@@ -145,3 +175,30 @@ def test_validate_finds_git_history_in_the_image(tmp_path: Path) -> None:
     lines = [line for line in _problems(result) if "quote-013" in line["tasks"]]
     assert any("history the Agent can read" in line["text"] for line in lines)
     assert not any("answer key" in line["text"] for line in lines)
+
+
+def test_a_rejected_key_stops_the_probes_with_how_to_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from plural import Job
+    from plural.cli.main import app
+    from plural.common import ErrorCode
+    from plural.execution.engine.errors import ExecutionFailure
+
+    def rejected(self: Job, **_: Any) -> Any:
+        raise ExecutionFailure(
+            ErrorCode.AUTHENTICATION,
+            "The Plural gateway rejected PLURAL_API_KEY. Next: plural auth login",
+        )
+
+    monkeypatch.setattr(Job, "run", rejected)
+    monkeypatch.setenv("PLURAL_API_KEY", "rejected")
+    monkeypatch.chdir(_project(tmp_path, ()))
+    result = CliRunner().invoke(app, ["benchmark", "validate", "quoting"])
+
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "The probes could not run" in result.output
+    assert "plural auth login" in result.output

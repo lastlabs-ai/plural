@@ -34,7 +34,16 @@ def _hidden(group: TyperGroup) -> set[str]:
 
 def test_top_level_commands_are_the_documented_set() -> None:
     root = _root()
-    assert _visible(root) == {"init", "run", "job", "trial", *RESOURCE_GROUPS, "model", "auth"}
+    assert _visible(root) == {
+        "init",
+        "run",
+        "validate",
+        "job",
+        "trial",
+        *RESOURCE_GROUPS,
+        "model",
+        "auth",
+    }
     assert _hidden(root) == {
         "project",
         "secret",
@@ -57,7 +66,7 @@ def test_help_all_also_lists_project_secret_and_runtime() -> None:
         text = re.sub(r"\x1b\[[0-9;]*m", "", runner.invoke(app, args).stdout)
         return {line.strip("│ ").split(" ")[0] for line in text.splitlines()}
 
-    core = {"init", "run", "job", "trial", *RESOURCE_GROUPS, "model", "auth"}
+    core = {"init", "run", "validate", "job", "trial", *RESOURCE_GROUPS, "model", "auth"}
     more = {"project", "secret", "runtime"}
     assert core <= listed(["--help"])
     assert not more & listed(["--help"])

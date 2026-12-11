@@ -13,9 +13,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/llms.txt` lists every docs page in the [llms.txt](https://llmstxt.org) format, and `docs/llms-full.txt` holds all of them as one plain-text file. `scripts/generate_llms.py` writes both, and CI checks they are current.
 - `docs/STYLE.md`, the docs style guide, and `scripts/lint_docs.py`, which checks every nav page against it: sentence length, banned words, American spelling, and one word for one thing. CI fails on any error. The generated API and field references are reported but never fail it.
 - `scripts/check_doc_examples.py` tests every example in the docs against the wheel that will be released: YAML is loaded and validated, Python runs, and every `plural` command is parsed, with validation and dry runs executed. Walkthrough pages, such as the Quickstart, run their shell blocks as written.
+- `plural validate` checks the whole project in one command: every Environment, Verifier, Harness, Task, Agent and Benchmark, listing each one's problems, then runs each valid Task's reference and probe Agents. `--no-probes` checks the files only.
+- A clock can count in weeks: `clock: {unit: week}`.
+- `episode.usage.environment_cost_usd` gives a Verifier what the Environment's personas cost in model calls, apart from the Agent's `cost_usd`. It is `None` when no persona called a model.
+- `episode.personas` gives a Verifier each persona's model, private instructions and calls. The Inspector reads them through its `personas` tool.
+- `plural.apps.RESERVED_ACTION_NAMES` lists every name an `@action` can't take: the App hooks and methods, such as `observe`, `turn` and `step_info`.
+- `plural job report` lists, under *Why it fails*, each seat whose Harness failed, with its Agent and the reason.
 
 ### Changed
 
+- An `@action` named after an App hook or method, such as `observe`, `turn` or `step_info`, is refused when the App class is defined. It used to be accepted, replaced the seat's view, and showed the model the hook's docstring as the tool's description.
+- The App host enforces `@action(timeout_seconds=...)` for every Harness, 30 seconds by default. An action that runs past it is stopped, the Agent gets an error saying so, and a Python App with `snapshot` and `restore` is put back as it was. **An action that needs longer than 30 seconds must now declare a longer `timeout_seconds`.** Only the native Harness used to stop waiting, and the action kept running.
+- `environment.wait_for_turn()` gives up after 600 seconds and raises `TimeoutError`, naming the seats the episode waits for. Pass `timeout_seconds` to change it, or `None` to wait until the Harness's own limit.
+- A seat whose Harness fails fails its Trial, with error code `HARNESS_FAILED` and a message naming each failed seat and why. The failed seat has no score, so it counts as its Agent's failure; the other seats keep theirs. A Trial with a timed-out seat used to read as succeeded. `plural run` prints each seat, and warns about each failed one.
+- On the local Runtime, each seat's `HOME` and `TMPDIR` are mapped into the run's sandbox folder like the seat folders, so a party runs end to end on your machine.
+- The local Runtime runs the App host and Plural's own commands with the Python that runs `plural`, so `plural run` and the do-nothing and echo probes of `plural benchmark validate` use the same interpreter even when another `python` comes first on `PATH`.
+- A persona's instructions are recorded in `personas.jsonl`, which the hosted project files as State, never as the Agent's output. They never reach the Agent, its Harness, a published trace or a chat export.
+- `plural benchmark validate`, `plural task validate` and `plural validate` no longer print a traceback when a Task's Verifier is a model judge. Signed out, those Tasks' probes are skipped with a warning that says to run `plural auth login`, and nothing is saved, so the next validate runs them. A key the gateway rejects stops the probes with the gateway's reason and the same advice. A probe Job folder that an earlier run left with another plan, such as one that crashed or ran while Docker was stopped, is cleared and the probe runs again, instead of failing with `lock_incompatible`.
+- The Google adapter sends `seed` to Gemini. Anthropic and Bedrock have no seed, and the providers reference now says which hosts take `seed` and `response_format`.
 - Every page in the docs nav is rewritten to the style guide: shorter sentences, one term for one thing, and examples that run. Integrity findings are now called integrity flags in the docs.
 - `plural run --help` says that a run in a bound project you're signed in to is recorded by default. It said the run stayed local unless you passed `--record`.
 - `plural verifier try` and `apply` print "totaling", in American spelling like the rest of the CLI.

@@ -1681,8 +1681,17 @@ SHA-256 hash.
 
 When an action raises `ValueError`, the Agent sees `Error: ` and the message, and the
 episode continues. Any other exception is a bug in the App, and the Trial fails. The
-option `read_only=True` says the action never changes the App's State, and
-`timeout_seconds` limits one call (default 30).
+option `read_only=True` says the action never changes the App's State.
+
+`timeout_seconds` limits one call, 30 seconds by default. The App host enforces it for
+every Harness. An action that runs past it is stopped, the Agent sees an error that says
+so, and the episode continues. A Python App with `snapshot` and `restore` is put back as
+it was before the action. An action that needs longer, such as one that waits on a slow
+service, declares it: `@action(timeout_seconds=120)`.
+
+An action can't take the name of an App hook or method, such as `observe`, `turn`, or
+`step_info`. Plural refuses the App when the class is defined, and
+`plural.apps.RESERVED_ACTION_NAMES` lists every reserved name.
 
 ## Compose Apps into an Environment
 
@@ -1976,7 +1985,7 @@ due. Give the Environment a `clock`, and its Apps share one simulated time:
 ```yaml
 # part of environments/support-queue/environment.yaml
 clock:
-  unit: day        # second, minute, hour, or day
+  unit: day        # second, minute, hour, day, or week
   start: 1         # a number, or an ISO-8601 time that only labels the clock
 horizon:
   sim_time: 365    # end the episode after a year; max_steps also works
@@ -2041,6 +2050,13 @@ class Suppliers(App[Orders]):
 Plural seeds each call from the App's random number generator and records it in
 `personas.jsonl`, so a fork or a resumed Trial replays the answer. A `script` lets a
 persona answer without a model.
+
+A persona's instructions are private, like State. They can hold what the Agent must
+discover, such as a supplier's hidden price floor. A Verifier reads them as
+`episode.personas["pinecrest"].instructions`, beside the persona's model and each call,
+and the [Inspector](https://pluralintel.com/docs/running/inspector) reads them as evidence. They never reach
+the Agent, its Harness, a published trace, or a chat export. The Environment's model
+cost is `episode.usage.environment_cost_usd`.
 
 Return the persona's words as an ordinary observation, with no name, role, or model
 details. The Agent must not be able to tell that it talks to a simulation. A reply
@@ -2978,7 +2994,9 @@ runtime:
 
 Plural installs any missing package when the Runtime starts, and Docker builds them
 into its image once. The `local` provider installs nothing, but names any that your
-Python lacks. With `network: no-network`, build them into the image instead. On a project
+Python lacks. It runs the App host and Plural's own commands with the Python that runs
+`plural`, even when another `python` comes first on your `PATH`. A Python inside the
+sandbox folder that comes first is kept. With `network: no-network`, build them into the image instead. On a project
 Runtime, repeat `--set 'python_packages=duckdb>=1.1'`.
 
 ## Verified
@@ -3125,7 +3143,9 @@ plural task validate ticket-1
 ```
 
 `validate` loads the Environment and each [Verifier](https://pluralintel.com/docs/project/verifiers). It reports every
-problem, such as a `PLURAL-TODO` that `init` left.
+problem, such as a `PLURAL-TODO` that `init` left. `plural validate` checks the whole
+project at once: every Environment, Verifier, Harness, Task, Agent, and Benchmark,
+then each valid Task's probes. Add `--no-probes` to check the files only.
 
 ## What goes in a Task
 
@@ -3511,7 +3531,10 @@ without an error or a limit.
 `run` names a Python function: `check` in `verify.py` by default, or another as
 `verify.py:function`. It reads the finished `Episode` and returns a value for each
 check. The `Episode` holds each App's State, the trajectory, the last observation, the
-artifacts, and the usage.
+artifacts, and the usage. `episode.usage.cost_usd` is the Agent's model cost, and
+`episode.usage.environment_cost_usd` is what the Environment's
+[personas](https://pluralintel.com/docs/project/environments#simulated-people) cost, or `None` when none called a model.
+`episode.personas` holds each persona's private instructions and calls.
 
 ```python
 # verifiers/quote-check/verify.py
@@ -5262,7 +5285,8 @@ A party's `isolation` says what seats can share:
   [what each seat sees](#what-each-seat-sees-and-what-it-cannot).
 - **`shared`** (`Party(..., isolation="shared")`): every seat runs as one user, and can
   read and write the others' files. Use it for a team on the same files, or on
-  `Runtime.local()`, which supports only this mode.
+  `Runtime.local()`, which supports only this mode. On the local Runtime, each seat's
+  folder, `HOME`, and `TMPDIR` are inside the run's sandbox folder, as in a container.
 
 In a `shared` party, nothing enforces each seat's folder, token, and `observe` view, so
 any seat could act for another. The App host still keeps State and secrets from all
@@ -5302,7 +5326,9 @@ class Player(Harness):
 
 `view` also has `your_turn` and `waiting_for`. `environment.turn()` asks without
 waiting, and `environment.seated` says whether the Harness is in a party. A seat never calls
-`environment.reset()`.
+`environment.reset()`. `wait_for_turn()` gives up after 10 minutes and raises
+`TimeoutError`, naming the seats the episode waits for. Pass `timeout_seconds` to wait
+longer, or `None` to wait until the Harness's own time limit.
 
 **A Harness that is not written in Python**
 The run request's `environment` holds a `turn_command`. Run from the Environment
@@ -5351,6 +5377,19 @@ the Task in a Benchmark, or use `Job(..., party=[...])`.
 An Agent's score is the mean of the seats it played. A Trial result's `seats` lists
 each seat's Agent, score, steps, and trace. The hosted project files the Trial
 under the Agent in `seat_1`.
+
+### When a seat fails
+
+A seat whose Harness crashes or runs out of time fails the Trial. Its status is
+`failed`, with error code `HARNESS_FAILED` and a message that names each failed seat
+and why. The failed seat has no score, so it counts as its
+Agent's failure. The other seats keep the scores their Verifiers gave them. The
+Trial has no score of its own, and its gates don't pass.
+
+`plural run` prints each seat's line, with the reason on a failed one, and a warning
+such as `! Trial 3f2a: seat seat_2 (steady-haggler) failed, which counts as
+steady-haggler's failure: harness execution timed out`. `plural job report` lists the
+failed seats under *Why it fails*.
 
 ## Put a party in a Benchmark
 
@@ -6140,7 +6179,8 @@ F1 trl_0c4c9d039816ff11b163e147 quote-002: instructions, confirmed, step 5, expl
 ```
 
 The Inspector is an Agent built on Plural that reads a failed Trial's evidence through
-read-only tools. It names the step where the Trial went wrong, and the cause. When the
+read-only tools, including each simulated person's private instructions and replies.
+It names the step where the Trial went wrong, and the cause. When the
 cause is in your Agent, a [fork](https://pluralintel.com/docs/running/forks) with the cause removed tests it. Each cause
 is a **finding**, so a Trial that failed for two separate reasons gets two.
 
@@ -6304,7 +6344,9 @@ A report has four sections:
    share of Tasks where all *k* attempts reached the success threshold. A failed attempt
    counts as a miss. When the Benchmark has `categories`, pass^k is also given for
    each category.
-2. **Why it fails**: the breakdown by cause, and with `--findings`, each finding.
+2. **Why it fails**: the breakdown by cause, and with `--findings`, each finding. In a
+   party, each seat whose Harness failed, with its Agent and the reason. Each counts as
+   its Agent's failure.
 3. **What changed**: with `--compare`, a paired comparison of pass rate and success
    rate on the Tasks both Jobs ran, with dev and held-out Tasks apart. Each has a
    verdict: `better`, `worse`, `within_noise`, or `not_enough_data`.
@@ -7152,6 +7194,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
 │ init       Create a project in ./<name>, or register the project you are in.                     │
 │ run        Run one Task or Benchmark with a model or a saved Agent. Every run is a new Job.      │
+│ validate   Check every Environment, Verifier, Harness, Task, Agent and Benchmark in the project. │
 │ job        List, inspect, rerun, and export Jobs.                                                │
 │ trial      Inspect, rerun, checkpoint, fork, review, and export Trials.                          │
 │ agent      Create, validate, push, pull, and inspect Agents.                                     │
@@ -9837,6 +9880,30 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --follow          Stream progress until it finishes.                                             │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural validate`
+
+```text
+
+ Usage: plural validate [OPTIONS]
+
+ Check every Environment, Verifier, Harness, Task, Agent and Benchmark in the project.
+
+ Each resource is loaded with everything it depends on, as `plural <kind>
+ validate` loads one, and every problem is listed rather than only the first.
+ Then each valid Task runs its reference policy, which must pass, and the
+ do-nothing and echo probes, which must fail. A Task's probes are kept until
+ the Task changes. Problems exit 1.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --probes    --no-probes      Run every valid Task's reference and probe Agents. --no-probes      │
+│                              checks the files only.                                              │
+│                              [default: probes]                                                   │
+│ --rerun                      Run the probes again, even for unchanged Tasks.                     │
+│ --json                       Print machine-readable JSON.                                        │
+│ --help                       Show this message and exit.                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -16760,7 +16827,7 @@ The workspace snapshot a checkpoint restores.
 Simulated time, for a world that changes on its own.
 
 - **`start`** — `number | string`; optional. Default: `0.0`.
-- **`unit`** — `"second" | "minute" | "hour" | "day"`; optional. Default: `"day"`.
+- **`unit`** — `"second" | "minute" | "hour" | "day" | "week"`; optional. Default: `"day"`.
 - **`pacing`** — `"agent_paced" | "event_driven"`; optional. Default: `"event_driven"`.
 
 ## DeclarativeImage
@@ -17269,6 +17336,18 @@ and gateway calls, whatever the local catalog says. Read
    [Load project resources](https://pluralintel.com/docs/running/jobs#load-project-resources).
 2. Pass the catalog to `Job(..., catalog=...)` or `Workspace(project, catalog=...)`.
 3. Run a small Job to test the connection.
+
+### Request parameters each host takes
+
+`response_format` works with every host. OpenAI-compatible hosts and Gemini take it
+natively. Anthropic and Bedrock get it as a forced tool call whose input is the schema,
+and the reply comes back as JSON content.
+
+`seed` reaches OpenAI, Gemini, and every OpenAI-compatible host, such as Azure and
+Fireworks. A seeded OpenAI request goes over chat completions, because the Responses
+endpoint has no seed. Anthropic and Bedrock have no seed, so Plural doesn't send it,
+and the same request can give different answers. A host that takes a seed still
+doesn't promise the same answer every time.
 
 ## Route after evaluation
 

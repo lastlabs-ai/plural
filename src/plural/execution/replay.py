@@ -28,9 +28,11 @@ from plural.rewards import (
     read_ledger,
     trial_from_artifacts,
 )
+from plural.sim import PERSONAS_FILE, environment_cost, episode_personas
 from plural.verifiers import (
     CodeVerifier,
     Episode,
+    EpisodeUsage,
     EpisodeWorkspace,
     Step,
     StepTask,
@@ -400,6 +402,7 @@ def replay_verifier(
             )
             result_file = artifacts / "result.json"
             outcome = json.loads(result_file.read_text("utf-8")) if result_file.is_file() else {}
+            persona_calls = list(_jsonl(artifacts / PERSONAS_FILE))
             episode = Episode.from_apps(
                 apps,
                 observation=observation if isinstance(observation, dict) else {},
@@ -413,6 +416,8 @@ def replay_verifier(
                         result.metrics or _jsonl(artifacts / METRICS_FILE)
                     ).items()
                 },
+                usage=EpisodeUsage(environment_cost_usd=environment_cost(persona_calls)),
+                personas=episode_personas(persona_calls),
             )
             try:
                 result.output = coerce_verifier_output(fn(episode), verifier)

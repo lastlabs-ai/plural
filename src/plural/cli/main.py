@@ -12,7 +12,7 @@ from plural.cli.external_commands import agent_check, agent_register
 from plural.cli.inspector_commands import agent_revise, job_inspect, job_report, trial_ask
 from plural.cli.models_commands import models_app
 from plural.cli.project_commands import init, project_app
-from plural.cli.resource_commands import resource_app, verifier_check
+from plural.cli.resource_commands import resource_app, validate_project, verifier_check
 from plural.cli.reward_commands import (
     job_export,
     trial_export,
@@ -107,6 +107,7 @@ trial_app.add_typer(review_app, name="review")
 
 app.command("init")(init)
 app.command("run")(run)
+app.command("validate")(validate_project)
 app.add_typer(job_app, name="job")
 app.add_typer(trial_app, name="trial")
 for name in ("agent", "env", "task", "verifier", "harness", "benchmark"):

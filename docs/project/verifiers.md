@@ -107,7 +107,10 @@ without an error or a limit.
 `run` names a Python function: `check` in `verify.py` by default, or another as
 `verify.py:function`. It reads the finished `Episode` and returns a value for each
 check. The `Episode` holds each App's State, the trajectory, the last observation, the
-artifacts, and the usage.
+artifacts, and the usage. `episode.usage.cost_usd` is the Agent's model cost, and
+`episode.usage.environment_cost_usd` is what the Environment's
+[personas](environments.md#simulated-people) cost, or `None` when none called a model.
+`episode.personas` holds each persona's private instructions and calls.
 
 ```python
 # verifiers/quote-check/verify.py

@@ -328,3 +328,23 @@ def test_sdk_and_cli_load_the_same_objects(tmp_path: Path, home: Path) -> None:
     again = Workspace(Project.find(project.root / "tasks")).load(ResourceRef("task", "refund"))
     assert task.content_hash == again.content_hash
     assert [str(item) for item in task.dependencies] == ["environment/queue", "verifier/resolved"]
+
+
+def test_plural_validate_checks_every_resource_in_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    write_project(tmp_path / "desk")
+    monkeypatch.chdir(tmp_path / "desk")
+
+    code, output = invoke("validate", "--no-probes")
+    assert code == 0, output
+    assert "task/refund" in output and "environment/queue" in output
+    assert "all valid" in output
+
+    (tmp_path / "desk/environments/queue/environment.yaml").write_text("name: queue\napps: 3\n")
+    code, output = invoke("validate", "--no-probes")
+    assert code == 1
+    assert "✗ environment/queue" in output
+    # The Task that depends on it is listed with the reason, and the rest still pass.
+    assert "✗ task/refund" in output and "depends on environment 'queue'" in output
+    assert "resources with problems" in output

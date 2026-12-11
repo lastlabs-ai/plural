@@ -447,16 +447,34 @@ class HarnessEnvironment:
         self.truncated = view.truncated
         return view
 
-    def wait_for_turn(self, *, poll_seconds: float = 0.2) -> SeatTurn:
+    def wait_for_turn(
+        self, *, poll_seconds: float = 0.2, timeout_seconds: float | None = 600
+    ) -> SeatTurn:
         """Block until this seat may act or the episode ends.
+
+        Args:
+            poll_seconds: How often to ask the App host.
+            timeout_seconds: How long to wait before giving up, such as when
+                the seat whose turn it is has stopped playing. ``None`` waits
+                until the Environment's ``max_seconds`` ends the episode.
 
         Returns:
             The seat's view at that moment.
+
+        Raises:
+            TimeoutError: When the turn didn't come within ``timeout_seconds``.
         """
+        deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
         while True:
             view = self.turn()
             if view.your_turn or view.done:
                 return view
+            if deadline is not None and time.monotonic() >= deadline:
+                waiting = ", ".join(view.waiting_for) or "another seat"
+                raise TimeoutError(
+                    f"Seat {view.seat or '?'} waited {timeout_seconds:g} s for its turn; "
+                    f"the episode is waiting for {waiting}"
+                )
             time.sleep(poll_seconds)
 
     def _exec(

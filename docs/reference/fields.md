@@ -356,7 +356,7 @@ The workspace snapshot a checkpoint restores.
 Simulated time, for a world that changes on its own.
 
 - **`start`** — `number | string`; optional. Default: `0.0`.
-- **`unit`** — `"second" | "minute" | "hour" | "day"`; optional. Default: `"day"`.
+- **`unit`** — `"second" | "minute" | "hour" | "day" | "week"`; optional. Default: `"day"`.
 - **`pacing`** — `"agent_paced" | "event_driven"`; optional. Default: `"event_driven"`.
 
 ## DeclarativeImage

@@ -38,6 +38,18 @@ and gateway calls, whatever the local catalog says. Read
 2. Pass the catalog to `Job(..., catalog=...)` or `Workspace(project, catalog=...)`.
 3. Run a small Job to test the connection.
 
+### Request parameters each host takes
+
+`response_format` works with every host. OpenAI-compatible hosts and Gemini take it
+natively. Anthropic and Bedrock get it as a forced tool call whose input is the schema,
+and the reply comes back as JSON content.
+
+`seed` reaches OpenAI, Gemini, and every OpenAI-compatible host, such as Azure and
+Fireworks. A seeded OpenAI request goes over chat completions, because the Responses
+endpoint has no seed. Anthropic and Bedrock have no seed, so Plural doesn't send it,
+and the same request can give different answers. A host that takes a seed still
+doesn't promise the same answer every time.
+
 ## Route after evaluation
 
 Set the quality bar for each workflow. Keep the candidates whose Benchmark results

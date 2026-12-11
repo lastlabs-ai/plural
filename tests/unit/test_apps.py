@@ -231,13 +231,56 @@ def test_environment_rejects_old_fields() -> None:
 
 
 def test_hooks_cannot_be_actions() -> None:
-    class Broken(App[State]):
-        @action
-        def reset(self, initial_state: dict[str, Any]) -> None:  # type: ignore[override]
-            del initial_state
-
     with pytest.raises(TypeError, match="App hook"):
-        Broken().actions()
+
+        class Broken(App[State]):
+            @action
+            def reset(self, initial_state: dict[str, Any]) -> None:  # type: ignore[override]
+                del initial_state
+
+
+@pytest.mark.parametrize("hook", ["observe", "turn", "step_info"])
+def test_seat_hooks_are_refused_as_actions_when_the_app_is_defined(hook: str) -> None:
+    def method(self: Any, seat: str = "") -> str:
+        """Look around."""
+        return "action ran"
+
+    method.__name__ = hook
+    with pytest.raises(TypeError, match=f"'{hook}' is an App hook"):
+        type("Shadow", (App,), {hook: action(method)})
+    with pytest.raises(TypeError, match=f"'{hook}' is an App hook"):
+
+        class Renamed(App[State]):
+            @action(name=hook)
+            def look(self) -> str:
+                """Look around."""
+                return "action ran"
+
+
+def test_reserved_action_names_cover_every_public_app_method() -> None:
+    from plural.apps import RESERVED_ACTION_NAMES
+
+    public = {name for name in vars(App) if not name.startswith("_")}
+    attributes = {
+        "name",
+        "description",
+        "kind",
+        "state_type",
+        "secrets",
+        "credentials",
+        "control",
+        "snapshot_on_step",
+        "restorable",
+        "task_info",
+        "seats",
+        "seat",
+        "seed",
+        "mcp",
+        "openapi",
+        "replay",
+    }
+    assert public - attributes <= RESERVED_ACTION_NAMES
+    assert {"observe", "turn", "step_info"} <= RESERVED_ACTION_NAMES
 
 
 def test_app_settings_must_be_keywords() -> None:

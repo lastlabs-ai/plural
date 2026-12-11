@@ -293,6 +293,14 @@ class InspectorApp(App[InspectorState]):
         return self._trial().metric_series()
 
     @_tool()
+    def personas(self) -> dict[str, Any]:
+        """The Environment's simulated people: each one's instructions, such as a
+        counterparty's hidden limit, and what it was asked and answered. The Agent never
+        saw the instructions.
+        """
+        return self._trial().personas()
+
+    @_tool()
     def verifier_output(self) -> list[dict[str, Any]]:
         """Each Verifier's decision: score, metrics, feedback, and evidence."""
         return self._trial().verifier_output()

@@ -20,7 +20,7 @@ from plural.apps.definition import (
 )
 
 if TYPE_CHECKING:
-    from plural.apps.base import App
+    from plural.apps.base import RESERVED_ACTION_NAMES, App
     from plural.apps.host import AppHost
     from plural.apps.mcp import MCPApp
     from plural.apps.openapi import OpenAPIApp
@@ -32,6 +32,7 @@ _LAZY = {
     "MCPApp": "plural.apps.mcp",
     "OpenAPIApp": "plural.apps.openapi",
     "ReplayApp": "plural.apps.replay",
+    "RESERVED_ACTION_NAMES": "plural.apps.base",
 }
 
 
@@ -45,6 +46,7 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "RESERVED_ACTION_NAMES",
     "App",
     "AppAction",
     "AppControl",

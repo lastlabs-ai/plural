@@ -37,8 +37,12 @@ MAX_UNKNOWN_NAME = 128
 
 def _local_command(command: list[Any]) -> list[str]:
     resolved = [str(item) for item in command]
-    if resolved and resolved[0] == "python" and shutil.which("python") is None:
-        resolved[0] = sys.executable
+    if resolved and resolved[0] == "python":
+        # Plural's own commands, such as the App host's client, run with this
+        # interpreter, which has Plural; another python on PATH may not.
+        own = len(resolved) > 2 and resolved[1] == "-m" and resolved[2].startswith("plural.")
+        if own or shutil.which("python") is None:
+            resolved[0] = sys.executable
     return resolved
 
 
@@ -63,6 +67,7 @@ STOP_VARIABLE = "PLURAL_STOP_SECONDS"
 DEFAULT_CREDIT_PAUSE_SECONDS = 3600.0
 _CREDIT_POLL_SECONDS = 30.0
 _TURN_POLL_SECONDS = (0.1, 0.25, 0.5, 1.0)
+_ACTION_GRACE_SECONDS = 10.0
 # Waits before each retry of a rate-limited or unavailable gateway. Like credit
 # waits, they do not count against max_seconds.
 _GATEWAY_RETRY_SECONDS = (2.0, 5.0, 15.0)
@@ -1403,7 +1408,11 @@ def _run_action(
     declaration = actions[name]
     arguments = _arguments(call["function"])
     remaining = deadline - time.monotonic()
-    timeout = min(float(declaration.get("timeout_seconds") or 30), remaining)
+    # The App host stops the action at its timeout and answers with the error;
+    # the grace covers the client process, not the action.
+    timeout = min(
+        float(declaration.get("timeout_seconds") or 30) + _ACTION_GRACE_SECONDS, remaining
+    )
     if timeout <= 0:
         raise TimeoutError("environment action deadline expired")
     command = declaration.get("command") or []
