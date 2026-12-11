@@ -130,6 +130,19 @@ def test_a_judged_task_is_skipped_with_how_to_sign_in_when_signed_out(tmp_path: 
     assert len(list((project / ".plural/checks").glob("*.json"))) == len(SUBSET)
 
 
+def test_a_stale_probe_lock_is_cleared_instead_of_a_traceback(tmp_path: Path) -> None:
+    project = _project(tmp_path, ())
+    first = _check(project)
+    locks = sorted((project / ".plural/checks/jobs").glob("*/lock.json"))
+    assert locks
+    for lock in locks:
+        payload = json.loads(lock.read_text())
+        payload["spec_hash"] = "sha256:" + "0" * 64
+        lock.write_text(json.dumps(payload))
+
+    assert _check(project, "benchmark", "validate", "quoting", "--rerun") == first
+
+
 def test_task_validate_checks_one_task_and_files_only_skips_the_probes(tmp_path: Path) -> None:
     project = _project(tmp_path, ("broken-check",))
     code, result = _check(project, "task", "validate", "quote-024")

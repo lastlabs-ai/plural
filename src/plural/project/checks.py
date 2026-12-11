@@ -16,6 +16,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -381,8 +382,6 @@ def run_checks(
         One check per Task, in the plan's order.
     """
     from plural import Agent, Benchmark, Job
-    from plural.common import ErrorCode
-    from plural.execution.engine.errors import ExecutionFailure
     from plural.execution.store import JobStore
     from plural.project.resources import load_harness_directory
     from plural.project.runs import tasks_without_docker
@@ -448,13 +447,7 @@ def run_checks(
                     catalog=workspace.catalog,
                     store=store,
                 )
-                try:
-                    run = job.run()
-                except ExecutionFailure as exc:
-                    if exc.code is not ErrorCode.AUTHENTICATION:
-                        raise
-                    raise ProjectError(f"The probes could not run. {exc}") from None
-                for trial in run.trials:
+                for trial in _run_probe(job, store).trials:
                     name = trial.receipt.task_pin.name
                     found[name] = trial
                     if kind == "noop":
@@ -519,6 +512,36 @@ def run_checks(
         save_check(workspace, check)
         checks.append(check)
     return checks
+
+
+def _run_probe(job: Any, store: Any) -> Any:
+    """Run one probe Job, turning the failures a person can act on into a clear message.
+
+    The probes' store is Plural's own scratch space. A folder an earlier probe
+    run left with another plan, such as one that crashed or ran with Docker
+    stopped, is cleared and the probe run once more.
+
+    Returns:
+        The Job's result.
+
+    Raises:
+        ProjectError: When the gateway rejects the key the probes would use.
+    """
+    from plural.common import ErrorCode
+    from plural.execution.engine.errors import ExecutionFailure
+
+    try:
+        try:
+            return job.run()
+        except ValueError as exc:
+            if str(exc) != ErrorCode.LOCK_INCOMPATIBLE.value:
+                raise
+            shutil.rmtree(store.job_path(job.spec.job_id), ignore_errors=True)
+            return job.run()
+    except ExecutionFailure as exc:
+        if exc.code is not ErrorCode.AUTHENTICATION:
+            raise
+        raise ProjectError(f"The probes could not run. {exc}") from None
 
 
 def saved_checks(workspace: Workspace, tasks: Iterable[str]) -> dict[str, TaskCheck | None]:
