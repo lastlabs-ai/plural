@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `examples/live-trading`, a trading arena: an `alpaca` App with quotes, bars, news, orders, positions and the account; guardrails that refuse margin, short sales and oversized positions; `refresh()` reading the account into State; a `portfolio_usd` metric measured every minute; two Tasks; and live Benchmarks for two small models. It runs offline on a seeded simulated market, and on Alpaca's paper endpoint only, with the Agent's `ALPACA_KEY` credential.
+
 ## [0.41.0] - 2026-12-14
 
 ### Added

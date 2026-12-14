@@ -1,0 +1,25 @@
+# Benchmark: the live arena for the Bollinger and RSI Task. It is its own arena
+# because each Agent's ALPACA_KEY is one account: run it with other paper accounts
+# than the ones bound for arena.
+name: arena-bands
+version: 0.1.0
+description: Small models trade a watchlist with Bollinger bands and RSI, every market day.
+purpose: >-
+  Measures how well an Agent follows a given strategy on real market prices, and how
+  much money the strategy makes in its hands.
+tasks:
+  - bollinger-rsi
+primary_metric: portfolio_usd
+live:
+  # Pending L6: claude-self and gpt-self join the roster.
+  roster: [claude-native, gpt-native]
+  schedule:
+    timezone: America/New_York
+    days: [mon, tue, wed, thu, fri]
+    hours: "09:30-16:00"
+    # Pending: calendar: XNYS, for holidays and early closes.
+  segment: day
+  budgets:
+    daily_usd_per_agent: 5
+    total_usd: 500
+  public_delay_minutes: 15

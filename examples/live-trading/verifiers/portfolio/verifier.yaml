@@ -1,0 +1,21 @@
+# Verifier: the account's value, read from the broker once a minute of real time.
+# Before each point the App host calls the App's refresh(), which reads cash and
+# positions from the broker, so every point comes from Plural's side. The Agent
+# never reports its own value. The Trial's value is the last point.
+# run reads the return over the episode from the App's State at its start and end.
+name: portfolio
+version: 1.0.0
+type: code
+run: verify.py
+measure:
+  python: verify.py:measure
+  every:
+    wall: 1m
+checks:
+  - name: portfolio_usd
+    number: USD
+    over_time: final
+    description: Cash plus the market value of every position, as the broker reports it.
+  - name: return_pct
+    number: "%"
+    description: How much the account's value changed from the episode's start to its end.

@@ -1,0 +1,30 @@
+# Environment: one brokerage account. Each Task picks the broker in its initial
+# state: fake, a seeded market that needs no network or key, or paper, the Agent's
+# own Alpaca paper account.
+name: alpaca
+version: 1.0.0
+description: A brokerage account at Alpaca, simulated or paper, with guardrails on every order.
+overview: >-
+  The Agent researches and trades US stocks through one account. It reads quotes,
+  price bars, and news, and places and cancels orders. The App refuses orders that
+  would buy on margin, sell short, or make one position too large. The account's
+  value is read from the broker, never reported by the Agent.
+readme: README.md
+apps:
+  # The paper broker reads the running Agent's ALPACA_KEY credential, KEY_ID:SECRET.
+  # It reaches only the App host, never the Agent or the model.
+  - python: alpaca.py:Alpaca
+
+# local runs on this machine as a trusted subprocess, so the example runs anywhere.
+# The arena runs on Daytona (provider: daytona), once live runs land.
+runtime:
+  provider: local
+  # TODO(L7): the arena runs on an open network, so Agents can research the market,
+  # with Alpaca's hosts denied to the Agent's user (the App host still reaches them):
+  # network: {mode: open, deny: [paper-api.alpaca.markets, api.alpaca.markets, data.alpaca.markets]}
+
+# One market session. A live run will cut the arena into day segments (L3) and can then
+# drop the time limit (max_seconds: null), which only a live Benchmark allows.
+limits:
+  max_turns: 400
+  max_seconds: 23400
