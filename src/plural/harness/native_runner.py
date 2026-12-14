@@ -394,12 +394,16 @@ def _run(
             if isinstance(item, dict) and item.get("role") != "system"
         ]
         episode.messages.extend([{"role": "system", "content": system}, *history])
-        after = _after_history(resume, reset)
+        after = "\n\n".join(
+            part for part in (str(resume.get("gap") or ""), _after_history(resume, reset)) if part
+        )
         if after:
             episode.messages.append({"role": "user", "content": after})
     else:
         if resume is not None:
             prompt = _resumed_prompt(prompt, resume, reset)
+            if resume.get("gap"):
+                prompt = f"{resume['gap']}\n\n{prompt}"
         episode.messages.extend(
             [
                 {"role": "system", "content": system},

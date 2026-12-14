@@ -116,6 +116,14 @@ class App(Generic[StateT]):
     The default :meth:`restore` loads ``self.state``. An App that keeps facts
     outside ``self.state`` overrides :meth:`restore` or sets this to ``False``,
     and a fork from one of its Trials is refused."""
+    external_state: ClassVar[bool] = False
+    """Whether the App's State lives outside the sandbox, such as a brokerage account.
+
+    Plural never resets or restores such an App. An episode starts by loading the
+    Task's initial state into ``self.state`` as data, without calling
+    :meth:`reset`, then calls :meth:`refresh`; a resumed live segment loads the
+    last State it saw the same way, without :meth:`restore`, then calls
+    :meth:`refresh`. Only a live Benchmark accepts such an App."""
 
     _init_config: dict[str, Any]
     _now: float | None
@@ -263,6 +271,11 @@ class App(Generic[StateT]):
         """
         if self.resolved_control() == "live":
             return False, f"App {self.name!r} is live; its state cannot be put back"
+        if type(self).external_state:
+            return False, (
+                f"App {self.name!r} keeps its State outside the sandbox; it is refreshed, "
+                "never put back"
+            )
         if not type(self).restorable:
             return False, f"App {self.name!r} sets restorable = False"
         if not self.has_snapshot():
@@ -606,6 +619,7 @@ class App(Generic[StateT]):
             has_snapshot=self.has_snapshot(),
             control=self.resolved_control(),
             unrestorable=self.restore_status()[1],
+            external_state=type(self).external_state,
         )
 
 

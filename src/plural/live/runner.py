@@ -1,0 +1,801 @@
+"""The live runner: every roster Agent's Trials, each a loop of segments, until the run stops.
+
+Each roster Agent runs each Task of a live Benchmark as one Trial. The Trial
+runs as a loop of executions, called segments. Each one restores the previous
+segment's run checkpoint (the workspace, App State, and the Agent's context),
+runs until the session closes, the segment's hours are up, or the run asks it
+to pause, then saves its checkpoint and is published like any execution.
+
+The runner asks its control, on each heartbeat, what the run should be doing
+(:class:`~plural.live.schedule.DesiredState`). A paused Agent runs a
+measurement-only segment: the App host measures, and no Harness runs. When the
+market closes, every Agent finishes its segment and the runner either exits,
+so the sandbox can stop overnight (hosted), or waits for the next open (the
+offline driver, whose simulated clock jumps over the night).
+
+The hosted runner and the offline driver share this loop; they differ only in
+their control, their event sink, and where checkpoints are kept.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import io
+import json
+import logging
+import shutil
+import tarfile
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+from plural.apps.workspace import BUNDLE_FILE
+from plural.checkpoints import build_checkpoint
+from plural.common import ErrorCode
+from plural.credentials import CredentialValue, fingerprint, live_required
+from plural.execution.engine.errors import ExecutionFailure
+from plural.execution.engine.job import JobRunner
+from plural.execution.engine.plan import LiveSegment, ResumePoint
+from plural.execution.engine.trial import TrialRunner
+from plural.execution.journal import RUN_FOLDER, RunJournal
+from plural.jobs import JobSpec, ResumeRecord, TrialResult, TrialSpec
+from plural.live.clock import Clock, SystemClock
+from plural.live.schedule import DesiredState, LiveCalendar, gap_message
+from plural.live.volumes import Snapshotter, version_payload
+from plural.tasks import LiveSettings, TaskDefinition
+
+logger = logging.getLogger(__name__)
+
+LANE_FILE = "live.json"
+"""A live Trial's own record, beside its journal: segments so far and when it last paused."""
+BUDGET_EXHAUSTED = "budget_exhausted"
+"""The stop reason of an episode cut short by the Agent's budget key (L4)."""
+
+SegmentKind = Literal["agent", "measure"]
+
+
+class LiveControl(Protocol):
+    """Where the runner learns what to do: the backend (hosted), or a policy (offline)."""
+
+    async def heartbeat(self, report: Mapping[str, Any]) -> DesiredState:
+        """Report each Agent's state; get back the run's desired state."""
+        ...
+
+    async def credentials(self, agent: str) -> dict[str, CredentialValue]:
+        """The values bound to ``agent``'s credentials, for the App host only."""
+        ...
+
+    def environ(self, agent: str, day: date) -> dict[str, str]:
+        """Extra environment for ``agent``'s segment on market day ``day``, such as its budget."""
+        ...
+
+    def spent(self, agent: str, day: date, usd: float) -> None:
+        """Record what one of ``agent``'s segments spent on market day ``day``."""
+        ...
+
+
+class LiveSink(Protocol):
+    """Where live events go: the hosted Job's stream, or a local file."""
+
+    def emit(
+        self,
+        kind: str,
+        payload: dict[str, Any],
+        *,
+        trial_id: str,
+        execution_id: int,
+        ingest_key: str | None = None,
+    ) -> None:
+        """Send one event; without ``ingest_key`` the sink numbers it in its execution."""
+        ...
+
+    def segment_done(self, segment: Segment, trial_dir: Path) -> None:
+        """Called once each segment is recorded."""
+        ...
+
+
+class CheckpointStore(Protocol):
+    """Where each live Trial's latest checkpoint is kept between sandboxes."""
+
+    async def save(self, agent: str, task: str, data: bytes) -> None:
+        """Keep ``agent``'s checkpoint of Task ``task``, replacing the last one."""
+        ...
+
+    async def load(self, agent: str, task: str) -> bytes | None:
+        """The checkpoint last kept, or ``None``."""
+        ...
+
+
+class FolderCheckpoints:
+    """Checkpoints as files in a folder: ``<root>/<agent>/<task>.tar.gz``."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = Path(root)
+
+    def _path(self, agent: str, task: str) -> Path:
+        return self.root / agent / f"{task}.tar.gz"
+
+    async def save(self, agent: str, task: str, data: bytes) -> None:
+        """Write the checkpoint, replacing the last one at once."""
+        path = self._path(agent, task)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(".partial")
+        partial.write_bytes(data)
+        partial.replace(path)
+
+    async def load(self, agent: str, task: str) -> bytes | None:
+        """The checkpoint last written.
+
+        Returns:
+            Its bytes, or ``None``.
+        """
+        path = self._path(agent, task)
+        return path.read_bytes() if path.is_file() else None
+
+
+def pack_checkpoint(trial_dir: Path) -> bytes:
+    """A live Trial's checkpoint as one archive: its journal and its own record.
+
+    Taken while a segment runs, a JSON lines file may end in a line still being
+    written; the archive leaves that line out.
+
+    Returns:
+        A gzipped tar of ``run/`` and ``live.json``.
+    """
+    buffer = io.BytesIO()
+    files = [trial_dir / LANE_FILE, *sorted((trial_dir / RUN_FOLDER).rglob("*"))]
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for path in files:
+            if not path.is_file() or path.is_symlink():
+                continue
+            data = path.read_bytes()
+            if path.suffix == ".jsonl" and data and not data.endswith(b"\n"):
+                data = data[: data.rfind(b"\n") + 1]
+            info = tarfile.TarInfo(path.relative_to(trial_dir).as_posix())
+            info.size = len(data)
+            info.mode = 0o600
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def unpack_checkpoint(data: bytes, trial_dir: Path) -> None:
+    """Put a checkpoint archive back into a Trial's folder, replacing what was there.
+
+    Raises:
+        ValueError: When the archive holds anything but the journal and the record.
+    """
+    trial_dir.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        members = archive.getmembers()
+        for member in members:
+            top = Path(member.name).parts[0] if member.name else ""
+            if (
+                top not in {RUN_FOLDER, LANE_FILE}
+                or member.issym()
+                or member.islnk()
+                or ".." in Path(member.name).parts
+                or Path(member.name).is_absolute()
+            ):
+                raise ValueError(f"checkpoint archive holds {member.name!r}")
+        shutil.rmtree(trial_dir / RUN_FOLDER, ignore_errors=True)
+        archive.extractall(trial_dir, members=members, filter="data")
+
+
+@dataclass
+class Segment:
+    """One finished segment of a live Trial."""
+
+    agent: str
+    task: str
+    trial_id: str
+    execution_id: int
+    kind: SegmentKind
+    opened: datetime
+    closed: datetime
+    ended: str
+    """Why it ended: ``segment_end``, a pause reason, ``stopped``, or ``finished``."""
+    result: TrialResult
+    credentials: dict[str, str] = field(default_factory=dict)
+    """Each credential's fingerprint, never its value."""
+    volume_version: str | None = None
+
+
+@dataclass
+class _Lane:
+    """One live Trial: one roster Agent on one Task."""
+
+    agent: str
+    task: TaskDefinition
+    trial: TrialSpec
+    segments: int = 0
+    next_execution: int = 1
+    paused_at: datetime | None = None
+    paused_reason: str | None = None
+    state: str = "starting"
+    execution_id: int | None = None
+    rest_until: datetime | None = None
+    """An Agent that stopped on its own rests, measured, until this segment's end."""
+    finished: bool = False
+    done: bool = False
+    clean: bool = True
+    """Whether its last segment ended cleanly; a restart after one that didn't says so."""
+    fingerprints: dict[str, str] = field(default_factory=dict)
+    volume_version: str | None = None
+    budget_day: date | None = None
+    """The market day its budget ran out, so it stays paused until the next."""
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "segments": self.segments,
+            "next_execution": self.next_execution,
+            "paused_at": self.paused_at.isoformat() if self.paused_at else None,
+            "paused_reason": self.paused_reason,
+            "finished": self.finished,
+            "clean": self.clean,
+            "fingerprints": self.fingerprints,
+            "volume_version": self.volume_version,
+            "budget_day": self.budget_day.isoformat() if self.budget_day else None,
+        }
+
+    def load(self, data: Mapping[str, Any]) -> None:
+        self.segments = int(data.get("segments") or 0)
+        self.next_execution = max(self.next_execution, int(data.get("next_execution") or 1))
+        paused = data.get("paused_at")
+        self.paused_at = datetime.fromisoformat(paused) if isinstance(paused, str) else None
+        self.paused_reason = data.get("paused_reason")
+        self.finished = bool(data.get("finished"))
+        self.clean = bool(data.get("clean", True))
+        self.fingerprints = dict(data.get("fingerprints") or {})
+        self.volume_version = data.get("volume_version")
+        day = data.get("budget_day")
+        self.budget_day = date.fromisoformat(day) if isinstance(day, str) else None
+
+
+@dataclass
+class LiveResult:
+    """What a live run did while this runner ran it."""
+
+    segments: dict[str, list[Segment]]
+    """Each roster Agent's segments, in order."""
+    events: list[dict[str, Any]] = field(default_factory=list)
+    """The live events emitted, when the sink keeps them."""
+    restarted: bool = False
+    """Whether this runner picked the run up from checkpoints a previous runner left."""
+
+
+class LiveRunner(JobRunner):
+    """Run a live Benchmark's Job as segments, under a control that says what to do.
+
+    Args:
+        spec: A Job of a live Benchmark.
+        control: Says what the run should be doing, and supplies credentials.
+        sink: Where live events go.
+        checkpoints: Where each Trial's checkpoint is kept between runners.
+        clock: The run's clock; a :class:`~plural.live.clock.SimClock` offline.
+        exit_when_closed: Exit once the market closes and every Agent has saved
+            its checkpoint, so a hosted sandbox can stop overnight.
+        heartbeat_seconds: How often, in the run's time, to ask the control.
+        volumes: Each Agent's Volume, by Agent name, started and saved around
+            each of its segments.
+        checkpoint_seconds: How often, in the run's time, to save a running
+            Trial's checkpoint; each segment's end saves one too.
+        **options: As for :class:`~plural.execution.engine.JobRunner`.
+    """
+
+    def __init__(
+        self,
+        spec: JobSpec,
+        *,
+        control: LiveControl,
+        sink: LiveSink,
+        checkpoints: CheckpointStore,
+        clock: Clock | None = None,
+        exit_when_closed: bool = False,
+        heartbeat_seconds: float = 15.0,
+        volumes: Mapping[str, Snapshotter] | None = None,
+        checkpoint_seconds: float = 300.0,
+        **options: Any,
+    ) -> None:
+        super().__init__(spec, **options)
+        self.checkpoint_seconds = checkpoint_seconds
+        self._saved_at: datetime | None = None
+        live = spec.live
+        if live is None:
+            raise ValueError("LiveRunner runs a live Benchmark's Job")
+        self.live: LiveSettings = live
+        self.control = control
+        self.sink = sink
+        self.checkpoints = checkpoints
+        self.clock: Clock = clock or SystemClock()
+        self.exit_when_closed = exit_when_closed
+        self.heartbeat_seconds = heartbeat_seconds
+        self.volumes = dict(volumes or {})
+        self.calendar = LiveCalendar(live.schedule)
+        self.desired = DesiredState(state="paused")
+        self._changed = asyncio.Event()
+        self._lane_event: asyncio.Event | None = None
+        self._segments: dict[str, list[Segment]] = {name: [] for name in live.roster}
+        self._ending: dict[str, LiveSegment] = {}
+        self._budget_reached: set[str] = set()
+        self._bindings_version = -1
+        required = live_required((task.environment for task in spec.tasks), self.live.credentials)
+        self._credential_names = set(required)
+        # No credential reaches the runner's environment, so none can fall through
+        # to a Harness or be read by any Agent's process: values come from the control.
+        self.environ = {
+            key: value for key, value in self.environ.items() if key not in self._credential_names
+        }
+
+    # The run.
+
+    async def run_live(self) -> LiveResult:
+        """Run the live Benchmark until the control stops it, or the market closes.
+
+        Returns:
+            Every segment this runner ran.
+
+        Raises:
+            ExecutionFailure: When an Agent would hand a credential to its Harness.
+        """
+        self._refuse_leaks()
+        self.store.initialize(self.spec, self.plan)
+        lanes = [self._lane_for(trial) for trial in self.plan.trials]
+        restarted = False
+        for lane in lanes:
+            restarted = await self._restore_lane(lane) or restarted
+        self.desired = await self.control.heartbeat(self._report(lanes))
+        workers = [asyncio.create_task(self._run_lane(lane)) for lane in lanes]
+        try:
+            while not all(lane.done for lane in lanes):
+                failed = next((task for task in workers if task.done() and task.exception()), None)
+                if failed is not None:
+                    raise failed.exception() or RuntimeError("a live Trial failed")
+                idle = all(lane.done or lane.state == "closed" for lane in lanes)
+                if idle and self.desired.state == "closed":
+                    if self.exit_when_closed:
+                        break
+                    if self.desired.next_open is not None:
+                        await self.clock.idle_until(self.desired.next_open)
+                    else:
+                        await self._beat()
+                else:
+                    await self._beat()
+                self.desired = await self.control.heartbeat(self._report(lanes))
+                self._notify()
+                await self._save_running(lanes)
+        finally:
+            self.desired = self.desired.model_copy(update={"state": "stopped"})
+            self._notify()
+            for segment in self._ending.values():
+                segment.end.set()
+            done, pending = await asyncio.wait(workers, timeout=300)
+            for task in pending:
+                task.cancel()
+            for task in done:
+                if not task.cancelled() and task.exception() is not None:
+                    logger.warning("live Trial ended with %s", task.exception())
+        return LiveResult(segments=self._segments, restarted=restarted)
+
+    def _lane_for(self, trial: TrialSpec) -> _Lane:
+        task = next(item for item in self.spec.tasks if item.content_hash == trial.task_digest)
+        agent = next(item for item in self.spec.agents if item.agent_id == trial.agent_id)
+        return _Lane(agent=agent.name, task=task, trial=trial)
+
+    def _refuse_leaks(self) -> None:
+        """Refuse an Agent whose own secrets would carry a credential to its Harness.
+
+        Raises:
+            ExecutionFailure: When one does.
+        """
+        for binding in self.spec.agents:
+            shared = sorted(set(binding.agent.secrets) & self._credential_names)
+            if shared:
+                raise ExecutionFailure(
+                    ErrorCode.CONFIGURATION,
+                    f"Agent {binding.name!r} lists {', '.join(shared)} among its secrets, which "
+                    "would hand an App's credential to its Harness. A credential reaches only "
+                    "the App host; remove it from the Agent's secrets.",
+                )
+
+    async def _restore_lane(self, lane: _Lane) -> bool:
+        """Bring back a Trial's checkpoint from the store, as a runner that restarts does.
+
+        Returns:
+            Whether there was one.
+        """
+        data = await self.checkpoints.load(lane.agent, lane.task.task_id)
+        if data is None:
+            return False
+        trial_dir = self.store.trial_path(lane.trial)
+        unpack_checkpoint(data, trial_dir)
+        record = trial_dir / LANE_FILE
+        if record.is_file():
+            lane.load(json.loads(record.read_text(encoding="utf-8")))
+        if not lane.clean:
+            lane.paused_reason = "restarted"
+        return True
+
+    def _report(self, lanes: list[_Lane]) -> dict[str, Any]:
+        return {
+            "agents": {
+                lane.agent: {
+                    "state": lane.state,
+                    "segment": lane.segments,
+                    "execution_id": lane.execution_id,
+                    "reason": lane.paused_reason,
+                    "task": lane.task.task_id,
+                }
+                for lane in lanes
+            },
+            "budget_reached": sorted(self._budget_reached),
+        }
+
+    async def _save_running(self, lanes: list[_Lane]) -> None:
+        """Save each running Trial's checkpoint every ``checkpoint_seconds`` of run time.
+
+        A runner that dies mid-segment is restarted from these, so it loses
+        at most that much of the segment.
+        """
+        now = self.clock.now()
+        if self._saved_at is not None and (
+            (now - self._saved_at).total_seconds() < self.checkpoint_seconds
+        ):
+            return
+        self._saved_at = now
+        for lane in lanes:
+            if lane.state not in ("running", "measuring"):
+                continue
+            trial_dir = self.store.trial_path(lane.trial)
+            try:
+                data = await asyncio.to_thread(pack_checkpoint, trial_dir)
+                await self.checkpoints.save(lane.agent, lane.task.task_id, data)
+            except Exception as exc:  # noqa: BLE001 - the next save tries again
+                logger.warning("live checkpoint for %s not saved: %s", lane.agent, exc)
+
+    async def _beat(self) -> None:
+        """Wait one heartbeat, or less when a Trial changes state."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(
+                self._lane_changed(), timeout=self.clock.real_seconds(self.heartbeat_seconds)
+            )
+
+    async def _lane_changed(self) -> None:
+        self._lane_event = asyncio.Event()
+        await self._lane_event.wait()
+
+    def _notify(self) -> None:
+        self._changed.set()
+        self._changed = asyncio.Event()
+
+    def _lane_moved(self) -> None:
+        if self._lane_event is not None:
+            self._lane_event.set()
+
+    # One Trial.
+
+    async def _run_lane(self, lane: _Lane) -> None:
+        while True:
+            desired = self.desired
+            mine = desired.agent(lane.agent)
+            if desired.state == "stopped" or mine.state == "stopped" or lane.finished:
+                lane.state = "stopped"
+                lane.done = True
+                self._lane_moved()
+                return
+            if desired.state == "closed":
+                if lane.state != "closed":
+                    lane.state = "closed"
+                    lane.paused_at = lane.paused_at or self.clock.now()
+                    lane.paused_reason = desired.reason or "market_closed"
+                    self._lane_moved()
+                await self._changed.wait()
+                continue
+            now = self.clock.now()
+            day = self.calendar.market_day(now)
+            if lane.budget_day is not None and lane.budget_day != day:
+                lane.budget_day = None
+                self._budget_reached.discard(lane.agent)
+            kind: SegmentKind = "agent" if mine.state == "running" else "measure"
+            if lane.budget_day == day or (lane.rest_until is not None and now < lane.rest_until):
+                kind = "measure"
+            reason = mine.reason or ("budget_reached" if lane.budget_day == day else None)
+            await self._segment(lane, kind, desired, reason)
+
+    def _ends(self, lane: _Lane, kind: SegmentKind) -> bool:
+        """Whether the run now wants something else of this Trial than its running segment.
+
+        Returns:
+            True when the segment should end.
+        """
+        desired = self.desired
+        mine = desired.agent(lane.agent)
+        if desired.state in ("closed", "stopped") or mine.state == "stopped":
+            return True
+        wanted: SegmentKind = "agent" if mine.state == "running" else "measure"
+        if lane.budget_day is not None:
+            wanted = "measure"
+        return wanted != kind
+
+    async def _end_when_wanted(self, lane: _Lane, kind: SegmentKind, segment: LiveSegment) -> None:
+        while not segment.end.is_set():
+            if self._ends(lane, kind):
+                segment.end.set()
+                return
+            await self._changed.wait()
+
+    async def _segment(
+        self, lane: _Lane, kind: SegmentKind, desired: DesiredState, reason: str | None
+    ) -> None:
+        opened = self.clock.now()
+        end_at = self.calendar.segment_end(opened, self.live.segment)
+        if desired.session_close is not None:
+            end_at = min(end_at, desired.session_close)
+        if lane.rest_until is not None and kind == "measure" and opened < lane.rest_until:
+            end_at = min(end_at, lane.rest_until)
+        seconds = self.clock.real_seconds((end_at - opened).total_seconds())
+        if seconds <= 0:
+            await self._changed.wait()
+            return
+        gap = ""
+        if (
+            kind == "agent"
+            and lane.segments
+            and lane.paused_at is not None
+            and (opened - lane.paused_at).total_seconds() >= 60
+        ):
+            gap = gap_message(lane.paused_at, opened, lane.paused_reason, self.calendar.zone)
+        segment = LiveSegment(
+            seconds=seconds,
+            measure_only=kind == "measure",
+            gap=gap,
+            speed=self.clock.speed,
+            origin=opened.timestamp(),
+            measure_every_seconds=desired.measure_every_seconds if kind == "measure" else None,
+            grace_seconds=min(60.0, max(1.0, seconds)),
+        )
+        day = self.calendar.market_day(opened)
+        if kind == "agent":
+            await self._bind_credentials(lane)
+        environ = {
+            **self.environ,
+            **(self.control.environ(lane.agent, day) if kind == "agent" else {}),
+        }
+        snapshotter = self.volumes.get(lane.agent) if kind == "agent" else None
+        if snapshotter is not None:
+            started = await asyncio.to_thread(snapshotter.start, lane.volume_version)
+            lane.volume_version = started.version if started is not None else None
+        execution_id = max(lane.next_execution, self.store.next_execution_id(lane.trial))
+        lane.next_execution = execution_id + 1
+        lane.execution_id = execution_id
+        lane.state = "running" if kind == "agent" else "measuring"
+        lane.clean = False
+        self._write_lane(lane)
+        self._status(lane, execution_id, "running" if kind == "agent" else "paused", reason, opened)
+        self._lane_moved()
+        runner = TrialRunner(
+            lane.trial,
+            job_spec=self.spec,
+            provider_for=self._provider_for,
+            store=self.store,
+            environ=environ,
+            resource_resolvers=self.resource_resolvers,
+            project_policy=self.project_policy,
+            credentials=self._agent_credentials(lane.trial),
+            episode_server=self._episode_server,
+            gateway_keys=self.gateway_keys,
+            gateway_usage=self.gateway_usage,
+            model_identity=self._model_identity(lane.trial),
+            resume_from=self._resume_point(lane),
+            stream_records=self.stream_records,
+            live=segment,
+        )
+        self._trials.add(runner)
+        self._ending[lane.agent] = segment
+        watcher = asyncio.create_task(self._end_when_wanted(lane, kind, segment))
+        try:
+            result = await runner.run(0, execution_id)
+        finally:
+            watcher.cancel()
+            self._trials.discard(runner)
+            self._ending.pop(lane.agent, None)
+        closed = self.clock.now()
+        ended = self._why_ended(lane, kind, segment, result)
+        if snapshotter is not None:
+            save = await asyncio.to_thread(
+                snapshotter.end, execution_id=str(execution_id), source="segment_end"
+            )
+            version = getattr(save, "version", None)
+            lane.volume_version = version.version if version is not None else lane.volume_version
+            event = version_payload(save, agent_id=lane.agent, source="segment_end", at=closed)
+            if event is not None:
+                payload, key = event
+                self.sink.emit(
+                    "version",
+                    payload,
+                    trial_id=lane.trial.trial_id,
+                    execution_id=execution_id,
+                    ingest_key=key,
+                )
+        if kind == "agent":
+            self.control.spent(lane.agent, day, float(result.receipt.cost_usd or 0.0))
+            if result.stop_reason == BUDGET_EXHAUSTED:
+                lane.budget_day = day
+                self._budget_reached.add(lane.agent)
+            elif result.stop_reason == "environment_terminated":
+                lane.finished = True
+            elif not segment.ended and closed < end_at and result.status != "failed":
+                # The Agent stopped on its own: measured, it rests until the segment's end.
+                lane.rest_until = end_at
+        if kind == "agent" or lane.paused_at is None:
+            lane.paused_at = closed
+        if ended not in {"segment_end", "finished"}:
+            lane.paused_reason = ended
+        elif kind == "agent":
+            lane.paused_reason = None
+        lane.segments += 1
+        lane.clean = True
+        lane.state = "idle"
+        self._write_lane(lane)
+        record = Segment(
+            agent=lane.agent,
+            task=lane.task.task_id,
+            trial_id=lane.trial.trial_id,
+            execution_id=execution_id,
+            kind=kind,
+            opened=opened,
+            closed=closed,
+            ended=ended,
+            result=result,
+            credentials={item.name: item.fingerprint for item in result.credentials},
+            volume_version=lane.volume_version,
+        )
+        self._segments[lane.agent].append(record)
+        trial_dir = self.store.trial_path(lane.trial)
+        try:
+            await self.checkpoints.save(lane.agent, lane.task.task_id, pack_checkpoint(trial_dir))
+        except Exception as exc:  # noqa: BLE001 - the next segment saves again
+            logger.warning("live checkpoint for %s not saved: %s", lane.agent, exc)
+        self.sink.segment_done(record, trial_dir)
+        if kind == "agent" and ended != "segment_end":
+            self._status(lane, execution_id, "paused", ended, closed)
+        if self.progress is not None:
+            self.progress(lane.trial, result)
+        self._lane_moved()
+
+    def _why_ended(
+        self, lane: _Lane, kind: SegmentKind, segment: LiveSegment, result: TrialResult
+    ) -> str:
+        if result.stop_reason == BUDGET_EXHAUSTED:
+            return "budget_reached"
+        if result.stop_reason == "environment_terminated":
+            return "finished"
+        desired = self.desired
+        if desired.state == "stopped":
+            return "stopped"
+        mine = desired.agent(lane.agent)
+        if segment.end.is_set() and mine.state != ("running" if kind == "agent" else "paused"):
+            return mine.reason or desired.reason or "stopped"
+        if desired.state == "closed":
+            return desired.reason or "market_closed"
+        return "segment_end"
+
+    async def _bind_credentials(self, lane: _Lane) -> None:
+        """Fetch the Agent's credential values for its next segment, and say when one changed.
+
+        A rebinding applies here, at the next segment, and is recorded as a
+        ``status`` event with each changed credential's name and fingerprint.
+        """
+        values = await self.control.credentials(lane.agent)
+        values = {name: value for name, value in values.items() if name in self._credential_names}
+        self.credentials[lane.agent] = values
+        prints = {name: fingerprint(value.value) for name, value in values.items()}
+        changed = {
+            name: value
+            for name, value in prints.items()
+            if lane.fingerprints.get(name) not in (None, value)
+        }
+        lane.fingerprints = prints
+        if changed:
+            detail = ", ".join(
+                f"{name} rebound ({value})" for name, value in sorted(changed.items())
+            )
+            self._status(lane, lane.next_execution, "running", None, self.clock.now(), detail)
+
+    def _status(
+        self,
+        lane: _Lane,
+        execution_id: int,
+        state: str,
+        reason: str | None,
+        at: datetime,
+        detail: str | None = None,
+    ) -> None:
+        self.sink.emit(
+            "status",
+            {
+                "agent_id": lane.agent,
+                "state": state,
+                "reason": reason,
+                "at": at.astimezone(timezone.utc).isoformat(),
+                "detail": detail,
+            },
+            trial_id=lane.trial.trial_id,
+            execution_id=execution_id,
+        )
+
+    def _write_lane(self, lane: _Lane) -> None:
+        trial_dir = self.store.trial_path(lane.trial)
+        trial_dir.mkdir(parents=True, exist_ok=True)
+        (trial_dir / LANE_FILE).write_text(json.dumps(lane.record()), encoding="utf-8")
+
+    def _resume_point(self, lane: _Lane) -> ResumePoint | None:
+        """Where the Trial's next segment starts: its latest run checkpoint, or a fresh start.
+
+        Returns:
+            The resume point, or ``None`` before the first checkpoint.
+        """
+        trial_dir = self.store.trial_path(lane.trial)
+        journal = RunJournal.of(trial_dir)
+        if not journal.exists:
+            return None
+        marker = journal.latest()
+        if marker is None:
+            return None
+        state = journal.state()
+        step = int(marker["step"])
+        agent = next(item for item in self.spec.agents if item.agent_id == lane.trial.agent_id)
+        try:
+            checkpoint = build_checkpoint(
+                journal.root,
+                step,
+                trial_id=lane.trial.trial_id,
+                job_id=lane.trial.job_id,
+                instructions=agent.agent.instructions,
+                seats=tuple(item.seat for item in lane.trial.seats),
+                task_digest=lane.task.content_hash,
+                agent_digest=agent.content_hash,
+            )
+        except ValueError as exc:
+            logger.warning("live Trial %s starts afresh: %s", lane.trial.trial_id, exc)
+            return None
+        record = ResumeRecord(
+            from_execution_id=int(state.get("execution_id") or 0),
+            step=step,
+            sim_time=marker.get("sim_time"),
+            checkpoint_digest=checkpoint.digest,
+            carried_cost_usd=journal.spent_through(step),
+            carried_turns=int(marker.get("turn") or checkpoint.turns),
+            carried_seconds=float(marker.get("t") or checkpoint.elapsed),
+        )
+        bundle: Path | None = None
+        report: dict[str, Any] = {}
+        held = journal.workspace_files()
+        if held is not None and checkpoint.workspace.available:
+            report, data = held
+            bundle = Path(tempfile.mkdtemp(prefix="plural-live-")) / BUNDLE_FILE
+            bundle.write_bytes(data)
+        return ResumePoint(
+            checkpoint=checkpoint,
+            record=record,
+            markers=tuple(item for item in journal.checkpoints() if int(item["step"]) <= step),
+            bundle=bundle,
+            workspace=report,
+        )
+
+
+__all__ = [
+    "LANE_FILE",
+    "CheckpointStore",
+    "FolderCheckpoints",
+    "LiveControl",
+    "LiveResult",
+    "LiveRunner",
+    "LiveSink",
+    "Segment",
+    "pack_checkpoint",
+    "unpack_checkpoint",
+]

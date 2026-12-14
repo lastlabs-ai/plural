@@ -474,6 +474,17 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
                     "snapshot_mib": task.environment.limits.workspace_snapshot_mib,
                     "snapshot_ignore": self._snapshot_ignore(players),
                     **self._restore_inputs(),
+                    **(
+                        {
+                            "live": {
+                                "speed": self.live.speed,
+                                "origin": self.live.origin,
+                                "measure_every_seconds": self.live.measure_every_seconds,
+                            }
+                        }
+                        if self.live is not None
+                        else {}
+                    ),
                 },
                 seats={str(item.seat): str(item.token) for item in players if item.seat},
             )

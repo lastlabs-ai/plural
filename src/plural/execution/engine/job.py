@@ -257,6 +257,14 @@ class JobRunner:
         With ``resume_from``, only those Trials run, each continuing from its
         run checkpoint as a new execution; every other Trial keeps its result.
         """
+        live = self.spec.live
+        if live is not None:
+            raise ExecutionFailure(
+                ErrorCode.CONFIGURATION,
+                "This Job runs a live Benchmark, whose Trials run in segments for as long as "
+                "the run lasts. Start it hosted with `plural run --benchmark NAME`; live runs "
+                "never run as an ordinary Job.",
+            )
         resume_from = dict(resume_from or {})
         self._budget_trials = len(resume_from) or self.plan.trial_count
         self.store.initialize(self.spec, self.plan)
