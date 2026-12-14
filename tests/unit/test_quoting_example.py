@@ -153,7 +153,12 @@ def model() -> Iterator[str]:
         server.shutdown()
 
 
-def _run(project: Path, model: str, tasks: tuple[str, ...] | None) -> dict[str, dict[str, Any]]:
+def _run(
+    project: Path,
+    model: str,
+    tasks: tuple[str, ...] | None,
+    policies: tuple[str, ...] = tuple(AGENTS),
+) -> dict[str, dict[str, Any]]:
     """Run the Benchmark once per policy, and return each Trial's scores by policy and Task."""
     shutil.copytree(EXAMPLE, project, ignore=shutil.ignore_patterns(".plural", "__pycache__"))
     # The grading is under test, not the split, so every Task runs as a dev Task.
@@ -173,8 +178,8 @@ def _run(project: Path, model: str, tasks: tuple[str, ...] | None) -> dict[str, 
     env.update(PLURAL_CONFIG_HOME=str(project.parent / "config"), QUOTING_MODEL_KEY="unused")
     output: dict[str, Any] = {"jobs": {}, "pass_rate": {}, "project": project, "env": env}
     with judge_gateway() as gateway:
-        for policy, name in AGENTS.items():
-            _run_policy(project, model, policy, name, {**env, **gateway}, output)
+        for policy in policies:
+            _run_policy(project, model, policy, AGENTS[policy], {**env, **gateway}, output)
     return output
 
 
@@ -237,10 +242,15 @@ def results(tmp_path_factory: pytest.TempPathFactory, model: str) -> dict[str, d
     return _run(tmp_path_factory.mktemp("quoting") / "quoting", model, SUBSET)
 
 
-@pytest.fixture(scope="module")
-def full_results(tmp_path_factory: pytest.TempPathFactory, model: str) -> dict[str, dict[str, Any]]:
-    """Every Task in the Benchmark."""
-    return _run(tmp_path_factory.mktemp("quoting-full") / "quoting", model, None)
+def _full(
+    tmp_path_factory: pytest.TempPathFactory, model: str, policy: str
+) -> dict[str, dict[str, Any]]:
+    """Every Task in the Benchmark, for one policy.
+
+    Each policy is its own test so that CI can run the two on different shards.
+    """
+    project = tmp_path_factory.mktemp(f"quoting-full-{policy}") / "quoting"
+    return _run(project, model, None, (policy,))
 
 
 def _assert_weaknesses(results: dict[str, dict[str, Any]]) -> int:
@@ -317,8 +327,16 @@ def test_quote_checks_gates_decide_which_trials_pass(
 
 
 @pytest.mark.slow
-def test_the_whole_benchmark_holds(full_results: dict[str, dict[str, Any]]) -> None:
-    trials = full_results["reference"]
+def test_the_whole_benchmark_holds_for_the_reference_policy(
+    tmp_path_factory: pytest.TempPathFactory, model: str
+) -> None:
+    trials = _full(tmp_path_factory, model, "reference")["reference"]
     assert len(trials) == 80
     assert {name: trial["score"] for name, trial in trials.items() if trial["score"] != 1.0} == {}
-    assert _assert_weaknesses(full_results) == 54
+
+
+@pytest.mark.slow
+def test_the_whole_benchmark_holds_for_quote_bot(
+    tmp_path_factory: pytest.TempPathFactory, model: str
+) -> None:
+    assert _assert_weaknesses(_full(tmp_path_factory, model, "weak")) == 54
