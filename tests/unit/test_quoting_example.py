@@ -191,7 +191,12 @@ def _run_policy(
         encoding="utf-8",
     )
     run = subprocess.run(
-        [str(CLI), "run", "-b", "quoting", "-a", name, "--yes", "--json"],
+        # One Trial per CPU: each Trial's App host calls are processes of their own, so
+        # the automatic default oversubscribes a small CI runner several times over.
+        [
+            *(str(CLI), "run", "-b", "quoting", "-a", name, "--yes", "--json"),
+            *("--concurrency", str(os.cpu_count() or 1)),
+        ],
         cwd=project,
         env=env,
         text=True,
