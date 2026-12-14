@@ -383,7 +383,11 @@ class _Runner(TrialRunner):
         self.volume_save = None
         self.root = root
         self.recorded: list[Any] = []
-        self._agent = SimpleNamespace(agent=SimpleNamespace(volume=uses))
+        self._agent = SimpleNamespace(name="careful", agent=SimpleNamespace(volume=uses))
+        self.emit = None
+        self.harness_watch_seconds = 60.0
+        self.harness_source = None
+        self._segment = None
 
     @property
     def agent(self) -> Any:

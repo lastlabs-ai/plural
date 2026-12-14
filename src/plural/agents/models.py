@@ -396,12 +396,18 @@ class Agent(FrozenModel):
         root_path = root if isinstance(root, Path) else Path.cwd()
         if isinstance(self.harness, str):
             from plural.harness.builtins import (
+                SELF_LOOP,
                 get_builtin,
                 model_supported,
                 normalize_kwargs,
             )
 
             spec = get_builtin(self.harness)
+            if self.harness == SELF_LOOP and not self.volume:
+                raise ValueError(
+                    f"Cannot create Agent {self.name!r}.\n"
+                    "harness: self keeps the Agent's own loop in its Volume. Add volume: true."
+                )
             self._check_context(spec.context_strategies, self.harness)
             if not model_supported(self.model, spec.supported_models):
                 allowed = ", ".join(spec.supported_models)

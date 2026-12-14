@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import ConfigDict, Field, ValidationError, model_validator
 
 from plural.common import (
     CONTEXT_STRATEGIES,
@@ -22,8 +22,15 @@ from plural.common import (
 )
 from plural.harness.retrieval import source_digest
 
-BUILTIN_HARNESS_NAMES = ("claude-code", "codex")
+SELF_LOOP = "self"
+"""The self-versioning loop: the Agent's own Harness from its Volume, or Plural's seed."""
+BUILTIN_HARNESS_NAMES = ("claude-code", "codex", SELF_LOOP)
 LEGACY_DECLARED_HARNESS_NAMES = frozenset({*BUILTIN_HARNESS_NAMES, "cursor"})
+
+SELF_LOOP_VERSION = "1.0.0"
+"""The seed loop's version: ``plural.harness.seed.SeedHarness.version``."""
+SELF_LOOP_TOOLS = ("read_file", "write_file", "edit_file", "list_files", "run", "reload_harness")
+"""The seed loop's own tools: ``plural.harness.seed.SeedHarness.tools()``."""
 
 _CODE_CAPABILITIES = frozenset(
     {
@@ -126,7 +133,7 @@ class LoopHarness:
     name: str
     version: str
     description: str
-    loop: Literal["native", "claude-code", "codex"]
+    loop: Literal["native", "claude-code", "codex", "self"]
     options: dict[str, Any]
 
     @property
@@ -220,6 +227,61 @@ class ClaudeCodeOptions(BuiltinHarnessOptions):
     )
 
 
+def _without_cli_options(schema: dict[str, Any]) -> None:
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        for name in ("toolkits", "version", "config"):
+            properties.pop(name, None)
+
+
+class SelfLoopOptions(BuiltinHarnessOptions):
+    """Options for ``harness: self``. The loop itself is the Agent's to change."""
+
+    model_config = ConfigDict(json_schema_extra=_without_cli_options)
+
+    reflection: bool = Field(
+        default=True,
+        description="Write a short journal entry in /memory/journal/ at the end of each segment.",
+    )
+    reflection_turns: int = Field(
+        default=2, ge=1, le=5, description="The most model calls the journal entry may take."
+    )
+    reflection_max_tokens: int = Field(
+        default=600, ge=64, le=4000, description="The most tokens each of those calls may write."
+    )
+    reflection_seconds: float = Field(
+        default=60.0,
+        ge=10.0,
+        le=600.0,
+        description="Seconds kept back from the segment's time for the journal entry.",
+    )
+    check_timeout_seconds: float = Field(
+        default=30.0,
+        ge=5.0,
+        le=120.0,
+        description="How long a new harness.py has to import and instantiate in its check.",
+    )
+    probation_turns: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+        description=(
+            "Model calls a new loop must make without raising before it becomes the last "
+            "good version. One that raises sooner is marked bad."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _own_options(self) -> SelfLoopOptions:
+        if self.toolkits:
+            raise ValueError("harness: self carries no tool kits")
+        if self.config is not None:
+            raise ValueError("harness: self has no CLI config")
+        if self.version not in (None, SELF_LOOP_VERSION):
+            raise ValueError(f"harness: self is version {SELF_LOOP_VERSION}")
+        return self
+
+
 class CodexOptions(BuiltinHarnessOptions):
     """Options for the Codex built-in."""
 
@@ -297,10 +359,36 @@ BUILTIN_HARNESSES: dict[str, BuiltinHarnessSpec] = {
         tools=("apply_patch", "shell", "update_plan", "view_image", "web_search"),
         context_strategies=("none",),
     ),
+    SELF_LOOP: BuiltinHarnessSpec(
+        name=SELF_LOOP,
+        description=(
+            "The Agent's own loop, kept in its Volume at /memory/harness/harness.py, "
+            "starting from Plural's seed loop."
+        ),
+        options_model=SelfLoopOptions,
+        pinned_version=SELF_LOOP_VERSION,
+        supported_models=("*",),
+        capabilities=frozenset(
+            {
+                HarnessCapability.SHELL,
+                HarnessCapability.FILE_READ,
+                HarnessCapability.FILE_EDIT,
+                HarnessCapability.CODE_EXECUTION,
+                HarnessCapability.PERSISTENCE,
+            }
+        ),
+        requirements=(
+            "volume: true on the Agent",
+            "Job(client=...) or Job(api_key=...) for model authentication",
+        ),
+        tools=SELF_LOOP_TOOLS,
+        context_strategies=("window", "summarize", "none"),
+    ),
 }
 _BUILTIN_CLASSES = {
-    "claude-code": "ClaudeCodeHarness",
-    "codex": "CodexHarness",
+    "claude-code": "vendor_harnesses.py:ClaudeCodeHarness",
+    "codex": "vendor_harnesses.py:CodexHarness",
+    SELF_LOOP: "self_loop.py:SelfLoop",
 }
 
 
@@ -418,13 +506,8 @@ def resolve_builtin_package(name: str, kwargs: dict[str, Any] | None = None) -> 
         revision=version,
         description=spec.description,
         implementation="runnable",
-        command=(
-            "python",
-            "-m",
-            "plural.harness.class_runner",
-            f"vendor_harnesses.py:{_BUILTIN_CLASSES[name]}",
-        ),
-        setup=(("python", "install.py", spec.name, version),),
+        command=("python", "-m", "plural.harness.class_runner", _BUILTIN_CLASSES[name]),
+        setup=(("python", "install.py", spec.name, version),) if spec.npm_package else (),
         requirements=spec.requirements,
         capabilities=spec.capabilities,
         supported_models=spec.supported_models,
@@ -460,8 +543,8 @@ def package_tools(package: HarnessPackage) -> tuple[tuple[str, ...], bool]:
     """
     definition = package.definition
     command = " ".join(definition.command)
-    for name, class_name in _BUILTIN_CLASSES.items():
-        if f"vendor_harnesses.py:{class_name}" in command:
+    for name, reference in _BUILTIN_CLASSES.items():
+        if reference in command:
             spec = BUILTIN_HARNESSES[name]
             return spec.tools, spec.supports_resume
     if definition.command[:2] == ("python", "native_runner.py"):
@@ -486,8 +569,8 @@ def package_context_strategies(package: HarnessPackage) -> tuple[ContextStrategy
     """
     definition = package.definition
     command = " ".join(definition.command)
-    for name, class_name in _BUILTIN_CLASSES.items():
-        if f"vendor_harnesses.py:{class_name}" in command:
+    for name, reference in _BUILTIN_CLASSES.items():
+        if reference in command:
             return BUILTIN_HARNESSES[name].context_strategies
     if definition.command[:2] == ("python", "native_runner.py"):
         return NATIVE_CONTEXT_STRATEGIES
@@ -528,6 +611,8 @@ __all__ = [
     "ClaudeCodeOptions",
     "CodexOptions",
     "LEGACY_DECLARED_HARNESS_NAMES",
+    "SELF_LOOP",
+    "SelfLoopOptions",
     "builtin_schema",
     "get_builtin",
     "legacy_declared_harness_error",

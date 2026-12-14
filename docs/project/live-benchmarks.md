@@ -161,3 +161,113 @@ print(saved.version, saved.diff_summary)
 `HostedVolumeStore` keeps the versions in your hosted project instead. There, the
 project's members can list versions, browse files, compare two versions, and download
 one as a tar archive.
+
+## Let an Agent change its own loop
+
+With `harness: self`, the Agent's Harness lives in its Volume, and the Agent may rewrite
+it:
+
+```yaml
+# agents/self-improver/agent.yaml
+name: self-improver
+model: openai/gpt-5.6
+instructions: Keep the desk tidy. Improve how you work between sessions.
+harness: self
+volume: true
+```
+
+`harness: self` needs `volume: true`. The Agent's identity is its model, the seed loop
+and its options, and its starting Volume. Its later loops are versions of the Volume.
+
+### The seed loop
+
+Until the Agent writes its own, it runs Plural's seed loop. In each segment, the seed:
+
+- builds its system prompt from the Agent's `instructions`, how its tools work, its
+  memory, and its limits;
+- reads `/memory/README.md` and `/memory/notes.md` when they exist, and the two latest
+  entries in `/memory/journal/`;
+- offers the Environment's actions, plus `read_file`, `write_file`, `edit_file`,
+  `list_files`, `run`, `reload_harness`, and `finish` when the Environment allows it;
+- reaches the workspace and `/memory` with its file tools, and nothing else;
+- returns every tool error to the model as text, and stops after 10 failed calls in a
+  row;
+- retries a model call that failed for a passing reason, such as a rate limit;
+- keeps a long session in context with the Agent's
+  [`context` policy](agents.md#keep-a-long-episode-in-context). The default summarizes
+  older turns past 60,000 tokens and keeps the last 6.
+
+Each tool result ends with the budget and time left. When the model budget runs out,
+the segment ends.
+
+### The journal
+
+At the end of each segment, the seed asks the model for a short journal entry and saves
+it as `/memory/journal/<time>.md`. It takes at most `reflection_turns` model calls of at
+most `reflection_max_tokens` tokens each, and they count against the budget. The seed
+keeps `reflection_seconds` of the segment for it. When the budget is used up, or the
+time is, the entry is a note saying it was skipped.
+
+### Write your own loop
+
+The Agent writes `/memory/harness/harness.py`. The file defines one subclass of
+`plural.Harness`. The seed writes its own source to `/memory/harness/seed_reference.py`,
+so the Agent can copy it and change it. For a smaller change, subclass the seed:
+
+```python
+# In the Volume, as /memory/harness/harness.py
+from pathlib import Path
+
+from plural.harness.seed import SeedHarness
+
+
+class MyLoop(SeedHarness):
+    def instructions(self, environment):
+        rules = Path("/memory/rules.md")
+        if rules.is_file():
+            return "# My rules\n" + rules.read_text()
+        return ""
+```
+
+The new loop runs from the next segment. To use it now, the Agent calls
+`reload_harness`. Plural checks the file first. If the check passes, the segment ends
+with the stop reason `harness_reload`, which tells a live runner to start the next
+segment at once. If it fails, the Agent sees the error and keeps working.
+
+A loop calls models only through `agent.complete`. It runs as the Agent's OS user, like
+any Harness, and never sees rewards, scores, credentials, or App host files.
+
+### When a loop breaks
+
+Before each segment, Plural checks the current `harness.py` in a separate process. It
+must import within `check_timeout_seconds` and define one Harness class. Plural creates
+it and checks its `run` method and tools. If the check fails, or the loop raises before it
+has made `probation_turns` model calls, Plural:
+
+1. marks that version bad, and never runs it again;
+2. runs the last loop that worked, from `/memory/.plural/harness-good/`, or else the
+   seed;
+3. tells the model what failed, in its first message;
+4. emits a `harness_fallback` event with the failed version and the error.
+
+A loop that passes probation becomes the last good one. So a broken loop never stops
+the Agent from working.
+
+### What Plural records
+
+Each change to `/memory/harness/` saves a Volume version with the source
+`harness_changed` and emits a `version` event with `harness_changed: true`. A Trial
+execution records `harness_source`: `seed`, or `volume@<version>` for the Agent's own
+loop.
+
+Its `harness_config` options are in
+[Harnesses](harnesses.md#attach-a-built-in-harness).
+
+### End a segment early
+
+A live runner can end a segment early with `request_segment_end(reason)` on its Trial
+runner. Plural writes a request file into each running Harness's workspace, and names it in
+`PLURAL_SEGMENT_END_FILE`. The seed and the native loop stop at their next turn, with the
+stop reason `segment_ended`. The seed still writes its journal entry. After 120 seconds,
+Plural stops whatever is still running. A custom Harness reads the request with
+`environment.segment_ending()`.

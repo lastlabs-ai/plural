@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from plural.common import ErrorCode, HarnessProtocol
@@ -30,8 +31,14 @@ from plural.harness.runner import (
     HarnessRunner,
     is_native_runner,
 )
+from plural.harness.segments import (
+    DEFAULT_GRACE_SECONDS,
+    SEGMENT_END_VARIABLE,
+    segment_end_request,
+)
 from plural.sandbox import (
     DownloadedFile,
+    FileUpload,
     SandboxHandle,
     SandboxProvider,
 )
@@ -70,11 +77,14 @@ async def _run_player(
     request = self._run_request(task, player)
     external = player.binding.external
     if external is None:
+        env = _stop_env(task, player.package.definition, player.env)
+        if self._segment is not None:
+            env[SEGMENT_END_VARIABLE] = self._segment.file
         return await HarnessRunner(provider).run(
             handle,
             player.package.definition,
             request,
-            env=_stop_env(task, player.package.definition, player.env),
+            env=env,
             timeout_seconds=_harness_timeout(task, player.package.definition, player.env),
             user=player.user,
             setup=False,
@@ -197,6 +207,65 @@ async def _heartbeat(self: TrialRunner, execution_id: int) -> None:
         )
 
 
+@dataclass
+class _Segment:
+    """The Harnesses running now, so the runner can ask them to end the segment."""
+
+    provider: SandboxProvider
+    handle: SandboxHandle
+    players: list[_Player]
+    file: str
+    """The request's path in each player's workspace, unique to this execution."""
+    enforcer: asyncio.Task[None] | None = field(default=None, repr=False)
+
+
+async def request_segment_end(
+    self: TrialRunner, reason: str, *, grace_seconds: float = DEFAULT_GRACE_SECONDS
+) -> bool:
+    """Ask the running Harness to end its segment, and stop it after ``grace_seconds``.
+
+    A live run's runner calls this when it ends a segment the Environment won't end
+    itself, such as at a scheduled close or an owner's pause. The Harness sees the
+    request through ``PLURAL_SEGMENT_END_FILE``, wraps up, and returns with the stop
+    reason ``segment_ended``. Then the execution finishes as usual: the Volume is
+    saved and the Trial recorded.
+
+    Args:
+        reason: Why the segment ends, such as ``market_closed`` or ``by_owner``.
+        grace_seconds: How long the Harness has before its processes are stopped.
+
+    Returns:
+        True when a Harness was running and was asked; False otherwise.
+    """
+    segment = self._segment
+    if segment is None:
+        return False
+    data = segment_end_request(reason, grace_seconds=grace_seconds)
+    for player in segment.players:
+        await segment.provider.upload_files(
+            segment.handle,
+            (FileUpload(path=segment.file, data=data, mode=0o644),),
+            root=player.workspace,
+        )
+    if segment.enforcer is None:
+        segment.enforcer = asyncio.create_task(_stop_after(self, segment, grace_seconds))
+    return True
+
+
+async def _stop_after(self: TrialRunner, segment: _Segment, grace_seconds: float) -> None:
+    await asyncio.sleep(grace_seconds)
+    if self._segment is segment:
+        logger.warning(
+            "Trial %s: the Harness did not end its segment within %gs; stopping it.",
+            self.spec.trial_id,
+            grace_seconds,
+        )
+        with contextlib.suppress(Exception):
+            await segment.provider.stop_user_processes(
+                segment.handle, [player.user for player in segment.players]
+            )
+
+
 STOP_GRACE_SECONDS = 30.0
 """How long past its own deadline the native runner has to stop before it is killed."""
 
@@ -274,11 +343,19 @@ async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
         attempt.provider,
         attempt.secrets,
     )
-    async with attempt.phase("agent_execution"):
-        outcomes = await asyncio.gather(
-            *(self._run_player(provider, handle, task, player, secrets) for player in players),
-            return_exceptions=True,
-        )
+    self._segment = _Segment(
+        provider, handle, list(players), f".plural/segment-end-{attempt.execution_id}.json"
+    )
+    try:
+        async with attempt.phase("agent_execution"):
+            outcomes = await asyncio.gather(
+                *(self._run_player(provider, handle, task, player, secrets) for player in players),
+                return_exceptions=True,
+            )
+    finally:
+        segment, self._segment = self._segment, None
+        if segment is not None and segment.enforcer is not None:
+            segment.enforcer.cancel()
     failure: BaseException | None = None
     for player, outcome in zip(players, outcomes, strict=True):
         if isinstance(outcome, BaseException):

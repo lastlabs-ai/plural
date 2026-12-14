@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `plural.volumes.version_event` and `emit_version` build the live stream's `version` event from a `VolumeSave`.
 - With a Volume mounted, the native Harness's file tools reach `/memory` beside the workspace. In an Environment with Apps, `read_file`, `write_file` and `list_files` are offered for `/memory` only.
 - A Trial execution whose Agent has a Volume records `volume_in` and `volume_out`.
+- `harness: self`, a built-in loop the Agent keeps in its Volume at `/memory/harness/harness.py` and may rewrite. It needs `volume: true`. Until the Agent writes its own, it runs Plural's seed loop, `plural.harness.seed.SeedHarness`. The seed reads the Agent's notes and latest journal entries, uses file tools on the workspace and `/memory`, keeps a long session in context with the Agent's `context` policy, and writes a short journal entry to `/memory/journal/` at the end of each segment. Read *Live Benchmarks*.
+- The seed's `reload_harness` tool checks a new loop and ends the segment with the new stop reason `harness_reload`.
+- A new loop is checked in a separate process before it runs. One that fails the check, or raises in its first model calls, is marked bad. Plural falls back to the last loop that worked, then the seed, and emits a `harness_fallback` event.
+- Each change to `/memory/harness/` saves a Volume version with the source `harness_changed`. A Trial execution records `harness_source`: `seed` or `volume@<version>`.
+- `TrialRunner.request_segment_end(reason)` asks running Harnesses to stop, through the file named in `PLURAL_SEGMENT_END_FILE`, and stops them after a grace period. The native loop and the seed stop with the new stop reason `segment_ended`. A custom Harness reads the request with `environment.segment_ending()`.
 
 ## [0.41.0] - 2026-12-14
 
