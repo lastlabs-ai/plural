@@ -58,7 +58,7 @@ The arena itself, running every market day, waits on these stages:
 | L5 | `/memory` as a Volume: `memory/playbook.md` becomes each Agent's starting Volume with `volume: true`. |
 | L6 | `claude-self` and `gpt-self`, the same models with `loop: self`, join the roster. |
 | L7 | Credentials bound per run, and the open network (`network: {mode: open, deny: [...]}`), so Agents can research on the web. |
-| L8 | The public page, and `plural publish`. |
+| L8 | The public page, and `plural benchmark publish`. |
 
 Once they land, a run looks like this, with one hosted credential per Agent:
 
@@ -66,7 +66,7 @@ Once they land, a run looks like this, with one hosted credential per Agent:
 plural run --benchmark arena \
   --credential claude-native:ALPACA_KEY=alpaca-1 \
   --credential gpt-native:ALPACA_KEY=alpaca-2
-plural publish arena
+plural benchmark publish arena
 ```
 
 The schedule doesn't take an exchange calendar yet, so market holidays still count as
