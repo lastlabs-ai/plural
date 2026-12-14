@@ -42,7 +42,9 @@ runners: run the *Test durations* workflow (it also runs weekly) and take its
 `test-durations` artifact. `uv run python scripts/update_test_durations.py` does the
 same locally, but a laptop's times balance CI's shards badly. A stale file still runs
 every test; only the shards' balance suffers. A PR that changes only `docs/**`, root
-`*.md` files or `CHANGELOG.md` skips the tests, the examples and the re-score image.
+`*.md` files or `CHANGELOG.md` skips the tests, the examples and the re-score image;
+the docs job then runs the test files that read `docs/`, listed in `ci.yml`. A new test
+that reads `docs/` belongs in that list.
 
 ## Vocabulary
 

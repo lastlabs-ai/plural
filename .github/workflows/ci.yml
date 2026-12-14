@@ -117,6 +117,7 @@ jobs:
         run: uv run python scripts/run_examples.py --shard ${{ matrix.shard }}/3
 
   docs:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,6 +137,18 @@ jobs:
         run: uv run python scripts/lint_docs.py
       - name: llms.txt
         run: uv run python scripts/generate_llms.py --check
+      # The tests that read docs/. A docs-only PR skips the test job, so they run
+      # here instead; otherwise the test job runs them.
+      - name: Tests that read the docs
+        if: needs.changes.outputs.code == 'false'
+        run: >-
+          uv run pytest -n auto -m "not live and not slow"
+          tests/unit/test_documentation.py
+          tests/unit/test_how_plural_works.py
+          tests/unit/test_harness_public.py
+          tests/unit/test_phase4_dx.py
+          tests/unit/test_lint_docs.py
+          tests/unit/test_trace_schema.py
 
   # Every example in the docs, run against the wheel this commit releases, installed
   # into a clean environment with the docs' own dependencies.
