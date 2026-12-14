@@ -252,7 +252,8 @@ The Trial page charts each series. Each point records whether an Agent action or
 Environment made it, and the simulated time from the Environment's
 [clock](environments.md#simulated-time). To sample on a period, give `measure` an
 `every` in clock units or steps. Here, `every: {sim_time: 1}` makes a simulated year 365
-points, however many actions the Agent takes. For a party, `measure` can return a value
+points, however many actions the Agent takes. For real time, write `every: {wall: 15m}`;
+read [Live Benchmarks](live-benchmarks.md#measure-on-a-wall-clock-period). For a party, `measure` can return a value
 for each seat; see [each seat's score](multi-agent.md#score-each-seat).
 
 ## Judge

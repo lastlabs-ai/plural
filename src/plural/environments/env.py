@@ -419,7 +419,8 @@ class Environment:
             if len(exposed) != 1:
                 raise ValueError("step requires an action name")
             name = exposed[0].name
-        envelope = self._host.step(str(name), payload)
+        with self._host.lock:
+            envelope = self._host.step(str(name), payload)
         info = dict(envelope["info"])
         if envelope.get("rewards"):
             info["rewards"] = envelope["rewards"]
@@ -435,7 +436,8 @@ class Environment:
         """Return each App's state, as a Verifier receives it after the episode."""
         if self._host is None:
             return {}
-        return self._host.snapshot()
+        with self._host.lock:
+            return self._host.snapshot()
 
     def close(self) -> None:
         """End the in-process episode and release every App's connections."""

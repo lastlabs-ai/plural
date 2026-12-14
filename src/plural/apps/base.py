@@ -48,6 +48,7 @@ RESERVED_ACTION_NAMES = frozenset(
         "advance",
         "next_event_time",
         "action_duration",
+        "refresh",
         # Methods the App base class provides.
         "actions",
         "definition",
@@ -432,6 +433,16 @@ class App(Generic[StateT]):
         """
         del action, arguments
         return 0.0
+
+    def refresh(self) -> None:
+        """Bring State up to date with the outside world, before a wall-clock measurement.
+
+        The App host calls it just before each measurement a Verifier takes on a
+        wall-clock period (``every: {wall: 15m}``), whether or not the Agent is
+        acting, so the measurement reads current facts, such as a portfolio read
+        from a broker with the Agent's credential. It runs on the App host, never
+        in the Agent's process. The default does nothing.
+        """
 
     def view(self) -> dict[str, Any]:
         """Return an optional render document for the run viewer.

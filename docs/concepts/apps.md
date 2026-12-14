@@ -197,6 +197,35 @@ Draw random numbers from `self.rng`, not `random`. Its seed, `self.seed`,
 depends only on the Task and the attempt, so every Agent on attempt 2 gets the same
 shuffle. Outside a Job, pass `environment.reset(seed=7)`.
 
+## Refresh State from the outside world
+
+Some facts change without the Agent, such as an account's value at a broker. Override
+`refresh()` to read them into State:
+
+```python
+from plural import App, State, action
+
+
+class Account(State):
+    value_usd: float = 0.0
+
+
+class Broker(App[Account]):
+    @action
+    def balance(self) -> float:
+        """Read the account's value."""
+        return self.state.value_usd
+
+    def refresh(self) -> None:
+        self.state.value_usd = 100_000.0
+```
+
+The App host calls `refresh()` on each App that defines it, before each
+measurement on a wall-clock period, such as `every: {wall: 15m}`. It runs whether or not
+the Agent acts, and never in the Agent's process. A `refresh()` that raises is recorded
+as a failed measurement, and that period gets no point. Read
+[Live Benchmarks](../project/live-benchmarks.md#measure-on-a-wall-clock-period).
+
 ## Credentials and secrets
 
 An App never holds the value of a credential. It declares the names it needs, and

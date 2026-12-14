@@ -1786,6 +1786,33 @@ Draw random numbers from `self.rng`, not `random`. Its seed, `self.seed`,
 depends only on the Task and the attempt, so every Agent on attempt 2 gets the same
 shuffle. Outside a Job, pass `environment.reset(seed=7)`.
 
+## Refresh State from the outside world
+
+Some facts change without the Agent, such as an account's value at a broker. Override
+`refresh()` to read them into State:
+
+```python
+from plural import App, State, action
+
+class Account(State):
+    value_usd: float = 0.0
+
+class Broker(App[Account]):
+    @action
+    def balance(self) -> float:
+        """Read the account's value."""
+        return self.state.value_usd
+
+    def refresh(self) -> None:
+        self.state.value_usd = 100_000.0
+```
+
+The App host calls `refresh()` on each App that defines it, before each
+measurement on a wall-clock period, such as `every: {wall: 15m}`. It runs whether or not
+the Agent acts, and never in the Agent's process. A `refresh()` that raises is recorded
+as a failed measurement, and that period gets no point. Read
+[Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks#measure-on-a-wall-clock-period).
+
 ## Credentials and secrets
 
 An App never holds the value of a credential. It declares the names it needs, and
@@ -3671,7 +3698,8 @@ The Trial page charts each series. Each point records whether an Agent action or
 Environment made it, and the simulated time from the Environment's
 [clock](https://pluralintel.com/docs/project/environments#simulated-time). To sample on a period, give `measure` an
 `every` in clock units or steps. Here, `every: {sim_time: 1}` makes a simulated year 365
-points, however many actions the Agent takes. For a party, `measure` can return a value
+points, however many actions the Agent takes. For real time, write `every: {wall: 15m}`;
+read [Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks#measure-on-a-wall-clock-period). For a party, `measure` can return a value
 for each seat; see [each seat's score](https://pluralintel.com/docs/project/multi-agent#score-each-seat).
 
 ## Judge
@@ -5219,6 +5247,100 @@ canary: 3f6b2a9e-1c4d-4e8f-9a7b-5d2c8e1f0a6b
 scoring:
   integrity: exclude_critical
 ```
+
+
+# Live Benchmarks
+
+Source: https://pluralintel.com/docs/project/live-benchmarks
+
+A **live Benchmark** is a [Benchmark](https://pluralintel.com/docs/project/benchmarks) with `live:` settings: a fixed
+roster of Agents, a schedule, and budgets. Its Tasks and Verifiers are the same as
+in any Benchmark.
+
+```yaml
+# part of benchmarks/support-triage/benchmark.yaml
+live:
+  roster: [careful, concise]
+  schedule:
+    timezone: America/New_York
+    days: [mon, tue, wed, thu, fri]
+    hours: "09:30-16:00"
+  segment: day
+  budgets:
+    daily_usd_per_agent: 5
+    total_usd: 500
+  public_delay_minutes: 15
+```
+
+```bash
+plural benchmark validate support-triage
+```
+
+Plural checks the settings and the rules on this page. In this version, nothing acts on
+the schedule, the segments, or the budgets yet.
+
+## The settings
+
+- `roster`: the Agents that run, by name. Each one must be an Agent in the project. Give
+  each name once, without a version.
+- `schedule`: when the Agents run. `timezone` is an IANA time zone. `days` defaults to
+  every day. `hours` is one window, such as `09:30-16:00`, that starts and ends on the
+  same day. Leave out `schedule` for all hours.
+- `segment`: how the run is cut up for storage and recovery: `day`, the default, or
+  `{hours: N}` for up to 24 hours.
+- `budgets`: `daily_usd_per_agent` and `total_usd`, both required, both in USD.
+- `public_delay_minutes`: how far behind the run the public view is. The default is 15.
+
+## What a live Benchmark refuses
+
+Each roster Agent runs every Task once, for as long as the run lasts. So a live
+Benchmark refuses:
+
+- held-out Tasks, under `heldout:`;
+- a track with `attempts` above 1, and `plural run --attempts` above 1;
+- a Task whose Environment has a [party](https://pluralintel.com/docs/project/multi-agent).
+
+## Tasks without a time limit
+
+A Task in a live Benchmark may set `limits.max_seconds` to `null`. Its episode then has
+no time limit. A Task in any other Benchmark, or in a Job of its own, still needs
+`max_seconds`. The default is 600 seconds. `horizon` and `max_turns` are optional for
+every Task, as before.
+
+## Measure on a wall-clock period
+
+A [running metric](https://pluralintel.com/docs/project/verifiers#measure-while-the-episode-runs) can be measured on real
+time. Give the Verifier's `measure` hook `every: {wall: 15m}`, in seconds (`s`),
+minutes (`m`), or hours (`h`):
+
+```python
+# verifiers/ticket-open/verify.py
+from plural.verifiers import Step
+
+def measure(step: Step) -> dict[str, float]:
+    return {"ticket_open": float(step.apps["support_queue"].state.status == "open")}
+```
+
+```yaml
+# verifiers/ticket-open/verifier.yaml
+name: ticket-open
+type: code
+measure:
+  python: verify.py:measure
+  every:
+    wall: 15m
+checks:
+  - name: ticket_open
+    number: tickets
+    over_time: mean
+```
+
+The App host takes the first point when the episode starts, then one each period. It
+measures whether or not the Agent acts. A periodic `measure` has no action to look at,
+so read each App through `step.apps`. Before each point, it calls
+[`refresh()`](https://pluralintel.com/docs/concepts/apps#refresh-state-from-the-outside-world) on each App that
+defines it. Each point records its wall time as `at`, in seconds since the epoch. A
+point comes from the App host only, never from the Agent.
 
 
 # Several Agents in one Task
@@ -16524,6 +16646,10 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [HarnessPolicy](#harnesspolicy)
 - [HarnessTool](#harnesstool)
 - [Horizon](#horizon)
+- [LiveBudgets](#livebudgets)
+- [LiveSchedule](#liveschedule)
+- [LiveSegmentHours](#livesegmenthours)
+- [LiveSettings](#livesettings)
 - [NetworkMode](#networkmode)
 - [Party](#party)
 - [ResourceRequirements](#resourcerequirements)
@@ -16675,6 +16801,7 @@ A semantic version that pins an ordered set of Tasks.
 - **`license`** — `string`; optional. Default: `""`.
 - **`forked_from`** — `string | null`; optional. Default: `null`.
 - **`canary`** — `string | null`; optional. Default: `null`.
+- **`live`** — `LiveSettings | null`; optional. Default: `null`. Run the Benchmark live: a roster of Agents, a schedule, and budgets.
 - **`name`** — `string`; required. Constraints: `{"minLength": 1}`.
 - **`title`** — `string | null`; optional. Default: `null`. Display name in the hosted project. Defaults to name.
 - **`version`** — `string`; required.
@@ -16904,17 +17031,19 @@ Versioned rules that make results on one track comparable.
 
 ## Every
 
-A period: every ``sim_time`` clock units, or every ``steps`` steps.
+A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.
 
 - **`sim_time`** — `number | null`; optional. Default: `null`.
 - **`steps`** — `integer | null`; optional. Default: `null`.
+- **`wall_seconds`** — `number | null`; optional. Default: `null`.
+- **`wall`** — `string`; optional. Constraints: `{"pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$"}`. A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.
 
 ## ExecutionLimits
 
 How long one episode may run.
 
 - **`max_turns`** — `integer | null`; optional. Default: `null`. Turns the Agent may take. Null, the default, means no cap. Set any positive number to stop the run after that many actions.
-- **`max_seconds`** — `number`; optional. Default: `600`. Constraints: `{"exclusiveMinimum": 0}`. Seconds the episode may run. The default is 600, ten minutes.
+- **`max_seconds`** — `number | null`; optional. Default: `600`. Seconds the episode may run. The default is 600, ten minutes. Null means no cap, which only a Task in a live Benchmark may have.
 - **`max_cost_usd`** — `number | null`; optional. Default: `null`. Optional spending cap, in USD. Unset means no cost cap.
 - **`workspace_snapshot_mib`** — `integer`; optional. Default: `512`. Constraints: `{"minimum": 0}`. MiB of the workspace the App host snapshots after each step, so a Trial can be forked from any step. Files past the cap are recorded as skipped. 0 turns snapshots off.
 
@@ -17003,6 +17132,37 @@ When an autonomous episode ends: after ``sim_time`` clock units, or ``max_steps`
 
 - **`sim_time`** — `number | null`; optional. Default: `null`.
 - **`max_steps`** — `integer | null`; optional. Default: `null`.
+
+## LiveBudgets
+
+What a live Benchmark may spend on model calls.
+
+- **`daily_usd_per_agent`** — `number`; required. Constraints: `{"exclusiveMinimum": 0}`. USD each roster Agent may spend on model calls per day.
+- **`total_usd`** — `number`; required. Constraints: `{"exclusiveMinimum": 0}`. USD the whole live run may spend.
+
+## LiveSchedule
+
+The days and hours a live Benchmark's Agents run, in one time zone.
+
+- **`timezone`** — `string`; required. Constraints: `{"minLength": 1}`. An IANA time zone, such as America/New_York.
+- **`days`** — `array of "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"`; optional. Default: `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`. Constraints: `{"minItems": 1}`. The days the Agents run, such as [mon, tue, wed, thu, fri].
+- **`hours`** — `string`; optional. Default: `"00:00-24:00"`. The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.
+
+## LiveSegmentHours
+
+A segment of a fixed number of hours.
+
+- **`hours`** — `number`; required. Constraints: `{"exclusiveMinimum": 0, "maximum": 24}`. Hours in each segment, up to 24.
+
+## LiveSettings
+
+How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.
+
+- **`roster`** — `array of string`; required. Constraints: `{"minItems": 1}`. The Agents that run, by name, such as [claude-native].
+- **`schedule`** — `LiveSchedule | null`; optional. Default: `null`. When the Agents run. Left out, they run at all hours.
+- **`segment`** — `"day" | LiveSegmentHours`; optional. Default: `"day"`. How the run is cut up for storage and recovery: day, or {hours: N}.
+- **`budgets`** — `LiveBudgets`; required. The model-call budgets for the run.
+- **`public_delay_minutes`** — `integer`; optional. Default: `15`. Constraints: `{"minimum": 0}`. Minutes the public view lags behind the run. The owner sees it live.
 
 ## NetworkMode
 
@@ -17142,6 +17302,8 @@ picture, read [Core concepts](https://pluralintel.com/docs/getting-started/conce
   policy applies.
 - **Benchmark:** the exam: a versioned collection of Tasks for comparing Agents. It
   ranks them on the Verifier score or on its `primary_metric`.
+- **Live Benchmark:** a Benchmark with `live:` settings: a fixed roster of Agents, a
+  schedule, and budgets. Read [Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks).
 
 ## Runs and their records
 

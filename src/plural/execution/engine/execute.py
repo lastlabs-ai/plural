@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from plural.common import ErrorCode, HarnessProtocol
 from plural.config import resolve_gateway_url
+from plural.environments.definition import episode_seconds
 from plural.execution.apps import AppHostSession
 from plural.execution.engine.collect import _host_file, _redact_bytes
 from plural.execution.engine.errors import ExecutionFailure, _classify
@@ -95,7 +96,7 @@ async def _run_player(
         user=player.user,
         files=self._resource_files,
         gateway=self._episode_gateway(),
-        timeout_seconds=task.environment.limits.max_seconds,
+        timeout_seconds=episode_seconds(task.environment.limits),
         on_token=lambda token: secrets.__setitem__("PLURAL_EPISODE_TOKEN", token),
     )
     player.run = run
@@ -212,7 +213,9 @@ def _harness_timeout(
     episode and write its files; a Trial it ends that way is still scored.
     """
     limits = task.environment.limits
-    allowed = limits.max_seconds + (STOP_GRACE_SECONDS if is_native_runner(definition) else 0.0)
+    allowed = episode_seconds(limits) + (
+        STOP_GRACE_SECONDS if is_native_runner(definition) else 0.0
+    )
     return allowed + _credit_pause(definition, env)
 
 
@@ -225,7 +228,7 @@ def _stop_env(
     later, so the kill never cuts it off mid-episode.
     """
     del definition
-    stop = max(1.0, task.environment.limits.max_seconds)
+    stop = max(1.0, episode_seconds(task.environment.limits))
     return {**env, STOP_VARIABLE: f"{stop:g}"}
 
 

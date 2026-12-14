@@ -18,7 +18,7 @@ from plural.changes import ForkPoint, apply_change
 from plural.checkpoints import Checkpoint, history_rule, transcript_text
 from plural.common import ErrorCode, HarnessPackage
 from plural.credentials import CredentialUse
-from plural.environments.definition import party_seats
+from plural.environments.definition import episode_seconds, party_seats
 from plural.execution.apps import (
     AppHostSession,
     HostReport,
@@ -136,7 +136,7 @@ def sandbox_lifetime(task: TaskDefinition) -> float:
     """
     runtime = task.environment.runtime
     return (
-        task.environment.limits.max_seconds
+        episode_seconds(task.environment.limits)
         + runtime.timeout_seconds
         + runtime.build_timeout_seconds
         + LIFETIME_MARGIN_SECONDS

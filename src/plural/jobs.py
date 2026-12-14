@@ -707,6 +707,23 @@ class JobSpec(FrozenModel):
             )
         if self.fork is not None:
             self._check_fork(self.fork)
+        if (
+            isinstance(self.source, BenchmarkJobSource)
+            and self.source.benchmark.live is not None
+            and self.attempts > 1
+        ):
+            raise ValueError(
+                f"Benchmark {self.source.benchmark.name!r} is live, so each roster Agent runs "
+                f"each Task once; it cannot take {self.attempts} attempts. Leave out --attempts."
+            )
+        unlimited = [
+            task.task_id for task in self.tasks if task.environment.limits.max_seconds is None
+        ]
+        if unlimited:
+            raise ValueError(
+                f"Task {unlimited[0]!r} has no limits.max_seconds, so its episode would never "
+                "end and this Job would never finish. Set max_seconds to run it as a Job."
+            )
         names = {agent.name for agent in self.agents}
         unknown = sorted(set(self.party) - names)
         if unknown:
