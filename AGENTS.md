@@ -37,8 +37,10 @@ examples.
 
 CI splits the tests into four shards and the examples into three (`--shard i/n`), which
 pytest-split balances by the times in `.test_durations`. After adding or removing many
-tests, or making some much slower, refresh that file with
-`uv run python scripts/update_test_durations.py` and commit it. A stale file still runs
+tests, or making some much slower, refresh that file and commit it. Time it on CI's
+runners: run the *Test durations* workflow (it also runs weekly) and take its
+`test-durations` artifact. `uv run python scripts/update_test_durations.py` does the
+same locally, but a laptop's times balance CI's shards badly. A stale file still runs
 every test; only the shards' balance suffers. A PR that changes only `docs/**`, root
 `*.md` files or `CHANGELOG.md` skips the tests, the examples and the re-score image.
 
