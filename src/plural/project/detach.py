@@ -167,7 +167,7 @@ def sandbox_network(plan: RunPlan, env: Mapping[str, str]) -> tuple[NetworkMode,
     from plural.execution.engine import default_allowlist
 
     runtimes = [task.environment.runtime for task in plan.spec.tasks]
-    if any(runtime.network is NetworkMode.PUBLIC for runtime in runtimes):
+    if any(runtime.network in {NetworkMode.PUBLIC, NetworkMode.OPEN} for runtime in runtimes):
         return NetworkMode.PUBLIC, ()
     declared = [host for runtime in runtimes for host in runtime.allowed_hosts]
     platform = [

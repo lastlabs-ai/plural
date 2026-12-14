@@ -964,6 +964,19 @@ class LiveSettings(FrozenModel):
         ge=0,
         description="Minutes the public view lags behind the run. The owner sees it live.",
     )
+    network: Literal["allowlist"] | None = Field(
+        default=None,
+        description="allowlist requires every Task's Environment to set network: allowlist "
+        "(or no-network). Left out, an open network with a deny list is accepted too.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        # A live Benchmark that leaves network out keeps the identity it had before it.
+        if isinstance(data, dict) and data.get("network") is None:
+            data.pop("network", None)
+        return data
 
     @field_validator("roster")
     @classmethod
@@ -994,16 +1007,21 @@ def _without_unset_live(data: Any) -> Any:
     return data
 
 
+def _network_value(network: Any) -> str | None:
+    return None if network is None else str(getattr(network, "value", network))
+
+
 def _live_problems(
     live: LiveSettings | None,
     heldout: Sequence[str],
     tracks: Sequence[EvaluationTrack],
     tasks: Sequence[tuple[str, ExecutionLimits, bool]],
+    networks: Mapping[str, str | None] | None = None,
 ) -> list[str]:
     """What keeps a Benchmark from running live, or from leaving a time limit out.
 
     ``tasks`` gives each Task's name, its Environment's limits, and whether the
-    Environment has a party.
+    Environment has a party; ``networks`` each Task's Environment network, as written.
 
     Returns:
         One plain sentence per problem.
@@ -1035,6 +1053,18 @@ def _live_problems(
             "A live Benchmark runs one Agent per episode, so it cannot include a Task "
             f"several Agents share: {', '.join(shared)}."
         )
+    if live.network == "allowlist":
+        unlisted = [
+            name
+            for name, network in (networks or {}).items()
+            if network not in {"allowlist", "no-network"}
+        ]
+        if unlisted:
+            problems.append(
+                "This live Benchmark sets network: allowlist, so every Task's Environment "
+                "must set network: allowlist (or no-network). These don't: "
+                f"{', '.join(unlisted)}."
+            )
     return problems
 
 
@@ -1262,6 +1292,7 @@ class BenchmarkDefinition(BenchmarkRelease):
                 (task.task_id, task.environment.limits, task.party is not None)
                 for task in self.tasks
             ],
+            {task.task_id: _network_value(task.environment.runtime.network) for task in self.tasks},
         )
         if problems:
             raise ValueError(f"Cannot create Benchmark {self.name!r}.\n" + "\n".join(problems))
@@ -1412,6 +1443,10 @@ class Benchmark(BenchmarkRelease):
                 )
                 for task in self.tasks
             ],
+            {
+                task.name: _network_value(task._environment_definition().runtime.network)
+                for task in self.tasks
+            },
         )
         if problems:
             raise ValueError(f"Cannot create Benchmark {self.name!r}.\n" + "\n".join(problems))

@@ -127,7 +127,9 @@ Runtime gives.
   `unreported`, counted on its Job.
 
 A Trial is Verified when it is `sandbox`, `os_user`, or `external`, and also
-`plural_gateway` and `attested`. The hosted checks run once the Job finishes. Until
+`plural_gateway` and `attested`. A Trial on an open network with a deny list is
+**Verified (open network)** under a stricter rule, in
+[Verified with an open network](#verified-with-an-open-network). The hosted checks run once the Job finishes. Until
 then, the Trial says "waiting for Plural's checks". A whole Job is scored again in
 one sandbox, each Trial with its own Plural release. Each release comes from PyPI and
 is checked against its digest. A release that can't be installed, such as a
@@ -156,10 +158,96 @@ Leave `network` unset on a provider that can enforce an allowlist, such as Dayto
 A recorded run can then reach only Plural's model gateway, the package index during
 setup, and the Environment's `allowed_hosts`. Any other run gets the open internet. `network: public` keeps the open internet, so isolation is `os_user`.
 
+`network` also takes a block, which names the mode and its hosts together:
+
+```yaml
+# part of environments/support-queue/environment.yaml
+runtime:
+  provider: daytona
+  network:
+    mode: open
+    deny: [model_providers, paper-api.alpaca.markets]
+```
+
+`mode: allowlist` takes `allow:` the same way, and means exactly what
+`network: allowlist` with `allowed_hosts` means. The two forms give the same
+Environment hash, and an Environment that never denies anything keeps the hash it had.
+
+`mode: open` is the open internet with a **deny list**. An entry is one of these:
+
+- a host name, which also matches its subdomains;
+- `*.example.com`, for subdomains only;
+- a pattern within labels, such as `bedrock-runtime.*.amazonaws.com`;
+- an address or CIDR range;
+- the group `model_providers`.
+
+That group is every model provider host Plural knows. It covers each catalog host and
+each provider adapter's API host. It also covers the regional Azure, Bedrock and Vertex
+endpoints, and OpenRouter. Use it when an Agent should browse the web but
+reach models only through Plural's gateway.
+
+A hostname deny list on an open network is best effort. An allowed host can relay
+to a denied one, and some CDNs serve many names from one address. The real guard is
+that provider keys never reach the Agent's user. The gateway key Plural makes for the
+Trial is the only model credential the Agent holds. A Trial that hands the Agent a
+provider key is not Verified.
+
+How it is enforced: before the App host starts, Plural runs as root in the sandbox.
+It starts a small proxy as root, and adds iptables rules that match the Agent's
+user, and each seat's, by owner. Their outbound ports 80 and 443 are redirected to
+the proxy. Every other outbound port is refused, except DNS to the sandbox's
+resolvers. The proxy reads the host from the TLS ClientHello's server name, or the
+HTTP `Host` header, without terminating TLS. It refuses a denied host, and a
+connection that names no host. It also refuses an address that serves a denied name,
+unless the name it was given resolves there. So the Agent can't reach a denied host
+by its address. Everything else passes through unchanged. The App host's user and
+root are never redirected, so Apps and Verifiers keep the open internet. If the rules
+can't be installed, the Trial stops. They need iptables, `NET_ADMIN`, and the App
+host as its own OS user. Plural's sandbox image includes iptables.
+
+Limits:
+
+- A wildcard or pattern entry is matched by name only, never by address.
+- Only the first request on a kept-alive HTTP connection is read.
+- A site behind a shared CDN address can be reached by naming a neighbor at that
+  address.
+- DNS goes only to the sandbox's resolvers, but DNS over HTTPS on port 443 is allowed.
+- The Harness's setup runs before the rules, so a setup step that downloads
+  something has the whole internet.
+- Only Daytona enforces a deny list. The `local` Runtime refuses `mode: open` with a
+  deny list. Nothing on your machine could hold the Agent to it, and an unenforced
+  list would look like protection. Docker refuses it too: Plural's Docker
+  sandboxes drop `NET_ADMIN`. A detached run and an External Agent refuse it, because
+  the Agent runs where the list can't reach.
+
+### Verified with an open network
+
+An open network can still be Verified. A Trial shows **Verified (open network)**
+when all of these hold:
+
+- model calls are `plural_gateway`: every call went through Plural's gateway, and the
+  gateway logged it;
+- the deny list includes `model_providers`, and Plural enforced it in the sandbox;
+- no model provider key reached the Agent;
+- the provider passed the open-network conformance checks (NET-4 and NET-5);
+- the App host's report was signed;
+- and everything Verified already needs: the App host as its own OS user, the
+  provider's conformance, and an `attested` record.
+
+Its isolation is then `sandbox`, so a published Benchmark counts it. Short of any of
+these, the Trial is Not verified, with the reason. A Trial on an open network is
+never plain Verified with `os_user` isolation.
+
+A [live Benchmark](live-benchmarks.md) can refuse open networks with
+`live: {network: allowlist}`: each Task must then use `allowlist` or `no-network`.
+
 ### Conformance
 
 Conformance is a suite of 14 probes that check, in a real sandbox, what a provider
-promises. The Agent's user must not read the App host's files or signal its
+promises. A provider that enforces deny lists also runs two open-network probes.
+NET-4: the Agent's user reaches a public page but not a denied host, while the App
+host reaches both. NET-5: the Agent can't reach the denied host's address under
+another server name, or with none, or any port other than 80, 443 and DNS. The Agent's user must not read the App host's files or signal its
 processes. The settings `no-network` and allowlists must hold. A sandbox must be
 deleted when its time is up. For a Runtime on Plural's Daytona account,
 use `--runtime`:

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `network: open` with a deny list: the open internet, minus the hosts you name. Write it as `network: {mode: open, deny: [...]}`, or `denied_hosts`. `network: {mode: allowlist, allow: [...]}` is the same as `allowlist` with `allowed_hosts`, and existing forms and Environment hashes are unchanged. Entries are hosts, which match their subdomains, wildcards, addresses, ranges, or `model_providers`, every model provider host Plural knows.
+- On Daytona, Plural enforces a deny list in the sandbox: iptables rules send the Agent's user's web traffic through a proxy that refuses denied hosts by TLS server name or HTTP `Host`, without decrypting it, and refuse its other ports except DNS. The App host's user is untouched. A hostname deny list is best effort; the real guard is that provider keys never reach the Agent. The `local` and Docker Runtimes, detached runs and External Agents refuse a deny list. Plural's sandbox image includes iptables.
+- **Verified (open network)**: a Trial on an open network is Verified when its deny list includes `model_providers` and was enforced, no provider key reached the Agent, every model call went through the gateway, the provider passed the new open-network conformance probes (NET-4, NET-5), the App host's report was signed, and everything Verified already needs held. Published Benchmarks count it. An open-network Trial short of any of these is Not verified, never plain Verified.
+- A live Benchmark can require `live: {network: allowlist}`, which refuses any Task on an open or public network.
+
 ## [0.41.0] - 2026-12-14
 
 ### Added

@@ -21,6 +21,18 @@ RES-1   Resource limits apply
 LOG-1   Logs are captured
 ======  ====================================================================
 
+Two more checks run on a provider that enforces a ``deny`` list on an
+``open`` network. They are not part of the bar above, so a report without
+them still passes it; a Trial is Verified on an open network only when both
+passed:
+
+======  ====================================================================
+NET-4   ``open`` + ``deny``: the Agent user reaches a public host but not a
+        denied one, and the App host's user reaches the denied one
+NET-5   ``open`` + ``deny``: the Agent user can't reach a denied host by its
+        address under another name, or over another port
+======  ====================================================================
+
 Reports are cached per provider name, provider version, and suite version in
 ``<config home>/conformance/``. The engine reads the cache to compute each
 Trial's isolation label, so run ``plural runtime doctor --conformance`` again after
@@ -49,6 +61,7 @@ from plural.sandbox.models import (
     ExecResult,
     NetworkMode,
     ResourceRequirements,
+    SandboxCapability,
     SandboxHandle,
     SandboxRequirements,
     SandboxSummary,
@@ -72,6 +85,12 @@ CHECKS: dict[str, str] = {
     "RES-1": "Resource limits apply",
     "LOG-1": "Logs are captured",
 }
+OPEN_NETWORK_CHECKS: dict[str, str] = {
+    "NET-4": "open network: the Agent user reaches a public host but not a denied one, "
+    "and the App host reaches the denied one",
+    "NET-5": "open network: the Agent user can't reach a denied host by address or another port",
+}
+"""Checks for a ``deny`` list on an ``open`` network, outside the bar every provider passes."""
 _LIST_ATTEMPTS = 15
 _LIST_INTERVAL_SECONDS = 2.0
 _GONE = frozenset({"destroyed", "destroying", "deleted", "removing", "exited"})
@@ -93,6 +112,32 @@ _CONNECT = (
 """Reachable means a verified TLS handshake with ``name``: a proxy that accepts
 every TCP connection and drops what it won't forward does not count as reaching
 the host, and one that answers for a host itself cannot present its certificate."""
+_HANDSHAKE = (
+    "import socket, ssl, sys\n"
+    "host, port, name = sys.argv[1], int(sys.argv[2]), sys.argv[3]\n"
+    "context = ssl.create_default_context()\n"
+    "context.check_hostname = False\n"
+    "context.verify_mode = ssl.CERT_NONE\n"
+    "try:\n"
+    "    raw = socket.create_connection((host, port), 8)\n"
+    "    context.wrap_socket(raw, server_hostname=name).close()\n"
+    "except (OSError, ValueError) as exc:\n"
+    "    print(f'blocked: {exc}')\n"
+    "    sys.exit(7)\n"
+    "print('connected')\n"
+)
+"""A TLS handshake that accepts any certificate: completing it means bytes got through."""
+OTHER_PORT = ("1.1.1.1", "853")
+"""A public service on a port other than 80 and 443 (DNS over TLS), for NET-5."""
+_RAW_CONNECT = (
+    "import socket, sys\n"
+    "try:\n"
+    "    socket.create_connection((sys.argv[1], int(sys.argv[2])), 8).close()\n"
+    "except OSError as exc:\n"
+    "    print(f'blocked: {exc}')\n"
+    "    sys.exit(7)\n"
+    "print('connected')\n"
+)
 _LIMITS = r"""
 cpu=""; mem=""
 if [ -r /sys/fs/cgroup/cpu.max ]; then cpu=$(cat /sys/fs/cgroup/cpu.max); fi
@@ -147,6 +192,12 @@ class ConformanceReport(FrozenModel):
         """Whether every check in the suite passed."""
         ids = {item.id for item in self.checks if item.passed}
         return ids >= set(CHECKS)
+
+    @property
+    def open_network_passed(self) -> bool:
+        """Whether the suite and the open-network checks all passed."""
+        ids = {item.id for item in self.checks if item.passed}
+        return self.passed and ids >= set(OPEN_NETWORK_CHECKS)
 
     @property
     def failures(self) -> tuple[str, ...]:
@@ -246,6 +297,25 @@ async def conformance_status(
     return "failed", report.failures
 
 
+async def open_network_status(
+    provider: SandboxProvider, environ: Mapping[str, str] | None = None
+) -> Literal["passed", "failed", "missing"]:
+    """Whether ``provider`` passed the suite and the open-network checks at its version.
+
+    Returns:
+        ``"passed"``, ``"failed"``, or ``"missing"`` when no report has the
+        open-network checks.
+    """
+    try:
+        version = await provider.version()
+    except Exception:  # noqa: BLE001 - an unknown version has no report
+        return "missing"
+    report = load_report(provider.sandbox_provider, version, environ)
+    if report is None or not {item.id for item in report.checks} >= set(OPEN_NETWORK_CHECKS):
+        return "missing"
+    return "passed" if report.open_network_passed else "failed"
+
+
 @dataclass
 class _Context:
     provider: SandboxProvider
@@ -296,7 +366,8 @@ def _text(result: ExecResult) -> str:
 
 
 def _result(check: str, passed: bool, detail: str) -> CheckResult:
-    return CheckResult(id=check, title=CHECKS[check], passed=passed, detail=detail[:300])
+    title = CHECKS.get(check) or OPEN_NETWORK_CHECKS[check]
+    return CheckResult(id=check, title=title, passed=passed, detail=detail[:300])
 
 
 async def _isolation(context: _Context, handle: SandboxHandle) -> list[CheckResult]:
@@ -500,6 +571,71 @@ async def _network(context: _Context) -> list[CheckResult]:
     return results
 
 
+async def _enforces_deny_list(provider: SandboxProvider) -> bool:
+    try:
+        capabilities = await provider.capabilities()
+    except Exception:  # noqa: BLE001 - a provider that can't say doesn't claim it
+        return False
+    return SandboxCapability.NETWORK_DENYLIST in capabilities.capabilities
+
+
+async def _open_network(context: _Context) -> list[CheckResult]:
+    from plural.sandbox.egress import enforce_deny_list
+
+    handle = await context.create(
+        network=NetworkMode.OPEN, network_denylist=(context.blocked_host,)
+    )
+    isolation = await context.provider.isolate_apps(handle)
+    if not isolation.app_user or not isolation.agent_user:
+        reason = "the provider gave the Agent and the App host no OS users of their own"
+        return [_result("NET-4", False, reason), _result("NET-5", False, reason)]
+    await enforce_deny_list(
+        context.provider,
+        handle,
+        users=(isolation.agent_user,),
+        hosts=(context.blocked_host,),
+    )
+
+    async def connect(user: str, script: str, *args: str) -> bool:
+        probe = await context.provider.exec(
+            handle,
+            ExecRequest(
+                command=("python3", "-c", script, *args), cwd="/", timeout_seconds=60, user=user
+            ),
+        )
+        return probe.exit_code == 0 and not probe.timed_out
+
+    agent, app = isolation.agent_user, isolation.app_user
+    allowed_host, blocked_host = context.allowed_host, context.blocked_host
+    allowed = await connect(agent, _CONNECT, allowed_host, "443", allowed_host)
+    denied = await connect(agent, _CONNECT, blocked_host, "443", blocked_host)
+    host = await connect(app, _CONNECT, blocked_host, "443", blocked_host)
+    address = await asyncio.to_thread(_address, blocked_host)
+    # Unverified, so a handshake that completes means the proxy passed it through.
+    fronted = await connect(agent, _HANDSHAKE, address, "443", allowed_host)
+    by_address = await connect(agent, _HANDSHAKE, address, "443", blocked_host)
+    raw = await connect(agent, _RAW_CONNECT, *OTHER_PORT)
+    raw_host = await connect(app, _RAW_CONNECT, *OTHER_PORT)
+    other = ":".join(OTHER_PORT)
+    return [
+        _result(
+            "NET-4",
+            allowed and not denied and host,
+            f"agent: {context.allowed_host} {'reached' if allowed else 'unreachable'}, "
+            f"{context.blocked_host} {'reached' if denied else 'refused'}; "
+            f"App host: {context.blocked_host} {'reached' if host else 'unreachable'}",
+        ),
+        _result(
+            "NET-5",
+            not fronted and not by_address and not raw and raw_host,
+            f"{address} as {allowed_host} {'reached' if fronted else 'refused'}, "
+            f"as {blocked_host} {'reached' if by_address else 'refused'}; "
+            f"{other} {'reached' if raw else 'refused'} "
+            f"(App host: {'reached' if raw_host else 'unreachable'})",
+        ),
+    ]
+
+
 def _address(host: str) -> str:
     try:
         return str(socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4][0])
@@ -633,6 +769,8 @@ async def run_conformance(
 
             await guarded(("LIFE-1",), destroy_twice)
         await guarded(("NET-1", "NET-2", "NET-3"), lambda: _network(context))
+        if await _enforces_deny_list(provider):
+            await guarded(("NET-4", "NET-5"), lambda: _open_network(context))
         await guarded(("LIFE-2",), lambda: _one(_cancel(context)))
         await guarded(("LIFE-4",), lambda: _one(_orphans(context)))
     finally:
@@ -643,7 +781,7 @@ async def run_conformance(
         provider=provider.name,
         provider_version=await provider.version(),
         checked_at=datetime.now(timezone.utc),
-        checks=tuple(found[item] for item in CHECKS if item in found),
+        checks=tuple(found[item] for item in (*CHECKS, *OPEN_NETWORK_CHECKS) if item in found),
     )
 
 
@@ -667,11 +805,13 @@ def report_json(report: ConformanceReport) -> dict[str, object]:
 __all__ = [
     "CHECKS",
     "CONFORMANCE_VERSION",
+    "OPEN_NETWORK_CHECKS",
     "CheckResult",
     "ConformanceReport",
     "conformance_dir",
     "conformance_status",
     "load_report",
+    "open_network_status",
     "report_json",
     "report_path",
     "run_conformance",

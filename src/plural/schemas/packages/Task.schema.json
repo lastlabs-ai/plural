@@ -855,11 +855,12 @@
       "type": "object"
     },
     "NetworkMode": {
-      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
       "enum": [
         "public",
         "no-network",
         "allowlist",
+        "open",
         "public",
         "no-network",
         "allowlist"

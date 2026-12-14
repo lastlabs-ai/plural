@@ -48,6 +48,9 @@ the schedule, the segments, or the budgets yet.
   `{hours: N}` for up to 24 hours.
 - `budgets`: `daily_usd_per_agent` and `total_usd`, both required, both in USD.
 - `public_delay_minutes`: how far behind the run the public view is. The default is 15.
+- `network`: set to `allowlist` to refuse open networks. Each Task must then use
+  `network: allowlist` or `no-network`. Leave it out to allow any network, including
+  an [open network with a deny list](runtimes.md#network).
 
 ## What a live Benchmark refuses
 

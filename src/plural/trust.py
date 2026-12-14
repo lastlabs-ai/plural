@@ -24,6 +24,14 @@ A Trial is Verified with ``sandbox``, ``os_user`` or ``external``,
 ``plural_gateway`` and ``attested``. Publishing needs ``sandbox`` itself. Every
 fact below its top value carries a reason, worded as what happened and, in
 brackets, the fix.
+
+**Verified (open network).** On an ``open`` network with a ``deny`` list, a
+Trial gets ``sandbox`` only when the deny list was enforced in its sandbox, the
+provider passed the suite and its open-network checks (NET-4, NET-5), and the
+App host signed its report; and ``plural_gateway`` only when the deny list
+includes ``model_providers``, it was enforced, no provider key was in the
+Agent's environment, and the gateway logged the calls. Everything else
+Verified needs still applies. Its badge reads ``Verified (open network)``.
 """
 
 from __future__ import annotations
@@ -42,6 +50,10 @@ ISOLATED: frozenset[str] = frozenset({"sandbox", "os_user", "external"})
 """The isolation values that count toward Verified."""
 FALLBACK_PLACEMENT = "fallback_from"
 """The ``placement`` key a Runtime carries when a run moved it to ``local``."""
+OPEN_NETWORK = "open"
+MODEL_PROVIDERS = "model_providers"
+VERIFIED = "Verified"
+VERIFIED_OPEN = "Verified (open network)"
 
 
 class TrustFacts(FrozenModel):
@@ -79,6 +91,14 @@ class TrustFacts(FrozenModel):
             own provider account; ``None`` otherwise.
         model_vendor: The model's vendor, such as ``"openai"``, for naming
             the user's own key.
+        denied_hosts: An ``open`` network's deny list as the Runtime wrote
+            it, groups such as ``model_providers`` unexpanded.
+        egress_enforced: Whether the deny list was enforced in this Trial's
+            sandbox; ``None`` when there was none to enforce.
+        open_network_conformance: Whether the provider passed the suite and
+            the open-network checks (NET-4, NET-5) at this provider version.
+        provider_key_exposed: Whether a model provider's key was in the
+            Agent's environment.
     """
 
     provider: str
@@ -97,6 +117,10 @@ class TrustFacts(FrozenModel):
     docker_missing: bool = False
     own_credentials: Literal["key", "account"] | None = None
     model_vendor: str | None = None
+    denied_hosts: tuple[str, ...] = ()
+    egress_enforced: bool | None = None
+    open_network_conformance: ConformanceStatus = "missing"
+    provider_key_exposed: bool = False
 
 
 class TrustLabels(FrozenModel):
@@ -116,6 +140,11 @@ class TrustLabels(FrozenModel):
     record: Record = "unattested"
     reasons: dict[str, tuple[str, ...]]
     facts: TrustFacts
+
+    @property
+    def open_network(self) -> bool:
+        """Whether the Trial ran on an ``open`` network, which its Verified badge says."""
+        return self.facts.network == OPEN_NETWORK
 
 
 def _isolation(facts: TrustFacts) -> tuple[Isolation, list[str]]:
@@ -141,6 +170,8 @@ def _isolation(facts: TrustFacts) -> tuple[Isolation, list[str]]:
     open_: list[str] = []
     if facts.network == "public":
         open_.append("the internet was open during the episode (set network: allowlist to publish)")
+    elif facts.network == OPEN_NETWORK:
+        open_.extend(_open_network_isolation(facts))
     elif facts.network not in {"no-network", "allowlist"}:
         open_.append(
             f"{facts.provider} doesn't enforce network {facts.network!r} "
@@ -155,6 +186,51 @@ def _isolation(facts: TrustFacts) -> tuple[Isolation, list[str]]:
         failed = ", ".join(facts.conformance_failures) or "some checks"
         open_.append(f"{facts.provider} failed conformance: {failed} (fix it to publish)")
     return ("os_user", open_) if open_ else ("sandbox", [])
+
+
+def _open_network_isolation(facts: TrustFacts) -> list[str]:
+    reasons: list[str] = []
+    if not facts.denied_hosts:
+        reasons.append(
+            "the network was open with nothing denied (deny model_providers, or use allowlist)"
+        )
+    elif facts.egress_enforced is not True:
+        reasons.append(
+            f"{facts.provider} didn't enforce the deny list in the sandbox "
+            "(use a Runtime that can, or use allowlist)"
+        )
+    if facts.open_network_conformance == "missing":
+        reasons.append(
+            f"{facts.provider} has no open-network conformance checks "
+            "(run plural runtime doctor --conformance to verify)"
+        )
+    elif facts.open_network_conformance == "failed":
+        reasons.append(
+            f"{facts.provider} failed the open-network conformance checks (fix them to verify)"
+        )
+    if facts.host_report_signed is not True:
+        reasons.append("the App host's report wasn't signed, so an open network can't be verified")
+    return reasons
+
+
+def _open_network_calls(facts: TrustFacts) -> list[str]:
+    reasons: list[str] = []
+    if MODEL_PROVIDERS not in facts.denied_hosts:
+        reasons.append(
+            "the open network didn't deny model_providers, so the Agent could call a "
+            "provider directly (add model_providers to deny to verify)"
+        )
+    elif facts.egress_enforced is not True:
+        reasons.append(
+            "the deny list wasn't enforced, so the Agent could call a provider directly "
+            "(use a Runtime that enforces it to verify)"
+        )
+    if facts.provider_key_exposed:
+        reasons.append(
+            "a model provider's key was in the Agent's environment "
+            "(remove it from the Agent's secrets to verify)"
+        )
+    return reasons
 
 
 VENDOR_NAMES = {
@@ -195,7 +271,14 @@ def _model_calls(facts: TrustFacts) -> tuple[ModelCalls, list[str]]:
         reasons.append(
             f"ran signed in to your own {vendor} account (use auth: environment to verify)"
         )
-    if facts.custom_harness and facts.network not in {"no-network", "allowlist"}:
+    if facts.network == OPEN_NETWORK:
+        reasons.extend(_open_network_calls(facts))
+    elif facts.provider_key_exposed and facts.network == "public":
+        reasons.append(
+            "a model provider's key was in the Agent's environment on an open internet "
+            "(remove it from the Agent's secrets to verify)"
+        )
+    if facts.custom_harness and facts.network not in {"no-network", "allowlist", OPEN_NETWORK}:
         reasons.append(
             "your Harness could call models directly over the open internet "
             "(set network: allowlist to verify)"
@@ -286,14 +369,19 @@ def verified(labels: TrustLabels | None) -> bool:
 
     Returns:
         True with ``sandbox``, ``os_user`` or ``external``, ``plural_gateway``
-        and ``attested``.
+        and ``attested``. On an open network only ``sandbox`` counts: below it,
+        some open-network condition failed.
     """
     return (
         labels is not None
-        and labels.isolation in ISOLATED
+        and _isolated(labels.isolation, open_network=labels.open_network)
         and labels.model_calls == "plural_gateway"
         and labels.record == "attested"
     )
+
+
+def _isolated(isolation: str | None, *, open_network: bool) -> bool:
+    return isolation == "sandbox" if open_network else isolation in ISOLATED
 
 
 def reasons_against(
@@ -301,17 +389,20 @@ def reasons_against(
     model_calls: str | None,
     record: str | None,
     reasons: Mapping[str, Iterable[str]],
+    *,
+    open_network: bool = False,
 ) -> tuple[str, ...]:
     """Why three facts don't make a Trial Verified; empty when they do.
 
     Only facts below what Verified needs contribute: an ``os_user`` Trial's
-    isolation reasons matter for publishing, not here.
+    isolation reasons matter for publishing, not here. On an open network
+    Verified needs ``sandbox``, so its isolation reasons always count.
 
     Returns:
         One line per reason, without repeats.
     """
     lines: list[str] = []
-    if isolation not in ISOLATED:
+    if not _isolated(isolation, open_network=open_network):
         lines.extend(
             reasons.get("isolation", ()) or ["Plural didn't observe the Trial's isolation"]
         )
@@ -330,7 +421,13 @@ def why_not_verified(labels: TrustLabels | None) -> tuple[str, ...]:
     """
     if labels is None:
         return ("the Trial stopped before it started, so Plural observed nothing",)
-    return reasons_against(labels.isolation, labels.model_calls, labels.record, labels.reasons)
+    return reasons_against(
+        labels.isolation,
+        labels.model_calls,
+        labels.record,
+        labels.reasons,
+        open_network=labels.open_network,
+    )
 
 
 def badge(labels: TrustLabels | None) -> str:
@@ -340,19 +437,24 @@ def badge(labels: TrustLabels | None) -> str:
         The badge text.
     """
     reasons = why_not_verified(labels)
-    return "Not verified: " + "; ".join(reasons) if reasons else "Verified"
+    if reasons:
+        return "Not verified: " + "; ".join(reasons)
+    return VERIFIED_OPEN if labels is not None and labels.open_network else VERIFIED
 
 
 def verification_counts(items: Iterable[TrustLabels | None]) -> dict[str, Any]:
     """How many Trials are Verified, and how often each reason kept one from it.
 
     Returns:
-        ``{"verified": n, "not_verified": n, "reasons": {reason: n}}``.
+        ``{"verified": n, "not_verified": n, "open_network": n, "reasons": {reason: n}}``,
+        where ``open_network`` counts the Verified Trials that ran on an open network.
     """
-    counts: dict[str, Any] = {"verified": 0, "not_verified": 0, "reasons": {}}
+    counts: dict[str, Any] = {"verified": 0, "not_verified": 0, "open_network": 0, "reasons": {}}
     for item in items:
         reasons = why_not_verified(item)
         counts["not_verified" if reasons else "verified"] += 1
+        if not reasons and item is not None and item.open_network:
+            counts["open_network"] += 1
         for reason in reasons:
             counts["reasons"][reason] = counts["reasons"].get(reason, 0) + 1
     return counts
@@ -368,7 +470,7 @@ def verification_text(counts: Mapping[str, Any]) -> str:
     if not verified_ + missing:
         return ""
     if not missing:
-        return "Verified"
+        return VERIFIED_OPEN if counts.get("open_network") else VERIFIED
     reasons = counts.get("reasons") or {}
     why = "; ".join(
         reason if missing == count else f"{reason} ({count} of {missing})"
@@ -381,6 +483,9 @@ def verification_text(counts: Mapping[str, Any]) -> str:
 
 def publishable(labels: TrustLabels | None) -> bool:
     """Whether a Trial may count toward a public result: sandbox, plural_gateway, attested.
+
+    A Trial Verified on an open network qualifies: its ``sandbox`` and
+    ``plural_gateway`` already needed every open-network condition.
 
     Returns:
         True only with all three top facts.
@@ -397,9 +502,13 @@ __all__ = [
     "FALLBACK_PLACEMENT",
     "ISOLATED",
     "LABELS",
+    "MODEL_PROVIDERS",
     "NOT_RECORDED",
+    "OPEN_NETWORK",
     "OWN_PROVIDER",
     "VENDOR_NAMES",
+    "VERIFIED",
+    "VERIFIED_OPEN",
     "ConformanceStatus",
     "Isolation",
     "ModelCalls",

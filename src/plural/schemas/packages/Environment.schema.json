@@ -407,6 +407,15 @@
           ],
           "default": null
         },
+        "denied_hosts": {
+          "default": [],
+          "description": "Hosts the Agent may not reach when network is 'open': host names (which cover their subdomains), wildcards such as *.example.com, IP addresses or CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on the Agent's OS user only; best effort on an open network. In environment.yaml, write network: {mode: open, deny: [...]}.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Denied Hosts",
+          "type": "array"
+        },
         "dockerfile": {
           "anyOf": [
             {
@@ -790,11 +799,12 @@
       "type": "object"
     },
     "NetworkMode": {
-      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
       "enum": [
         "public",
         "no-network",
         "allowlist",
+        "open",
         "public",
         "no-network",
         "allowlist"
@@ -973,6 +983,7 @@
         "resources",
         "network_none",
         "network_allowlist",
+        "network_denylist",
         "upload",
         "download",
         "timeout",
