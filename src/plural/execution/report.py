@@ -22,20 +22,33 @@ heartbeats, and publishes it when it finishes.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import queue
+import shutil
 import threading
 import time
+from collections import deque
 from collections.abc import Collection, Iterator, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from plural import __version__
+from plural.execution.engine.collect import _stored_record
+from plural.execution.journal import METRIC_FAILURES_FILE, live_folder
 from plural.execution.metering import GatewayUsage
-from plural.execution.steps import STEPS_FILE, episode_terminated
+from plural.execution.steps import (
+    STEPS_FILE,
+    episode_terminated,
+    host_matched,
+    host_unverified,
+    step_number,
+)
 from plural.execution.store import JobStore
 from plural.harness.episode import EPISODE_FILE, EPISODE_SCHEMA
 from plural.hosted import Client
@@ -49,7 +62,7 @@ from plural.jobs import (
     VerifierResult,
 )
 from plural.metrics import METRICS_FILE
-from plural.rewards import LEDGER_FILE, read_ledger
+from plural.rewards import LEDGER_FILE, event_id, read_ledger
 from plural.usage import TokenUsage, UsageTotals
 
 EVENT_BATCH = 200
@@ -129,14 +142,21 @@ def _records(path: Path) -> list[dict[str, Any]]:
 
 
 def episode_events(
-    records: list[dict[str, Any]], *, stream_id: str, execution_id: str
+    records: list[dict[str, Any]],
+    *,
+    stream_id: str,
+    execution_id: str,
+    opener: dict[int, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Map episode records onto hosted progress events, keeping causal links.
 
     An Environment step's parent is the model call that opened its turn.
+    ``opener`` holds each turn's opening model call; pass the same dict for
+    each part of one episode read in order, and the parents match the whole
+    episode's.
     """
     events: list[dict[str, Any]] = []
-    opener: dict[int, str] = {}
+    opener = {} if opener is None else opener
     for record in records:
         mapped = _EPISODE_KINDS.get(str(record.get("kind")))
         if mapped is None:
@@ -370,13 +390,15 @@ def publish_execution(
     agent_definition: str | None = None,
     seat_definitions: Mapping[str, str] | None = None,
     republish: bool = False,
+    sent: Collection[str] = (),
 ) -> Published:
     """Report one local execution directory as an execution of hosted ``trial_id``.
 
     A receipt records the Agent binding's digest; the hosted pin is the Agent
     definition's. Pass ``agent_definition`` so the two can be compared, and for a
     Trial several Agents share, ``seat_definitions``: each binding's digest to its
-    Agent definition's, which the hosted seats are planned with.
+    Agent definition's, which the hosted seats are planned with. ``sent`` names
+    the events already posted while the execution ran, which are not sent again.
 
     An execution the hosted Trial already finished is left as it is, unless
     ``republish``: then its report is sent again, so the hosted Trial's outcome,
@@ -429,6 +451,9 @@ def publish_execution(
             timestamp=started.isoformat(),
             offset=len(records),
         )
+    if sent:
+        skip = set(sent)
+        events = [event for event in events if event["ingest_key"] not in skip]
     for batch in _batches(events):
         client.request("POST", "/events/batch", json={"events": batch})
 
@@ -798,6 +823,308 @@ def publish_metric_points(
     return stored
 
 
+LIVE_KINDS = ("measurement", "status", "version", "harness_fallback")
+"""The event kinds a live run adds. The hosted service fans them out to the live
+run's stream; ``model_call`` and ``action`` reach it as one-line summaries."""
+_LIVE_COMPONENTS = {
+    "measurement": "environment",
+    "status": "runtime",
+    "version": "agent",
+    "harness_fallback": "harness",
+}
+LIVE_EVENTS_PER_SECOND = 20.0
+"""At most how many streamed records one execution posts per second, by default."""
+_LIVE_BACKLOG = 5000
+"""Streamed records one execution may have waiting; the rest go when it finishes."""
+
+
+def _live_message(kind: str, payload: Mapping[str, Any]) -> str:
+    if kind == "measurement":
+        value = payload.get("value")
+        return f"{payload.get('metric')}: {'not measured' if value is None else value}"
+    if kind == "status":
+        reason = payload.get("reason")
+        return f"{payload.get('state')}{f' ({reason})' if reason else ''}"
+    if kind == "version":
+        return f"version {str(payload.get('version') or '')[:12]}"
+    if kind == "harness_fallback":
+        return f"Harness fell back to {payload.get('using')}"
+    return kind
+
+
+def live_event(
+    kind: str,
+    payload: dict[str, Any],
+    *,
+    stream_id: str,
+    execution_id: str,
+    ingest_key: str,
+    timestamp: str,
+) -> dict[str, Any]:
+    """One live run event for a hosted Trial's stream, as ``POST /events/batch`` takes it.
+
+    Args:
+        kind: One of :data:`LIVE_KINDS`.
+        payload: The kind's payload, with exactly the keys the live API documents.
+        stream_id: The hosted Trial.
+        execution_id: The hosted Trial execution.
+        ingest_key: The event's idempotency key; posting it again records it once.
+        timestamp: When it happened, as ISO 8601.
+
+    Returns:
+        The event, ready for :meth:`HostedTracker.emit`.
+
+    Raises:
+        ValueError: When ``kind`` is not a live kind.
+    """
+    if kind not in LIVE_KINDS:
+        raise ValueError(f"Unknown live event kind {kind!r}; expected one of {LIVE_KINDS}")
+    return {
+        "stream_type": "trial",
+        "stream_id": stream_id,
+        "ingest_key": ingest_key,
+        "timestamp": timestamp,
+        "kind": kind,
+        "phase": "agent_execution",
+        "message": _live_message(kind, payload),
+        "payload": payload,
+        "execution_id": execution_id,
+        "component": _LIVE_COMPONENTS[kind],
+    }
+
+
+def _wall_time(value: Any) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return datetime.fromtimestamp(float(value), tz=timezone.utc).isoformat()
+
+
+@dataclass(frozen=True)
+class _Seat:
+    """Who a streamed execution's measurements are about."""
+
+    agent: str
+    task: str
+    units: Mapping[tuple[str, str], str | None]
+    """Each Verifier's metric's unit, by Verifier and metric name."""
+    running: Mapping[str, tuple[str, ...]]
+    """Each Verifier's running metrics, which a failed measurement leaves without a point."""
+
+
+class _LiveTail:
+    """Follow one running execution's live folder and map each new record onto events.
+
+    The Job mirrors the Harness's ``episode.jsonl`` and the App host's records
+    into the folder as they happen (see :func:`plural.execution.journal.live_folder`).
+    Each read takes the complete lines added since the last one and gives the
+    events the finished execution's upload would give for them, with the same
+    ingest keys, causal parents, and content: a step with Apps takes the host's
+    account, as :func:`plural.execution.steps.merge_host_steps` does, and waits
+    until the host has recorded it. A record it cannot place exactly is left to
+    the finished upload, and the tail stops.
+    """
+
+    def __init__(self, root: Path, *, stream_id: str, execution_id: str, seat: _Seat) -> None:
+        self.root = root
+        self.stream_id = stream_id
+        self.execution_id = execution_id
+        self.seat = seat
+        self.sent: set[str] = set()
+        self.pending: deque[dict[str, Any]] = deque()
+        self.stopped = False
+        self.tokens = 0.0
+        """How many queued events may be posted now, under the per-second cap."""
+        self.failures = 0
+        """Posts that failed in a row."""
+        self._offsets: dict[str, int] = {}
+        self._host: bool | None = None
+        self._inherited = 0
+        self._inherited_numbers: set[int] = set()
+        self._steps: dict[int, dict[str, Any]] = {}
+        self._claimed: set[int] = set()
+        self._held: dict[int, tuple[int, dict[str, Any]]] = {}
+        self._position = 0
+        self._opener: dict[int, str] = {}
+
+    def read(self) -> int:
+        """Queue the events for every record added since the last read.
+
+        Returns:
+            How many events it queued.
+        """
+        if self.stopped:
+            return 0
+        before = len(self.pending)
+        try:
+            self._read()
+        except (OSError, ValueError, KeyError, TypeError):
+            self.stopped = True
+        while len(self.pending) > _LIVE_BACKLOG:
+            self.pending.pop()
+        return len(self.pending) - before
+
+    def _read(self) -> None:
+        episode_exists = (self.root / EPISODE_FILE).exists()
+        steps_exist = (self.root / STEPS_FILE).exists()
+        for row in self._lines(STEPS_FILE):
+            self._host_step(row)
+            if self.stopped:
+                return
+        for row in self._lines(METRICS_FILE):
+            self._point(row)
+        for row in self._lines(METRIC_FAILURES_FILE):
+            self._failure(row)
+        if not episode_exists:
+            return
+        if self._host is None:
+            self._host = steps_exist
+        for row in self._lines(EPISODE_FILE):
+            self._record(row)
+            if self.stopped:
+                return
+
+    def _lines(self, name: str) -> list[dict[str, Any]]:
+        path = self.root / name
+        offset = self._offsets.get(name, 0)
+        try:
+            with path.open("rb") as handle:
+                handle.seek(offset)
+                data = handle.read()
+        except FileNotFoundError:
+            return []
+        end = data.rfind(b"\n") + 1
+        self._offsets[name] = offset + end
+        rows = []
+        for line in data[:end].splitlines():
+            if not line.strip():
+                continue
+            value = json.loads(line)
+            if isinstance(value, dict):
+                rows.append(value)
+        return rows
+
+    def _host_step(self, row: dict[str, Any]) -> None:
+        number = step_number(row)
+        if row.get("inherited"):
+            self._inherited += 1
+            if number is not None:
+                self._inherited_numbers.add(number)
+            return
+        if number is None:
+            return
+        if number in self._steps or number in self._inherited_numbers:
+            # Two host steps with one number: the finished upload keeps the last.
+            self.stopped = True
+            return
+        self._steps[number] = row
+        held = self._held.pop(number, None)
+        if held is not None:
+            self._emit(held[0], host_matched(held[1], row))
+
+    def _record(self, row: dict[str, Any]) -> None:
+        self._position += 1
+        if not self._host:
+            self._emit(None, row)
+            return
+        position = self._inherited + self._position
+        if row.get("kind") != "environment.step":
+            self._emit(position, row)
+            return
+        number = step_number(row)
+        if number is not None and number in self._inherited_numbers:
+            self.stopped = True
+            return
+        if number is None or number in self._claimed:
+            self._emit(position, host_unverified(row))
+            return
+        self._claimed.add(number)
+        host = self._steps.get(number)
+        if host is None:
+            self._held[number] = (position, row)
+        else:
+            self._emit(position, host_matched(row, host))
+
+    def _emit(self, position: int | None, record: dict[str, Any]) -> None:
+        if position is not None:
+            record = {**record, "sequence": position, "event_id": event_id(position)}
+        record, _ = _stored_record(record)
+        if record.get("schema") != EPISODE_SCHEMA:
+            return
+        self.pending.extend(
+            episode_events(
+                [record],
+                stream_id=self.stream_id,
+                execution_id=self.execution_id,
+                opener=self._opener,
+            )
+        )
+
+    def _measurement(
+        self, metric: str, at: str, value: Any, *, error: str | None = None, verifier: str = ""
+    ) -> None:
+        number = value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        payload = {
+            "agent_id": self.seat.agent,
+            "task_id": self.seat.task,
+            "trial_id": self.stream_id,
+            "metric": metric,
+            "value": float(number) if number is not None else None,
+            "unit": self.seat.units.get((verifier, metric)),
+            "at": at,
+            "ok": error is None,
+            "error": error,
+        }
+        self.pending.append(
+            live_event(
+                "measurement",
+                payload,
+                stream_id=self.stream_id,
+                execution_id=self.execution_id,
+                ingest_key=f"{self.execution_id}:measure:{metric}:{at}",
+                timestamp=at,
+            )
+        )
+
+    def _point(self, row: dict[str, Any]) -> None:
+        at = _wall_time(row.get("at"))
+        values = row.get("values")
+        if at is None or row.get("inherited") or not isinstance(values, dict):
+            return
+        verifier = str(row.get("verifier") or "")
+        for metric, value in values.items():
+            self._measurement(str(metric), at, value, verifier=verifier)
+
+    def _failure(self, row: dict[str, Any]) -> None:
+        at = _wall_time(row.get("at"))
+        if at is None:
+            return
+        verifier = str(row.get("verifier") or "")
+        error = str(row.get("error") or "The measurement failed.")[:2000]
+        for metric in self.seat.running.get(verifier) or (verifier,):
+            self._measurement(metric, at, None, error=error, verifier=verifier)
+
+    def take(self, limit: int) -> list[dict[str, Any]]:
+        """Remove and return up to ``limit`` queued events, oldest first."""
+        return [self.pending.popleft() for _ in range(min(limit, len(self.pending)))]
+
+    def remove(self) -> None:
+        """Delete the folder; the finished execution's files hold everything in it."""
+        shutil.rmtree(self.root, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            self.root.parent.rmdir()
+
+
+@dataclass(frozen=True)
+class _Emit:
+    """An event another part of Plural asked the tracker to post."""
+
+    event: dict[str, Any]
+
+
+_IDLE = object()
+"""What the tracker's thread acts on when nothing was queued in time."""
+
+
 class HostedTracker:
     """Report a local Job to its hosted client Job while it runs.
 
@@ -805,6 +1132,13 @@ class HostedTracker:
     one background thread, so the engine never waits on the network, and each
     request is idempotent: ``publish_job`` finishes anything tracking could
     not. A failure is recorded in ``errors`` and never stops the local run.
+
+    While an execution runs, the tracker streams its model calls, actions, and
+    wall-clock measurements: every ``tail_seconds`` it reads what the Job
+    mirrored into the execution's live folder (run the Job with
+    ``stream_records=True``) and posts at most ``events_per_second`` of them.
+    They carry the ingest keys the finished execution's upload uses, and that
+    upload skips the ones already sent, so nothing is recorded twice.
 
     Args:
         client: Hosted API addressed to the project that holds the Job.
@@ -814,6 +1148,9 @@ class HostedTracker:
         hosted_job_id: The hosted Job, created with executor ``client``.
         agents: Each local Agent binding's hosted Agent, as ``agent_pins``.
         heartbeat_seconds: How often running executions report liveness.
+        tail_seconds: How often running executions' records are streamed.
+        events_per_second: At most how many streamed records one execution
+            posts per second; the rest wait, and go when it finishes at the latest.
     """
 
     def __init__(
@@ -826,7 +1163,11 @@ class HostedTracker:
         *,
         agents: Mapping[str, AgentPin],
         heartbeat_seconds: float = 15.0,
+        tail_seconds: float = 1.0,
+        events_per_second: float = LIVE_EVENTS_PER_SECOND,
     ) -> None:
+        if not events_per_second > 0 or not math.isfinite(events_per_second):
+            raise ValueError("events_per_second must be a positive number")
         self.client = client
         self.store = store
         self.job_id = plan.job_id
@@ -841,17 +1182,42 @@ class HostedTracker:
         self._seat_definitions = {digest: pin[1] for digest, pin in agents.items()}
         self._local = {trial.trial_id: trial for trial in plan.trials}
         self._heartbeat_seconds = heartbeat_seconds
-        self._queue: queue.Queue[ProgressEvent | _KeyRequest | _UsageRequest | None] = queue.Queue()
+        self._tail_seconds = tail_seconds
+        self._events_per_second = events_per_second
+        self._queue: queue.Queue[ProgressEvent | _KeyRequest | _UsageRequest | _Emit | None] = (
+            queue.Queue()
+        )
         self._hosted: dict[_HostedKey, str] | None = None
         self._executions: dict[tuple[str, int], str] = {}
         self._active: set[str] = set()
         self._last_beat = time.monotonic()
+        self._last_tail = time.monotonic()
+        self._tails: dict[tuple[str, int], _LiveTail] = {}
+        self._outbox: list[dict[str, Any]] = []
+        self._units: dict[tuple[str, str], str | None] = {}
+        self._running: dict[str, tuple[str, ...]] = {}
+        for task in spec.tasks:
+            for verifier in task.verifiers:
+                specs = verifier.metric_specs
+                for metric in specs:
+                    self._units[(verifier.name, metric.name)] = metric.unit
+                running = tuple(metric.name for metric in specs if metric.kind == "running")
+                if running:
+                    self._running[verifier.name] = running
         self._thread = threading.Thread(target=self._run, name="plural-tracker", daemon=True)
         self._thread.start()
 
     def observe(self, event: ProgressEvent) -> None:
         """Queue one local progress event for reporting."""
         self._queue.put(event)
+
+    def emit(self, event: dict[str, Any]) -> None:
+        """Queue one hosted event, such as a :func:`live_event`, for posting.
+
+        Safe to call from any thread. It is posted within ``tail_seconds``,
+        with any streamed records; a failure lands in ``errors``.
+        """
+        self._queue.put(_Emit(dict(event)))
 
     def close(self, *, cancelled: bool = False) -> list[str]:
         """Report everything queued, then stop.
@@ -920,25 +1286,77 @@ class HostedTracker:
 
     def _run(self) -> None:
         while True:
+            streaming = bool(self._tails or self._outbox)
+            event: object
             try:
-                event = self._queue.get(timeout=self._heartbeat_seconds)
+                event = self._queue.get(
+                    timeout=min(self._heartbeat_seconds, self._tail_seconds)
+                    if streaming
+                    else self._heartbeat_seconds
+                )
             except queue.Empty:
-                self._beat()
-                continue
+                event = _IDLE
             if event is None:
+                self._post(self._outbox)
+                self._outbox = []
                 return
             if isinstance(event, _KeyRequest):
                 event.reply.set_result(self._mint(event))
-                continue
-            if isinstance(event, _UsageRequest):
+            elif isinstance(event, _UsageRequest):
                 event.reply.set_result(self._metered(event))
-                continue
-            try:
-                self._handle(event)
-            except Exception as exc:  # noqa: BLE001
-                self._fail(exc)
-            if time.monotonic() - self._last_beat >= self._heartbeat_seconds:
+            elif isinstance(event, _Emit):
+                self._outbox.append(event.event)
+            elif isinstance(event, ProgressEvent):
+                try:
+                    self._handle(event)
+                except Exception as exc:  # noqa: BLE001
+                    self._fail(exc)
+            if time.monotonic() - self._last_tail >= self._tail_seconds:
+                self._stream()
+            if (event is _IDLE and not streaming) or (
+                time.monotonic() - self._last_beat >= self._heartbeat_seconds
+            ):
                 self._beat()
+
+    def _stream(self) -> None:
+        """Post what was emitted, and each running execution's new records, within its cap."""
+        now = time.monotonic()
+        elapsed = now - self._last_tail
+        self._last_tail = now
+        outbox, self._outbox = self._outbox, []
+        self._post(outbox)
+        for tail in list(self._tails.values()):
+            tail.read()
+            tail.tokens = min(
+                self._events_per_second, tail.tokens + elapsed * self._events_per_second
+            )
+            taken = tail.take(int(tail.tokens))
+            tail.tokens -= len(taken)
+            self._post_tail(tail, taken)
+
+    def _post_tail(self, tail: _LiveTail, events: list[dict[str, Any]]) -> None:
+        if not events:
+            return
+        if self._post(events):
+            tail.sent.update(str(event["ingest_key"]) for event in events)
+            tail.failures = 0
+            return
+        tail.failures += 1
+        if tail.failures >= 3:
+            # The finished upload still sends its records.
+            tail.stopped = True
+            tail.pending.clear()
+        else:
+            tail.pending.extendleft(reversed(events))
+
+    def _post(self, events: list[dict[str, Any]]) -> bool:
+        try:
+            for batch in _batches(events):
+                self.client.request("POST", "/events/batch", json={"events": batch})
+        except Exception as exc:  # noqa: BLE001
+            self._fail(exc)
+            return False
+        return True
 
     def _target(self, trial_id: str) -> str | None:
         trial = self._local.get(trial_id)
@@ -972,28 +1390,64 @@ class HostedTracker:
             )
             self._executions[local] = execution_id
             self._active.add(execution_id)
+            trial = self._local[event.trial_id]
+            pin = self._agents.get(trial.agent_id)
+            tail = _LiveTail(
+                live_folder(self.store.trial_path(event.trial_id, self.job_id), event.execution_id),
+                stream_id=target,
+                execution_id=execution_id,
+                seat=_Seat(
+                    agent=pin[0] if pin is not None else trial.agent_name,
+                    task=trial.task_pin.name,
+                    units=self._units,
+                    running=self._running,
+                ),
+            )
+            tail.tokens = self._events_per_second
+            self._tails[local] = tail
         elif event.type == "environment_ready" and local in self._executions:
             _advance(
                 self.client, self._executions[local], "provisioning", self.worker_id, "running"
             )
         elif event.type in _FINISHED:
-            root = (
-                self.store.trial_path(event.trial_id, self.job_id)
-                / "executions"
-                / str(event.execution_id)
-            )
-            if not (root / "result.json").exists():
-                return
-            pin = self._agents.get(self._local[event.trial_id].agent_id)
-            published = publish_execution(
-                self.client,
-                target,
-                root,
-                worker_id=self.worker_id,
-                agent_definition=pin[1] if pin is not None else None,
-                seat_definitions=self._seat_definitions,
-            )
-            self._active.discard(published.execution_id)
+            streamed = self._tails.pop(local, None)
+            try:
+                self._finish(event, target, streamed)
+            finally:
+                if streamed is not None:
+                    streamed.remove()
+
+    def _finish(self, event: ProgressEvent, target: str, tail: _LiveTail | None) -> None:
+        """Publish one finished execution, without the records already streamed.
+
+        Its last measurements go first, past the cap: the upload carries its
+        model calls and actions, but no measurement events.
+        """
+        assert event.trial_id is not None
+        if tail is not None:
+            tail.read()
+            measured = [item for item in tail.pending if item["kind"] in LIVE_KINDS]
+            tail.pending.clear()
+            if measured and self._post(measured):
+                tail.sent.update(str(item["ingest_key"]) for item in measured)
+        root = (
+            self.store.trial_path(event.trial_id, self.job_id)
+            / "executions"
+            / str(event.execution_id)
+        )
+        if not (root / "result.json").exists():
+            return
+        pin = self._agents.get(self._local[event.trial_id].agent_id)
+        published = publish_execution(
+            self.client,
+            target,
+            root,
+            worker_id=self.worker_id,
+            agent_definition=pin[1] if pin is not None else None,
+            seat_definitions=self._seat_definitions,
+            sent=tail.sent if tail is not None else (),
+        )
+        self._active.discard(published.execution_id)
 
     def _beat(self) -> None:
         self._last_beat = time.monotonic()
@@ -1020,12 +1474,15 @@ class HostedTracker:
 
 
 __all__ = [
+    "LIVE_EVENTS_PER_SECOND",
+    "LIVE_KINDS",
     "AgentPin",
     "HostedTracker",
     "PublishError",
     "Published",
     "agent_pins",
     "execution_key",
+    "live_event",
     "publish_execution",
     "publish_job",
     "publish_metric_points",

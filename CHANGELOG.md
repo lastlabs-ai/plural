@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A run that records to the hosted platform sends model calls and actions while the episode runs, about once a second, not only when it ends. Each action is sent once the App host has recorded it. The events use the same keys as the final upload, which skips the ones already sent, so nothing is stored twice. Read *Live Benchmarks*.
+- Each wall-clock point is sent as a `measurement` event: the metric, value, unit and time, or `ok: false` and the error when the point failed. A failed point now records its wall time as `at`.
+- `status`, `version` and `harness_fallback` are new event kinds for live runs. `plural.execution.report.live_event()` builds any of the four, and `HostedTracker.emit()` sends one from any thread.
+- `HostedTracker(events_per_second=...)` caps how many live events one run sends each second. The default is 20; the rest wait for the next second, and whatever is left goes up with the final upload.
+
 ## [0.41.0] - 2026-12-14
 
 ### Added

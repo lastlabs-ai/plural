@@ -73,6 +73,44 @@ def _host_fields(step: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def host_matched(record: Mapping[str, Any], host: Mapping[str, Any]) -> dict[str, Any]:
+    """A Harness step record with the host's account of the step it reports.
+
+    Returns:
+        The record, taking the host's action, arguments, observation, rewards, and outcome.
+    """
+    clean = {key: value for key, value in record.items() if key not in _HOST_FIELDS}
+    clean.update(_host_fields(host))
+    return clean
+
+
+def host_unverified(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A Harness step record the host has no account of: its place, with no reward.
+
+    Returns:
+        The record, marked unverified.
+    """
+    clean = {key: value for key, value in record.items() if key not in _UNVERIFIED}
+    clean.update(
+        {
+            "reward": 0.0,
+            "rewards": [],
+            "info": {"unverified": True},
+            "error": "The App host has no record of this step.",
+        }
+    )
+    return clean
+
+
+def step_number(record: Mapping[str, Any]) -> int | None:
+    """The App step a record reports, from its ``info``.
+
+    Returns:
+        The step's number, or ``None`` when it reports none.
+    """
+    return _step_number(record)
+
+
 def merge_host_steps(
     records: Sequence[Mapping[str, Any]], steps: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -98,20 +136,10 @@ def merge_host_steps(
         number = _step_number(record)
         host = by_number.get(number) if number is not None and number not in used else None
         if host is None:
-            clean = {key: value for key, value in record.items() if key not in _UNVERIFIED}
-            clean.update(
-                {
-                    "reward": 0.0,
-                    "rewards": [],
-                    "info": {"unverified": True},
-                    "error": "The App host has no record of this step.",
-                }
-            )
+            merged.append(host_unverified(record))
         else:
             used.add(number)  # type: ignore[arg-type]
-            clean = {key: value for key, value in record.items() if key not in _HOST_FIELDS}
-            clean.update(_host_fields(host))
-        merged.append(clean)
+            merged.append(host_matched(record, host))
     turn = max((_integer(item.get("turn")) for item in merged), default=0)
     inherited: list[dict[str, Any]] = []
     for number in sorted(set(by_number) - used):
@@ -161,4 +189,12 @@ def dump_jsonl(rows: Sequence[Mapping[str, Any]]) -> bytes:
     return "".join(json.dumps(row, sort_keys=True, default=str) + "\n" for row in rows).encode()
 
 
-__all__ = ["STEPS_FILE", "dump_jsonl", "episode_terminated", "merge_host_steps"]
+__all__ = [
+    "STEPS_FILE",
+    "dump_jsonl",
+    "episode_terminated",
+    "host_matched",
+    "host_unverified",
+    "merge_host_steps",
+    "step_number",
+]

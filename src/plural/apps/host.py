@@ -731,8 +731,8 @@ class AppHost:
         """What the host recorded since the Job last asked, for a long run's journal.
 
         Args:
-            since: How many steps, States, metric points, and run checkpoints the
-                Job already has.
+            since: How many steps, States, metric points, metric failures, and run
+                checkpoints the Job already has.
 
         Returns:
             The new ones of each, and the clock. When it adds a run checkpoint,
@@ -759,6 +759,7 @@ class AppHost:
             "steps": after("steps", self._log),
             "states": after("states", self._states),
             "metrics": after("metrics", self._metrics),
+            "metric_failures": after("metric_failures", self._metric_failures),
             "checkpoints": checkpoints,
             "personas": after("personas", self._persona_calls),
             "clock": None
@@ -1107,7 +1108,9 @@ class AppHost:
                 error = f"App {name!r} refresh failed: {described(exc)}"
                 for hook in hooks:
                     self._metric_failures.append(
-                        self._redact({"step": self.steps, "verifier": hook.name, "error": error})
+                        self._redact(
+                            {"step": self.steps, "verifier": hook.name, "error": error, "at": at}
+                        )
                     )
                 return
         for hook in hooks:
@@ -1736,8 +1739,9 @@ class AppHost:
         try:
             values, seats = _measured(hook, hook.fn(step), self.seats)
         except Exception as exc:  # noqa: BLE001 - a metric never fails the action
+            failure = {"step": self.steps, "verifier": hook.name, "error": described(exc)}
             self._metric_failures.append(
-                self._redact({"step": self.steps, "verifier": hook.name, "error": described(exc)})
+                self._redact(failure if at is None else {**failure, "at": at})
             )
             return
         if not values and not seats:
