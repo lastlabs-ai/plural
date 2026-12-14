@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-14
+
 ### Added
 
 - A Benchmark can declare `live:` settings: a `roster` of Agents, a `schedule`, a `segment`, `budgets`, and `public_delay_minutes`. Plural validates them; nothing acts on them yet. A live Benchmark refuses held-out Tasks, a track or `--attempts` above 1, and a Task several Agents share. Read *Live Benchmarks*.
 - A Task in a live Benchmark may set `limits.max_seconds` to `null`. Everywhere else `max_seconds` is required, and the default is still 600.
 - `measure` can run on a wall-clock period: `every: {wall: 15m}` (`s`, `m` or `h`), stored as `wall_seconds`. The App host measures on that period whether or not the Agent acts, and each point records its wall time as `at`.
 - `App.refresh()`, a new App hook: the App host calls it before each wall-clock measurement, so the App can read current facts into State. `refresh` is a reserved action name.
+
+## [0.40.0] - 2026-12-11
+
+### Added
 
 - *How Plural works*, a guide for anyone who must trust the numbers: each primitive, what happens in a run, what Verified means and the facts behind it, how the numbers are kept honest, Verifiers and judge calibration, diagnosis and fixes, and the Job report. A test checks that every command, field, and name it mentions exists.
 - `docs/llms.txt` lists every docs page in the [llms.txt](https://llmstxt.org) format, and `docs/llms-full.txt` holds all of them as one plain-text file. `scripts/generate_llms.py` writes both, and CI checks they are current.
@@ -1250,7 +1256,9 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/lastlabs-ai/plural/compare/v0.40.0...v0.41.0
+[0.40.0]: https://github.com/lastlabs-ai/plural/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/lastlabs-ai/plural/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/lastlabs-ai/plural/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/lastlabs-ai/plural/compare/v0.36.0...v0.37.0
