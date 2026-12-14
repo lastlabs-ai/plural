@@ -35,6 +35,13 @@ tests that exercise it and fails on an example without any. A new example needs 
 entry there. `wordle` and `shopkeeper` are test fixtures under `tests/fixtures/`, not
 examples.
 
+CI splits the tests into four shards and the examples into three (`--shard i/n`), which
+pytest-split balances by the times in `.test_durations`. After adding or removing many
+tests, or making some much slower, refresh that file with
+`uv run python scripts/update_test_durations.py` and commit it. A stale file still runs
+every test; only the shards' balance suffers. A PR that changes only `docs/**`, root
+`*.md` files or `CHANGELOG.md` skips the tests, the examples and the re-score image.
+
 ## Vocabulary
 
 The core vocabulary (Task, Verifier, score, reward, App, Environment, Harness, Agent,
