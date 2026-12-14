@@ -68,6 +68,9 @@ RUN_BUNDLE_FILE = "run-workspace.bundle"
 DEFAULT_ACTION_TIMEOUT = 30.0
 """Seconds an action may run when it declares no ``timeout_seconds``."""
 
+WALL_JOIN_SECONDS = 5.0
+"""Seconds :meth:`AppHost.close` waits for a wall-clock tick in progress to end."""
+
 
 class ActionTimeout(BaseException):
     """Raised inside an action that ran past its ``timeout_seconds``.
@@ -166,8 +169,8 @@ class RewardHook:
     hook: Literal["reward", "measure"] = "reward"
     metrics: tuple[str, ...] = ()
     every: Mapping[str, float] | None = None
-    """For ``measure``: run each period, ``{"sim_time": x}`` or ``{"steps": n}``,
-    instead of after every step."""
+    """For ``measure``: run each period, ``{"sim_time": x}``, ``{"steps": n}``, or
+    ``{"wall_seconds": s}``, instead of after every step."""
 
 
 def load_reward_hooks(root: Path, entries: Sequence[Mapping[str, Any]]) -> list[RewardHook]:
@@ -290,6 +293,10 @@ class AppHost:
         self.horizon_reached = False
         self._measured_at: float | None = None
         self._scheduled_recorded: dict[str, Any] = {}
+        self.lock = threading.RLock()
+        """Held while a request changes or reads the Apps, and by each wall-clock tick."""
+        self._wall_stop = threading.Event()
+        self._wall_thread: threading.Thread | None = None
         self._snapshot_store = Path(snapshot_store or ".")
         self.snapshots: Snapshotter | None = (
             WorkspaceSnapshots(
@@ -468,6 +475,7 @@ class AppHost:
             The same report as :meth:`report`.
         """
         self.finished = True
+        self._wall_stop.set()
         report = self.report()
         if self.snapshots is not None and self.snapshots.available:
             # What the Harness left behind, for Verifiers that read the workspace.
@@ -534,6 +542,9 @@ class AppHost:
             # A periodic metric's first point is the world as the episode starts.
             if hook.hook == "measure" and hook.every and hook.every.get("sim_time"):
                 self._measure_now(hook)
+        if self._wall_hooks():
+            self._measure_wall(self._wall_hooks())
+            self._start_wall_clock()
         if len(texts) == 1:
             observation, rendered = texts[0][1], texts[0][2]
         elif texts:
@@ -1012,8 +1023,11 @@ class AppHost:
             if hook.hook == "measure" and steps and self.steps % int(steps) == 0:
                 self._measure_now(hook)
 
-    def _measure_now(self, hook: RewardHook) -> None:
-        """Run one periodic ``measure`` hook on the Apps as they stand now."""
+    def _measure_now(self, hook: RewardHook, *, at: float | None = None) -> None:
+        """Run one periodic ``measure`` hook on the Apps as they stand now.
+
+        ``at`` is the wall time, in seconds since the epoch, kept on the point.
+        """
         if not self.verifiers:
             return
         step = Step(
@@ -1027,7 +1041,77 @@ class AppHost:
             source="environment",
             now=self.now,
         )
-        self._measure_hook(hook, step, "")
+        self._measure_hook(hook, step, "", at=at)
+
+    # Wall-clock measurement.
+
+    def _wall_hooks(self) -> list[RewardHook]:
+        return [
+            hook
+            for hook in self.verifiers
+            if hook.hook == "measure" and hook.every and hook.every.get("wall_seconds")
+        ]
+
+    def _start_wall_clock(self) -> None:
+        """Start the thread that measures on wall-clock periods, once, if any hook has one."""
+        hooks = self._wall_hooks()
+        if not hooks or self._wall_thread is not None or self.finished:
+            return
+        self._wall_stop.clear()
+        self._wall_thread = threading.Thread(
+            target=self._wall_clock, args=(hooks,), name="plural-wall-clock", daemon=True
+        )
+        self._wall_thread.start()
+
+    def _wall_clock(self, hooks: Sequence[RewardHook]) -> None:
+        """Measure each hook at every tick of its period until the episode ends.
+
+        Each tick holds the host lock, so it never runs while an action does.
+        It runs whether or not the Agent acts. A tick that falls behind skips
+        the periods it missed rather than measuring them all at once.
+        """
+        periods = [float(hook.every["wall_seconds"]) for hook in hooks if hook.every]
+        started = time.monotonic()
+        due = [started + period for period in periods]
+        while not self._wall_stop.is_set():
+            wait = min(due) - time.monotonic()
+            if wait > 0:
+                self._wall_stop.wait(wait)
+                continue
+            now = time.monotonic()
+            ready = [hook for hook, moment in zip(hooks, due, strict=True) if moment <= now]
+            with self.lock:
+                if self._wall_stop.is_set() or self.finished:
+                    return
+                try:
+                    self._measure_wall(ready)
+                except Exception:  # noqa: BLE001 - a broken tick never stops the clock
+                    traceback.print_exc()
+            for index, period in enumerate(periods):
+                while due[index] <= now:
+                    due[index] += period
+
+    def _measure_wall(self, hooks: Sequence[RewardHook]) -> None:
+        """Refresh each App that defines ``refresh``, then run each hook, with wall time.
+
+        A ``refresh`` that raises is recorded as a failure of each hook, which
+        then takes no point this tick: it would measure stale State.
+        """
+        at = time.time()
+        for name, app in self.apps.items():
+            if type(app).refresh is App.refresh:
+                continue
+            try:
+                app.refresh()
+            except Exception as exc:  # noqa: BLE001 - a refresh never fails the episode
+                error = f"App {name!r} refresh failed: {described(exc)}"
+                for hook in hooks:
+                    self._metric_failures.append(
+                        self._redact({"step": self.steps, "verifier": hook.name, "error": error})
+                    )
+                return
+        for hook in hooks:
+            self._measure_now(hook, at=at)
 
     def _within(
         self, seconds: float, call: Callable[[], Any], undo: Callable[[], None] | None = None
@@ -1399,6 +1483,7 @@ class AppHost:
                 self._log[-1]["source"] = "intervention"
             self.opening = envelope
         self._base_step = self.steps
+        self._start_wall_clock()
         return self.opening
 
     def turn(self) -> tuple[str, ...] | None:
@@ -1545,7 +1630,11 @@ class AppHost:
         return payload
 
     def close(self) -> None:
-        """Close every App, ignoring failures so each one gets the chance."""
+        """Stop the wall clock and close every App, ignoring failures so each gets the chance."""
+        self._wall_stop.set()
+        thread = self._wall_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=WALL_JOIN_SECONDS)
         for app in self.apps.values():
             with contextlib.suppress(Exception):
                 app.close()
@@ -1640,7 +1729,9 @@ class AppHost:
             if hook.hook == "measure" and not hook.every:
                 self._measure_hook(hook, step, acting)
 
-    def _measure_hook(self, hook: RewardHook, step: Step, acting: str) -> None:
+    def _measure_hook(
+        self, hook: RewardHook, step: Step, acting: str, *, at: float | None = None
+    ) -> None:
         elapsed = round(time.monotonic() - self._clock, 3)
         try:
             values, seats = _measured(hook, hook.fn(step), self.seats)
@@ -1660,6 +1751,8 @@ class AppHost:
         }
         if seats:
             point["seats"] = seats
+        if at is not None:
+            point["at"] = at
         clock = self._sim_time(acting)
         if clock is not None:
             point["sim_time"] = clock

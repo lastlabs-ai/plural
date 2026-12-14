@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from pydantic import (
+    ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
     field_validator,
@@ -595,7 +596,8 @@ class ExecutionLimits(FrozenModel):
 
     The defaults apply when ``limits`` is left out of an Environment: no turn
     cap, and 600 seconds. Set ``max_turns`` to any positive number to cap turns.
-    ``max_seconds`` always stops the run.
+    ``max_seconds`` always stops the run. Only a Task in a live Benchmark may
+    set it to null, for an episode that never ends on its own.
     """
 
     max_turns: int | None = Field(
@@ -604,10 +606,11 @@ class ExecutionLimits(FrozenModel):
         description="Turns the Agent may take. Null, the default, means no cap. "
         "Set any positive number to stop the run after that many actions.",
     )
-    max_seconds: float = Field(
+    max_seconds: float | None = Field(
         default=600,
         gt=0,
-        description="Seconds the episode may run. The default is 600, ten minutes.",
+        description="Seconds the episode may run. The default is 600, ten minutes. Null "
+        "means no cap, which only a Task in a live Benchmark may have.",
     )
     max_cost_usd: float | None = Field(
         default=None,
@@ -621,6 +624,20 @@ class ExecutionLimits(FrozenModel):
         "Trial can be forked from any step. Files past the cap are recorded as skipped. "
         "0 turns snapshots off.",
     )
+
+
+def episode_seconds(limits: ExecutionLimits) -> float:
+    """An episode's ``max_seconds``, which every episode a Job runs has.
+
+    Returns:
+        The seconds.
+
+    Raises:
+        ValueError: When ``max_seconds`` is null; a Job refuses such a Task.
+    """
+    if limits.max_seconds is None:
+        raise ValueError("this episode has no max_seconds, so a Job cannot run it")
+    return limits.max_seconds
 
 
 ClockUnit = Literal["second", "minute", "hour", "day", "week"]
@@ -699,16 +716,78 @@ class Horizon(FrozenModel):
         return self
 
 
+WALL_UNITS: dict[str, float] = {"s": 1.0, "m": 60.0, "h": 3600.0}
+_WALL_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smh])\s*$")
+
+
+def wall_duration(value: Any) -> float:
+    """Seconds in a wall-clock duration such as ``30s``, ``15m``, or ``1h``.
+
+    Returns:
+        The duration in seconds.
+
+    Raises:
+        ValueError: When ``value`` is not a positive number with a unit.
+
+    Examples:
+        >>> wall_duration("15m")
+        900.0
+    """
+    match = _WALL_PATTERN.match(value) if isinstance(value, str) else None
+    if match is None or float(match.group(1)) <= 0:
+        raise ValueError(
+            f"wall takes a duration with a unit, such as 30s, 15m, or 1h; got {value!r}"
+        )
+    return float(match.group(1)) * WALL_UNITS[match.group(2)]
+
+
+def _wall_schema(schema: dict[str, Any]) -> None:
+    schema.setdefault("properties", {})["wall"] = {
+        "type": "string",
+        "pattern": _WALL_PATTERN.pattern,
+        "description": "A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.",
+    }
+
+
 class Every(FrozenModel):
-    """A period: every ``sim_time`` clock units, or every ``steps`` steps."""
+    """A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.
+
+    ``wall_seconds`` is real time, kept by the App host whether or not the
+    Agent acts. In YAML, ``every: {wall: 15m}`` is the same as
+    ``every: {wall_seconds: 900}``.
+    """
+
+    model_config = ConfigDict(json_schema_extra=_wall_schema)
 
     sim_time: float | None = Field(default=None, gt=0)
     steps: int | None = Field(default=None, ge=1)
+    wall_seconds: float | None = Field(default=None, gt=0)
+
+    @model_serializer(mode="wrap")
+    def _omit_wall(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        # A period without wall time serializes, and hashes, as it did before it.
+        if isinstance(data, dict) and self.wall_seconds is None:
+            data.pop("wall_seconds", None)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wall(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or "wall" not in value:
+            return value
+        payload = dict(value)
+        seconds = wall_duration(payload.pop("wall"))
+        if payload.get("wall_seconds") not in (None, seconds):
+            raise ValueError("give the wall-clock period once: wall or wall_seconds")
+        payload["wall_seconds"] = seconds
+        return payload
 
     @model_validator(mode="after")
     def _one(self) -> Every:
-        if (self.sim_time is None) == (self.steps is None):
-            raise ValueError("give exactly one of sim_time or steps")
+        given = [self.sim_time, self.steps, self.wall_seconds]
+        if sum(item is not None for item in given) != 1:
+            raise ValueError("give exactly one of sim_time, steps, or wall")
         return self
 
 
@@ -981,6 +1060,11 @@ class EnvironmentDefinition(FrozenModel):
                     f"Environment {self.name!r} sets {', '.join(needs)}, which needs a clock, "
                     "such as clock: {unit: day}."
                 )
+        if self.checkpoint_every is not None and self.checkpoint_every.wall_seconds is not None:
+            raise ValueError(
+                f"Environment {self.name!r} sets checkpoint_every.wall, but a run checkpoint "
+                "is saved every sim_time clock units or steps steps. Use one of those."
+            )
         if self.clock is not None and self.party is not None:
             raise ValueError(
                 f"Environment {self.name!r} has a clock and a party. A clock is for one "
@@ -1116,6 +1200,7 @@ Secret = SecretReference
 __all__ = [
     "UNIT_SECONDS",
     "WAIT_ACTION",
+    "WALL_UNITS",
     "Clock",
     "Every",
     "Horizon",
@@ -1133,6 +1218,8 @@ __all__ = [
     "Runtime",
     "Secret",
     "SecretReference",
+    "episode_seconds",
     "party_seats",
     "wait_action",
+    "wall_duration",
 ]

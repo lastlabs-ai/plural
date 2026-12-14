@@ -698,7 +698,8 @@ def serve(root: Path, private: Path | None = None) -> None:
             activity[0] = time.monotonic()
             stop = False
             try:
-                pending.response, stop = _handle(host, private, pending.request, control)
+                with host.lock:
+                    pending.response, stop = _handle(host, private, pending.request, control)
             except Exception as exc:  # noqa: BLE001 - every failure answers the caller
                 traceback.print_exc()
                 pending.response = _failure(pending.request, exc)

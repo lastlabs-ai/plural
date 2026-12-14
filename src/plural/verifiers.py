@@ -1052,7 +1052,8 @@ class CodeVerifier(Verifier):
     measure: Any = None
     measure_every: Every | None = None
     """Run ``measure`` once a period instead of after every step: every
-    ``sim_time`` clock units, or every ``steps`` steps. In YAML it is
+    ``sim_time`` clock units, every ``steps`` steps, or every ``wall`` of real
+    time, such as ``15m``, whether or not the Agent acts. In YAML it is
     ``measure: {python: verify.py:measure, every: {sim_time: 1}}``."""
     runtime: VerifierRuntime = Field(default_factory=VerifierRuntime)
     result_path: str = "verifier-result.json"

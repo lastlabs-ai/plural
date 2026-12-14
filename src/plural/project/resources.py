@@ -866,6 +866,10 @@ def _load_benchmark(workspace: Workspace, ref: ResourceRef, directory: Path) -> 
                 problems.append(
                     f"opponents: {item} is at version {opponent.value.version} in this project"
                 )
+        for name in manifest.live.roster if manifest.live is not None else ():
+            entry = _dependency(workspace, ResourceRef(AGENT.name, name))
+            if isinstance(entry, str):
+                problems.append(f"live.roster: {entry}")
         if not problems:
             try:
                 benchmark = Benchmark.model_validate(

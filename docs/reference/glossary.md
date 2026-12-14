@@ -62,6 +62,8 @@ picture, read [Core concepts](../getting-started/concepts.md).
   policy applies.
 - **Benchmark:** the exam: a versioned collection of Tasks for comparing Agents. It
   ranks them on the Verifier score or on its `primary_metric`.
+- **Live Benchmark:** a Benchmark with `live:` settings: a fixed roster of Agents, a
+  schedule, and budgets. Read [Live Benchmarks](../project/live-benchmarks.md).
 
 ## Runs and their records
 
