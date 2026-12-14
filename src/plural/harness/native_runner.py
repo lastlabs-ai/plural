@@ -425,8 +425,13 @@ def _run(
         tools.append(_FINISH_TOOL)
     policy = agent.get("context") if isinstance(agent.get("context"), dict) else {}
     workspace = _WorkspaceTools(environment, denials) if profile in _WORKSPACE_PROFILES else None
+    memory: _WorkspaceTools | None = None
     if workspace is not None:
         tools = workspace.declarations()
+    elif environment.get("memory") and profile in _ACTION_PROFILES:
+        # With Apps, the file tools reach only the Agent's Volume, never the workspace.
+        memory = _WorkspaceTools(environment, denials, memory_only=True, reserved=set(actions))
+        tools = [*tools, *memory.declarations()]
     kits = _Toolkits(agent.get("toolkits"), environment)
     tools = [*tools, *kits.declarations()]
     catalog_model = str(agent.get("model") or "")
@@ -566,8 +571,9 @@ def _run(
                 messages.append(outcome.message)
                 returned.append((_call_name(call), outcome.parts))
                 continue
-            if workspace is not None:
-                outcome = workspace.dispatch(call, deadline, turn)
+            own = workspace if workspace is not None else memory
+            if own is not None and (own is workspace or _call_name(call) in own.offered):
+                outcome = own.dispatch(call, deadline, turn)
                 if outcome.transition is not None:
                     _record_outcome(episode, started, turn, call, outcome)
                 messages.append(outcome.message)
@@ -1035,6 +1041,11 @@ _HIDDEN = (".plural", ".apphost-")
 """Folders the workspace tools never show: Plural's own, and the App host's."""
 _WORKSPACE_LIST_LIMIT = 500
 _RUN_TIMEOUT_SECONDS = 120.0
+# Keep in sync with plural.volumes.MEMORY_MOUNT.
+_MEMORY_MOUNT = "/memory"
+_MEMORY_NOTE = (
+    " Your memory folder is /memory: what you keep there is still there in your next session."
+)
 
 
 class _WorkspaceTools:
@@ -1044,24 +1055,43 @@ class _WorkspaceTools:
     each call is reported to the App host, when there is one, as a Harness tool step.
     """
 
-    def __init__(self, environment: dict[str, Any], denials: list[dict[str, str]]) -> None:
+    def __init__(
+        self,
+        environment: dict[str, Any],
+        denials: list[dict[str, str]],
+        *,
+        memory_only: bool = False,
+        reserved: set[str] | None = None,
+    ) -> None:
         self.environment = environment
-        self.cwd = Path(
-            _workspace_path(str(environment.get("workspace") or "/workspace/environment"))
+        given = environment.get("memory")
+        # The Agent's Volume, when one is mounted; the model names it /memory.
+        self.memory = Path(str(given)).resolve() if given else None
+        self.memory_only = memory_only and self.memory is not None
+        workspace = str(environment.get("workspace") or "/workspace/environment")
+        self.cwd = (
+            self.memory
+            if self.memory_only and self.memory is not None
+            else Path(_workspace_path(workspace))
         )
         self.root = Path(_workspace_path("/workspace")).resolve()
         denied = {item["capability"] for item in denials}
         self.offered = {
-            name: spec for name, spec in WORKSPACE_TOOLS.items() if spec["capability"] not in denied
+            name: spec
+            for name, spec in WORKSPACE_TOOLS.items()
+            if spec["capability"] not in denied and name not in (reserved or set())
         }
 
     def declarations(self) -> list[dict[str, Any]]:
+        note = _MEMORY_NOTE if self.memory is not None else ""
+        if self.memory_only:
+            note += " Paths must be under /memory."
         return [
             {
                 "type": "function",
                 "function": {
                     "name": name,
-                    "description": spec["description"],
+                    "description": spec["description"] + note,
                     "parameters": spec["parameters"],
                 },
             }
@@ -1100,6 +1130,17 @@ class _WorkspaceTools:
         raw = arguments.get("path", default)
         if not isinstance(raw, str) or not raw:
             raise ValueError("path is required")
+        if self.memory is not None and (
+            raw == _MEMORY_MOUNT or raw.startswith(_MEMORY_MOUNT + "/") or self.memory_only
+        ):
+            inner = raw[len(_MEMORY_MOUNT) :] if raw.startswith(_MEMORY_MOUNT) else raw
+            if self.memory_only and not raw.startswith(_MEMORY_MOUNT) and raw.startswith("/"):
+                raise ValueError(f"{raw} is outside /memory")
+            # A link that leads out of the memory folder resolves outside it, and is refused.
+            path = (self.memory / inner.lstrip("/")).resolve()
+            if path != self.memory and not path.is_relative_to(self.memory):
+                raise ValueError(f"{raw} is outside /memory")
+            return path
         path = (self.cwd / raw).resolve()
         if path != self.root and not path.is_relative_to(self.root):
             raise ValueError(f"{raw} is outside the workspace")
@@ -1142,6 +1183,14 @@ class _WorkspaceTools:
     def _list_files(self, arguments: dict[str, Any], deadline: float) -> tuple[str, bool]:
         folder = self._path(arguments, ".")
         found = []
+        if self.memory is not None and folder.is_relative_to(self.memory):
+            for path in sorted(folder.rglob("*")):
+                if path.is_file() and not path.is_symlink():
+                    found.append(f"{_MEMORY_MOUNT}/{path.relative_to(self.memory).as_posix()}")
+                if len(found) >= _WORKSPACE_LIST_LIMIT:
+                    found.append("[more files not shown]")
+                    break
+            return "\n".join(found) or "(no files)", False
         for path in sorted(folder.rglob("*")):
             relative = path.relative_to(self.root)
             if any(part.startswith(_HIDDEN) for part in relative.parts) or not path.is_file():

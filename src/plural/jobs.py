@@ -1437,9 +1437,11 @@ class TrialResult(FrozenModel):
     """For an execution that continued an interrupted one from its latest run
     checkpoint: where, and what it carried over."""
     volume_in: VolumeVersion | None = None
-    """The Volume version the Agent started from. ``None`` until Volumes exist."""
+    """The Volume version the Agent started from. ``None`` without a Volume, or for an
+    empty one."""
     volume_out: VolumeVersion | None = None
-    """The Volume version a ``learn`` Trial wrote. ``None`` for every other Trial."""
+    """The Volume version current when the execution ended: the one it saved, or the one
+    it started from when nothing changed. ``None`` without a Volume."""
 
     @model_validator(mode="after")
     def _shape(self) -> TrialResult:

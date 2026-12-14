@@ -4103,6 +4103,12 @@
         "title": "Tool Overrides",
         "type": "object"
       },
+      "volume": {
+        "default": false,
+        "description": "Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.",
+        "title": "Volume",
+        "type": "boolean"
+      },
       "metadata": {
         "additionalProperties": true,
         "title": "Metadata",

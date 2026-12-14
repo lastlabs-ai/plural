@@ -36,6 +36,7 @@ from plural.sandbox import (
     SandboxProvider,
 )
 from plural.tasks import TaskDefinition
+from plural.volumes import VolumeSave, VolumeSnapshotter, VolumeVersion
 
 
 class TrialRunner:
@@ -128,8 +129,16 @@ class TrialRunner:
         model_identity: LocalModelIdentity | None = None,
         resume_from: ResumePoint | None = None,
         budget_usd: float | None = None,
+        volume: VolumeSnapshotter | None = None,
+        volume_version: str | None = None,
     ) -> None:
         self.spec = spec
+        self.volume = volume
+        """The Agent's Volume, mounted for an Agent with ``volume: true``."""
+        self.volume_version = volume_version
+        """The version to mount; the Volume's latest when ``None``."""
+        self.volume_save: VolumeSave | None = None
+        """What the last execution saved to the Volume, for its ``version`` event."""
         self.job_spec = job_spec
         self.resume_from = resume_from
         self.budget_usd = budget_usd
@@ -201,12 +210,18 @@ class TrialRunner:
         """Run one TrialExecution."""
         attempt = self._plan(retry, execution_id)
         heartbeat = self._begin(attempt)
+        volume_in: VolumeVersion | None = None
+        self.volume_save = None
         try:
             await self._authorize(attempt)
             handle = await self._provision(attempt)
             try:
                 await self._setup(attempt, handle)
-                await self._execute(attempt, handle)
+                volume_in = await self._mount_volume()
+                try:
+                    await self._execute(attempt, handle)
+                finally:
+                    await self._save_volume()
                 await self._collect(attempt, handle)
                 await self._verify(attempt)
             finally:
@@ -216,8 +231,31 @@ class TrialRunner:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             result = await self._failed(attempt, exc)
+        if self.volume_save is not None:
+            result = result.model_copy(
+                update={"volume_in": volume_in, "volume_out": self.volume_save.version}
+            )
         await self._record(attempt, result, heartbeat)
         return result
+
+    @property
+    def _uses_volume(self) -> bool:
+        return self.volume is not None and self.agent.agent.volume
+
+    async def _mount_volume(self) -> VolumeVersion | None:
+        """Put the pinned Volume version in its folder before the Harness starts."""
+        if not self._uses_volume:
+            return None
+        assert self.volume is not None
+        return await asyncio.to_thread(self.volume.start, self.volume_version)
+
+    async def _save_volume(self) -> None:
+        """Save the Volume's folder as its next version once the Harness has stopped."""
+        if not self._uses_volume or not (self.volume and self.volume.available):
+            return
+        self.volume_save = await asyncio.to_thread(
+            self.volume.end, execution_id=None, source="segment_end"
+        )
 
     @property
     def seat_names(self) -> tuple[str, ...]:

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Volumes, version 1: an Agent's persistent `/memory` folder, stored as content-addressed blobs plus one manifest per version. A version's id is the SHA-256 of its manifest, and each version names its parent. Read *Live Benchmarks*.
+- `volume: true` on an Agent gives it a Volume. An Agent without it keeps its version hash. An External Agent refuses it.
+- `plural.volumes.VolumeSnapshotter`, run on Plural's side and never as the Agent's OS user. `start(version)` downloads a version into the folder, caching blobs by hash, and gives the files to the Agent's OS user. `end(execution_id=..., source=...)` saves the folder as the next version and returns a `VolumeSave` with a diff summary. It never follows a symbolic link. A save over the size cap (1 GiB by default) is refused, and the previous version stays current.
+- Before a version is saved, each new or changed file is checked for secrets: the run's credential and secret values, and common key formats. A file that holds one is left out, listed in `VolumeSave.skipped` with the kind of secret, never the value. The check is `plural.secret_scan.find_secrets`.
+- `LocalVolumeStore` keeps versions in a folder, for offline runs and tests. `HostedVolumeStore` keeps them in the hosted project.
+- `plural.volumes.version_event` and `emit_version` build the live stream's `version` event from a `VolumeSave`.
+- With a Volume mounted, the native Harness's file tools reach `/memory` beside the workspace. In an Environment with Apps, `read_file`, `write_file` and `list_files` are offered for `/memory` only.
+- A Trial execution whose Agent has a Volume records `volume_in` and `volume_out`.
+
 ## [0.41.0] - 2026-12-14
 
 ### Added
