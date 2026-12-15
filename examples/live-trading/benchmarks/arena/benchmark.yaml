@@ -14,16 +14,15 @@ tasks:
   - make-money
 primary_metric: portfolio_usd
 live:
-  # Pending L6, the self-versioning Harness: claude-self and gpt-self, the same models
-  # with loop: self, join the roster.
-  roster: [claude-native, gpt-native]
-  # Pending L3: credentials: [ALPACA_KEY], so a run refuses to start until every roster
-  # Agent has a key bound. Today the App refuses the first action without one.
+  roster: [claude-native, gpt-native, claude-self, gpt-self]
+  # A run refuses to start until every roster Agent has a key bound.
+  credentials: [ALPACA_KEY]
   schedule:
     timezone: America/New_York
     days: [mon, tue, wed, thu, fri]
     hours: "09:30-16:00"
-    # Pending L3: holidays and early closes will come from calendar: XNYS.
+    # Holidays and early closes come from the exchange calendar.
+    calendar: XNYS
   segment: day
   budgets:
     daily_usd_per_agent: 5

@@ -29,8 +29,8 @@ runtime:
   # with Alpaca's hosts denied to the Agent's user (the App host still reaches them):
   # network: {mode: open, deny: [paper-api.alpaca.markets, api.alpaca.markets, data.alpaca.markets]}
 
-# One market session. A live run will cut the arena into day segments (L3) and can then
-# drop the time limit (max_seconds: null), which only a live Benchmark allows.
+# One market session. The simulated Tasks share this Environment, and only a live
+# Benchmark allows a null max_seconds, so the limit stays until the live Tasks get their own.
 limits:
   max_turns: 400
   max_seconds: 23400

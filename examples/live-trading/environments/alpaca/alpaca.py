@@ -531,7 +531,7 @@ class Alpaca(App[Brokerage]):
         """
         state = self.state
         if not state.ledger_id:
-            state.ledger_id = ledger_prefix(getattr(self, "trial_key", None))
+            state.ledger_id = ledger_prefix(self.trial_key)
         state.allocation = self.allocation_usd if self._shared else 0.0
 
     def _last_minute(self) -> int:

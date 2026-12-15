@@ -904,9 +904,10 @@ def test_the_project_validates_and_the_arenas_are_live(workspace: Workspace) -> 
         live = benchmark.live
         assert live is not None and benchmark.primary_metric == "portfolio_usd"
         assert [item.name for item in benchmark.tasks] == tasks
-        assert live.roster == ("claude-native", "gpt-native")
+        assert live.roster == ("claude-native", "gpt-native", "claude-self", "gpt-self")
         assert live.schedule is not None and live.schedule.hours == "09:30-16:00"
         assert live.schedule.days == ("mon", "tue", "wed", "thu", "fri")
+        assert live.schedule.calendar == "XNYS" and live.credentials == ("ALPACA_KEY",)
         assert live.segment == "day" and live.public_delay_minutes == 15
         assert live.budgets.daily_usd_per_agent == 5
     offline = {"arena-sim": "own", "arena-shared-sim": "shared"}
