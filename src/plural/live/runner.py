@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from plural.apps.workspace import BUNDLE_FILE
+from plural.budget import BUDGET_EXHAUSTED
 from plural.checkpoints import build_checkpoint
 from plural.common import ErrorCode
 from plural.credentials import (
@@ -62,7 +63,6 @@ LANE_FILE = "live.json"
 RETRY_SECONDS = 300.0
 """How long, in run time, a Trial waits after a failed segment; doubled each time in a row."""
 RETRY_MAX_SECONDS = 3600.0
-BUDGET_EXHAUSTED = "budget_exhausted"
 HARNESS_RELOAD = "harness_reload"
 """A self-versioning Harness reloaded its code (L6): its next segment starts at once."""
 """The stop reason of an episode cut short by the Agent's budget key (L4)."""

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `plural.budget`: `Budget`, with `line()` (`Budget: $1.82 of $5.00 used today.`), and `BudgetExhausted`, raised when the gateway refuses a call with HTTP 402 `budget_exhausted`. Read *Know what you spend* in *Live Benchmarks*.
+- `HarnessAgent.complete()` returns the call's `cost_usd` and the Agent's `budget`. `HarnessAgent.budget()` reads it from `GET /v1/budget`. `HarnessAgent.child(name)` makes a sub-agent whose key, from `POST /v1/budget/child-keys`, draws on the Agent's budget.
+- The built-in Harness starts each observation with the budget line when a limit applies, and ends the episode with the new stop reason `budget_exhausted` when the budget runs out. A Trial that ends that way without a score counts as an infrastructure error, never the Agent's failure. A class Harness that lets `BudgetExhausted` through ends the same way.
+- With no gateway budget, `PLURAL_BUDGET_LIMIT_USD`, `PLURAL_BUDGET_SPENT_USD`, and `PLURAL_BUDGET_PRICES` set a budget counted in the Harness process, priced from each response or the model catalog.
+- A tool kit tool can declare `cost_usd` per call. The built-in Harness records it on the step and counts it in the budget line; the gateway doesn't charge it yet.
 - A run that records to the hosted platform sends model calls and actions while the episode runs, about once a second, not only when it ends. Each action is sent once the App host has recorded it. The events use the same keys as the final upload, which skips the ones already sent, so nothing is stored twice. Read *Live Benchmarks*.
 - Each wall-clock point is sent as a `measurement` event: the metric, value, unit and time, or `ok: false` and the error when the point failed. A failed point now records its wall time as `at`.
 - `status`, `version` and `harness_fallback` are new event kinds for live runs. `plural.execution.report.live_event()` builds any of the four, and `HostedTracker.emit()` sends one from any thread.

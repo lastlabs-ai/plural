@@ -26,6 +26,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from plural.budget import BUDGET_LIMIT_VARIABLE, BUDGET_SPENT_VARIABLE
 from plural.credentials import CredentialValue
 from plural.jobs import JobSpec
 from plural.live.clock import Clock, SimClock
@@ -35,8 +36,8 @@ from plural.live.volumes import Snapshotter, local_snapshotter
 from plural.metrics import METRICS_FILE
 from plural.tasks import LiveSettings
 
-BUDGET_LIMIT = "PLURAL_BUDGET_LIMIT_USD"
-BUDGET_SPENT = "PLURAL_BUDGET_SPENT_USD"
+BUDGET_LIMIT = BUDGET_LIMIT_VARIABLE
+BUDGET_SPENT = BUDGET_SPENT_VARIABLE
 EVENTS_FILE = "live-events.jsonl"
 NOT_MEASURED = "not measured: out of credits"
 
