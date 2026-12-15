@@ -29,9 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A detached or live run's sandbox closes `/workspace/detached` (the run's log, the project and the Job's records) and its config folder to every user but the runner's, mode 0700, before it unpacks anything.
 - One hosted credential may be bound to several roster Agents, as for a shared account; each Agent's binding serves all its Tasks.
 - A live segment ended for a pause records that pause as why it ended, even when the pause is over by the time the segment has wound down.
-
-### Changed
-
 - CI splits the tests into four shards and the examples into three, balanced by `.test_durations`. The weekly *Test durations* workflow times them on CI's runners and uploads a fresh file, `scripts/update_test_durations.py` does the same locally, and `scripts/run_examples.py` takes `--shard i/n`. A PR that changes only docs or Markdown skips the tests, the examples and the re-score image, and runs just the tests that read the docs.
 
 ### Fixed
