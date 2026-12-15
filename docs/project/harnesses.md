@@ -229,7 +229,10 @@ class SupportHarness(Harness):
 ```
 
 - `task` has `id`, `name`, `instructions`, `info`, and `metadata`.
-- `agent.complete(messages, tools=...)` calls the Job's model gateway.
+- `agent.complete(messages, tools=...)` calls the Job's model gateway. The completion
+  has `text`, `tool_calls`, `usage`, `cost_usd`, and `budget`. `agent.budget()` reads
+  the budget at any time, and `agent.child(name)` makes a sub-agent that draws on it.
+  Read [Know what you spend](live-benchmarks.md#know-what-you-spend).
 - `agent.context` is the Agent's
   [context policy](agents.md#keep-a-long-episode-in-context), or `None`. To declare the
   strategies your loop carries out, override the classmethod `context_strategies()`.

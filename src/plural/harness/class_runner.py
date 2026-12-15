@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel
 
+from plural.budget import BudgetExhausted
 from plural.harness.deadline import episode_deadline
 from plural.harness.episode import EPISODE_FILE, EpisodeRecorder
 from plural.harness.interface import (
@@ -72,6 +73,14 @@ def main(argv: list[str] | None = None) -> None:
             value = asyncio.run(_await_value(value))
         result = _normalize(value)
         _write_result(result, environment)
+    except BudgetExhausted as exc:
+        # The budget ran out mid-action: end the episode cleanly, never as the
+        # Harness's failure.
+        _write_result(
+            HarnessResult(response="", metadata={"budget": _budget(exc)}),
+            environment,
+            stop_reason="budget_exhausted",
+        )
     except Exception as exc:  # noqa: BLE001 - normalize user Harness failures
         print(
             json.dumps(
@@ -140,8 +149,19 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, sort_keys=True, default=_encodable)
 
 
-def _outcome(environment: HarnessEnvironment) -> dict[str, Any]:
+def _budget(exc: BudgetExhausted) -> dict[str, Any] | None:
+    return exc.budget.as_dict() if exc.budget is not None else None
+
+
+def _outcome(environment: HarnessEnvironment, stop_reason: str | None = None) -> dict[str, Any]:
     """How the episode ended, from the Environment's last transition."""
+    if stop_reason is not None:
+        return {
+            "stop_reason": stop_reason,
+            "terminated": environment.terminated,
+            "truncated": True,
+            "turns": environment.turns,
+        }
     if environment.terminated:
         stop_reason = "environment_terminated"
     elif environment.truncated:
@@ -156,12 +176,14 @@ def _outcome(environment: HarnessEnvironment) -> dict[str, Any]:
     }
 
 
-def _write_result(result: HarnessResult, environment: HarnessEnvironment) -> None:
+def _write_result(
+    result: HarnessResult, environment: HarnessEnvironment, *, stop_reason: str | None = None
+) -> None:
     trace_id = result.trace_id or str(uuid4())
     payload = {
         "response": result.response,
         "trace_id": trace_id,
-        **_outcome(environment),
+        **_outcome(environment, stop_reason),
         **result.metadata,
     }
     Path("result.json").write_text(

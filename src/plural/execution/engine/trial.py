@@ -16,11 +16,12 @@ from plural.changes import ForkPoint
 from plural.checkpoints import Checkpoint
 from plural.credentials import CredentialValue
 from plural.execution.apps import AppHostSession
-from plural.execution.engine import collect, execute, plan, policy, score, setup, verify
+from plural.execution.engine import collect, execute, plan, policy, score, setup, stream, verify
 from plural.execution.engine.collect import RESULT_FILES, _redact_bytes, first_json_mapping
 from plural.execution.engine.plan import (
     GatewayKeys,
     GatewayUsageReader,
+    LiveSegment,
     ResumePoint,
     _Player,
 )
@@ -96,12 +97,19 @@ class TrialRunner:
 
     _begin = execute._begin
     _execute = execute._execute
+    _segment_seconds = execute._segment_seconds
+    _watch_segment = execute._watch_segment
     _run_player = execute._run_player
     _start_journal = execute._start_journal
     _write_journal = execute._write_journal
     _episode_gateway = execute._episode_gateway
     _heartbeat = execute._heartbeat
     request_segment_end = execute.request_segment_end
+
+    _begin_stream = stream._begin_stream
+    _open_stream = stream._open_stream
+    _mirror = stream._mirror
+    _close_stream = stream._close_stream
 
     _collect = collect._collect
     _collect_workspace = collect._collect_workspace
@@ -149,6 +157,8 @@ class TrialRunner:
         model_identity: LocalModelIdentity | None = None,
         resume_from: ResumePoint | None = None,
         budget_usd: float | None = None,
+        stream_records: bool = False,
+        live: LiveSegment | None = None,
         volume: VolumeSnapshotter | None = None,
         volume_version: str | None = None,
         emit: EventEmitter | None = None,
@@ -167,6 +177,18 @@ class TrialRunner:
         """For ``harness: self``: which loop ran last, ``seed`` or ``volume@<version>``."""
         self._segment: execute._Segment | None = None
         self.job_spec = job_spec
+        self.live = live
+        """The live segment this execution runs, for a live Benchmark's runner."""
+        self.stream_records = stream_records
+        """Whether to mirror each execution's records as they happen, for a tracker."""
+        self._stream: (
+            tuple[SandboxProvider, SandboxHandle, AppHostSession | None, _Player, dict[str, str]]
+            | None
+        ) = None
+        self._stream_dir: Path | None = None
+        self._stream_cursors: dict[str, int] = {}
+        self._stream_episode = 0
+        self._stream_lock = asyncio.Lock()
         self.resume_from = resume_from
         self.budget_usd = budget_usd
         """At most what this execution may spend on models, on top of its Environment's limit."""

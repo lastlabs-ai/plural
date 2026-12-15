@@ -14,6 +14,14 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from plural._renamed import renamed_attribute
+from plural.budget import (
+    Budget,
+    LocalBudget,
+    call_cost,
+    exhausted_error,
+    gateway_budget,
+    mint_child_key,
+)
 from plural.common import FrozenModel
 from plural.harness.deadline import call_timeout, episode_deadline
 from plural.harness.episode import EpisodeRecorder
@@ -56,6 +64,10 @@ class HarnessCompletion(FrozenModel):
     tool_calls: tuple[dict[str, Any], ...] = ()
     usage: dict[str, Any] = Field(default_factory=dict)
     raw: dict[str, Any] = Field(default_factory=dict)
+    cost_usd: float | None = None
+    """What the call cost, as the gateway billed it or at catalog price."""
+    budget: Budget | None = None
+    """The Agent's budget after the call, or ``None`` when no budget is known."""
 
 
 class HarnessAgent:
@@ -68,6 +80,7 @@ class HarnessAgent:
         model_resolution: dict[str, Any] | None = None,
         recorder: EpisodeRecorder | None = None,
         deadline: float | None = None,
+        local_budget: LocalBudget | None = None,
     ) -> None:
         """Create the Agent a Harness drives.
 
@@ -78,8 +91,15 @@ class HarnessAgent:
             deadline: The ``time.monotonic()`` at which the episode runs out of
                 time. Each model call may wait until then. Defaults to now plus
                 ``PLURAL_STOP_SECONDS``, or 600 seconds without it.
+            local_budget: What calls count against when the gateway reports no
+                budget. Defaults to the one ``PLURAL_BUDGET_LIMIT_USD`` sets.
         """
         self._recorder = recorder
+        self._local_budget = (
+            LocalBudget.from_environment() if local_budget is None else local_budget
+        )
+        self._key: str | None = None
+        self._gateway_budgets = False
         self._deadline = episode_deadline() if deadline is None else deadline
         self.raw = dict(payload)
         self.name = str(payload.get("name") or "")
@@ -123,7 +143,9 @@ class HarnessAgent:
             payload["tools"] = tools
         started = self._recorder.start() if self._recorder else None
         try:
-            response = _gateway_request(payload, call_timeout(self._deadline))
+            if not self._gateway_budgets and self._local_budget is not None:
+                self._local_budget.check()
+            response = _gateway_request(payload, call_timeout(self._deadline), key=self._key)
         except Exception as exc:
             if self._recorder and started:
                 self._recorder.model_call(
@@ -153,6 +175,13 @@ class HarnessAgent:
         )
         usage = response.get("usage")
         raw_usage = dict(usage) if isinstance(usage, dict) else {}
+        cost = call_cost(response, str(response.get("model") or model))
+        budget = Budget.from_payload(raw_usage.get("plural_budget"))
+        if budget is not None:
+            self._gateway_budgets = True
+        elif self._local_budget is not None:
+            self._local_budget.charge(cost or 0.0)
+            budget = self._local_budget.snapshot()
         if self._recorder and started:
             self._recorder.model_call(
                 started,
@@ -170,7 +199,51 @@ class HarnessAgent:
             tool_calls=tool_calls,
             usage=raw_usage,
             raw=response,
+            cost_usd=cost,
+            budget=budget,
         )
+
+    def budget(self) -> Budget | None:
+        """The Agent's budget now: from ``GET /v1/budget`` on the gateway, else counted here.
+
+        Returns:
+            The budget, or ``None`` when no limit is known and no gateway reports one.
+        """
+        base, key = _gateway_base()
+        if base and (self._key or key):
+            try:
+                reported = gateway_budget(base, self._key or key)
+            except (OSError, ValueError):
+                reported = None
+            if reported is not None:
+                return reported
+        return self._local_budget.snapshot() if self._local_budget is not None else None
+
+    def child(self, name: str, *, ttl_seconds: int | None = None) -> HarnessAgent:
+        """A sub-agent that calls the same model and draws on this Agent's budget.
+
+        On the gateway it gets its own key from ``POST /v1/budget/child-keys``,
+        whose spend counts toward this Agent's key and every key above it.
+        Offline, it counts against a child of this Agent's local budget.
+
+        Args:
+            name: What the sub-agent is for, recorded on its key.
+            ttl_seconds: How long its key lasts; never longer than this Agent's.
+
+        Returns:
+            The sub-agent, recording its calls with this Agent's.
+        """
+        sub = HarnessAgent(
+            self.raw,
+            model_resolution=self.model_resolution,
+            recorder=self._recorder,
+            deadline=self._deadline,
+            local_budget=self._local_budget.child() if self._local_budget is not None else None,
+        )
+        base, key = _gateway_base()
+        if base and (self._key or key):
+            sub._key, _ = mint_child_key(base, self._key or key, name, ttl_seconds=ttl_seconds)
+        return sub
 
 
 class HarnessStep(FrozenModel):
@@ -557,7 +630,19 @@ def _request_id(response: dict[str, Any]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _gateway_request(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+def _gateway_base() -> tuple[str, str]:
+    """The Plural gateway's URL and key, or empty strings off the gateway."""
+    if os.environ.get("PLURAL_AGENT_ENDPOINT"):
+        return "", ""
+    return (
+        (os.environ.get("PLURAL_GATEWAY_URL") or "").rstrip("/"),
+        os.environ.get("PLURAL_API_KEY") or "",
+    )
+
+
+def _gateway_request(
+    payload: dict[str, Any], timeout: float, *, key: str | None = None
+) -> dict[str, Any]:
     endpoint = (os.environ.get("PLURAL_AGENT_ENDPOINT") or "").rstrip("/")
     if endpoint:
         base = endpoint
@@ -570,7 +655,7 @@ def _gateway_request(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
                 "HarnessAgent.complete requires the Plural model gateway; "
                 "Job(client=...) and `plural run` configure it"
             )
-        key = os.environ.get("PLURAL_API_KEY") or ""
+        key = key or os.environ.get("PLURAL_API_KEY") or ""
         project = os.environ.get("PLURAL_PROJECT_ID")
     request = urllib.request.Request(
         f"{base}/chat/completions",
@@ -587,6 +672,9 @@ def _gateway_request(payload: dict[str, Any], timeout: float) -> dict[str, Any]:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
+        exhausted = exhausted_error(detail) if exc.code == 402 else None
+        if exhausted is not None:
+            raise exhausted from exc
         raise RuntimeError(f"model gateway rejected Harness request: {detail[:1000]}") from exc
     if not isinstance(result, dict):
         raise RuntimeError("model gateway returned a non-object response")
