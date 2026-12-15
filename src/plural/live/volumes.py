@@ -185,7 +185,7 @@ def local_snapshotter(
         module = importlib.import_module("plural.volumes")
         snapshotter = module.VolumeSnapshotter
         store_type = module.LocalVolumeStore
-    except AttributeError:
+    except (ImportError, AttributeError):
         return StandInSnapshotter(
             StandInVolumeStore(root),
             volume_id=volume_id,

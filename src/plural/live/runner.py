@@ -29,14 +29,21 @@ import tarfile
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from plural.apps.workspace import BUNDLE_FILE
 from plural.checkpoints import build_checkpoint
 from plural.common import ErrorCode
-from plural.credentials import CredentialValue, fingerprint, live_required
+from plural.credentials import (
+    CredentialBinding,
+    CredentialValue,
+    describe_unbound,
+    fingerprint,
+    live_required,
+    unbound,
+)
 from plural.execution.engine.errors import ExecutionFailure
 from plural.execution.engine.job import JobRunner
 from plural.execution.engine.plan import LiveSegment, ResumePoint
@@ -52,6 +59,9 @@ logger = logging.getLogger(__name__)
 
 LANE_FILE = "live.json"
 """A live Trial's own record, beside its journal: segments so far and when it last paused."""
+RETRY_SECONDS = 300.0
+"""How long, in run time, a Trial waits after a failed segment; doubled each time in a row."""
+RETRY_MAX_SECONDS = 3600.0
 BUDGET_EXHAUSTED = "budget_exhausted"
 """The stop reason of an episode cut short by the Agent's budget key (L4)."""
 
@@ -227,6 +237,11 @@ class _Lane:
     volume_version: str | None = None
     budget_day: date | None = None
     """The market day its budget ran out, so it stays paused until the next."""
+    saved_at: datetime | None = None
+    """When its checkpoint was last saved mid-segment."""
+    failures: int = 0
+    """Segments in a row that failed; each one waits twice as long to try again."""
+    retry_at: datetime | None = None
 
     def record(self) -> dict[str, Any]:
         return {
@@ -239,6 +254,7 @@ class _Lane:
             "fingerprints": self.fingerprints,
             "volume_version": self.volume_version,
             "budget_day": self.budget_day.isoformat() if self.budget_day else None,
+            "saved_at": self.saved_at.isoformat() if self.saved_at else None,
         }
 
     def load(self, data: Mapping[str, Any]) -> None:
@@ -253,6 +269,8 @@ class _Lane:
         self.volume_version = data.get("volume_version")
         day = data.get("budget_day")
         self.budget_day = date.fromisoformat(day) if isinstance(day, str) else None
+        saved = data.get("saved_at")
+        self.saved_at = datetime.fromisoformat(saved) if isinstance(saved, str) else None
 
 
 @dataclass
@@ -342,6 +360,7 @@ class LiveRunner(JobRunner):
             ExecutionFailure: When an Agent would hand a credential to its Harness.
         """
         self._refuse_leaks()
+        await self._refuse_unbound()
         self.store.initialize(self.spec, self.plan)
         lanes = [self._lane_for(trial) for trial in self.plan.trials]
         restarted = False
@@ -401,6 +420,24 @@ class LiveRunner(JobRunner):
                     "the App host; remove it from the Agent's secrets.",
                 )
 
+    async def _refuse_unbound(self) -> None:
+        """Refuse to start until every roster Agent has every required credential bound.
+
+        Raises:
+            ExecutionFailure: Naming each Agent's unbound credentials.
+        """
+        have: list[CredentialBinding] = []
+        for agent in self.live.roster:
+            values = await self.control.credentials(agent)
+            have.extend(
+                CredentialBinding(agent=agent, name=name, hosted=name)
+                for name, value in values.items()
+                if value.value
+            )
+        missing = unbound(self.live.roster, self._credential_names, have)
+        if missing:
+            raise ExecutionFailure(ErrorCode.AUTHENTICATION, describe_unbound(missing))
+
     async def _restore_lane(self, lane: _Lane) -> bool:
         """Bring back a Trial's checkpoint from the store, as a runner that restarts does.
 
@@ -416,7 +453,9 @@ class LiveRunner(JobRunner):
         if record.is_file():
             lane.load(json.loads(record.read_text(encoding="utf-8")))
         if not lane.clean:
+            # It died mid-segment: paused from its last saved checkpoint until now.
             lane.paused_reason = "restarted"
+            lane.paused_at = lane.saved_at or lane.paused_at
         return True
 
     def _report(self, lanes: list[_Lane]) -> dict[str, Any]:
@@ -450,6 +489,8 @@ class LiveRunner(JobRunner):
             if lane.state not in ("running", "measuring"):
                 continue
             trial_dir = self.store.trial_path(lane.trial)
+            lane.saved_at = now
+            self._write_lane(lane)
             try:
                 data = await asyncio.to_thread(pack_checkpoint, trial_dir)
                 await self.checkpoints.save(lane.agent, lane.task.task_id, data)
@@ -502,6 +543,13 @@ class LiveRunner(JobRunner):
             kind: SegmentKind = "agent" if mine.state == "running" else "measure"
             if lane.budget_day == day or (lane.rest_until is not None and now < lane.rest_until):
                 kind = "measure"
+            if lane.retry_at is not None and now < lane.retry_at:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        self._changed.wait(),
+                        timeout=self.clock.real_seconds((lane.retry_at - now).total_seconds()),
+                    )
+                continue
             reason = mine.reason or ("budget_reached" if lane.budget_day == day else None)
             await self._segment(lane, kind, desired, reason)
 
@@ -516,7 +564,8 @@ class LiveRunner(JobRunner):
         if desired.state in ("closed", "stopped") or mine.state == "stopped":
             return True
         wanted: SegmentKind = "agent" if mine.state == "running" else "measure"
-        if lane.budget_day is not None:
+        resting = lane.rest_until is not None and self.clock.now() < lane.rest_until
+        if lane.budget_day is not None or resting:
             wanted = "measure"
         return wanted != kind
 
@@ -543,7 +592,6 @@ class LiveRunner(JobRunner):
         gap = ""
         if (
             kind == "agent"
-            and lane.segments
             and lane.paused_at is not None
             and (opened - lane.paused_at).total_seconds() >= 60
         ):
@@ -559,6 +607,7 @@ class LiveRunner(JobRunner):
         )
         day = self.calendar.market_day(opened)
         if kind == "agent":
+            lane.rest_until = None
             await self._bind_credentials(lane)
         environ = {
             **self.environ,
@@ -631,7 +680,9 @@ class LiveRunner(JobRunner):
                 # The Agent stopped on its own: measured, it rests until the segment's end.
                 lane.rest_until = end_at
         if kind == "agent" or lane.paused_at is None:
-            lane.paused_at = closed
+            # An Agent that stopped on its own rests until the segment's end, and is
+            # paused from then.
+            lane.paused_at = lane.rest_until if lane.rest_until is not None else closed
         if ended not in {"segment_end", "finished"}:
             lane.paused_reason = ended
         elif kind == "agent":
@@ -660,8 +711,23 @@ class LiveRunner(JobRunner):
         except Exception as exc:  # noqa: BLE001 - the next segment saves again
             logger.warning("live checkpoint for %s not saved: %s", lane.agent, exc)
         self.sink.segment_done(record, trial_dir)
-        if kind == "agent" and ended != "segment_end":
-            self._status(lane, execution_id, "paused", ended, closed)
+        if ended == "failed":
+            lane.failures += 1
+            wait = min(RETRY_SECONDS * 2 ** (lane.failures - 1), RETRY_MAX_SECONDS)
+            lane.retry_at = closed + timedelta(seconds=wait)
+            detail = f"The segment failed; trying again at {self._local(lane.retry_at)}."
+            self._status(lane, execution_id, "paused", None, closed, detail)
+        else:
+            lane.failures = 0
+            if kind == "agent" and ended != "segment_end":
+                stopped = ended in {"finished", "stopped"}
+                self._status(
+                    lane,
+                    execution_id,
+                    "stopped" if stopped else "paused",
+                    None if stopped else ended,
+                    closed,
+                )
         if self.progress is not None:
             self.progress(lane.trial, result)
         self._lane_moved()
@@ -673,14 +739,20 @@ class LiveRunner(JobRunner):
             return "budget_reached"
         if result.stop_reason == "environment_terminated":
             return "finished"
+        if result.status == "failed" and not segment.ended:
+            return "failed"
         desired = self.desired
         if desired.state == "stopped":
             return "stopped"
-        mine = desired.agent(lane.agent)
-        if segment.end.is_set() and mine.state != ("running" if kind == "agent" else "paused"):
-            return mine.reason or desired.reason or "stopped"
         if desired.state == "closed":
             return desired.reason or "market_closed"
+        mine = desired.agent(lane.agent)
+        if mine.state == "stopped":
+            return "stopped"
+        if kind == "agent" and segment.end.is_set() and mine.state == "paused":
+            return mine.reason or desired.reason or "by_owner"
+        if kind == "agent" and segment.end.is_set() and lane.budget_day is not None:
+            return "budget_reached"
         return "segment_end"
 
     async def _bind_credentials(self, lane: _Lane) -> None:
@@ -726,6 +798,9 @@ class LiveRunner(JobRunner):
             trial_id=lane.trial.trial_id,
             execution_id=execution_id,
         )
+
+    def _local(self, moment: datetime) -> str:
+        return moment.astimezone(self.calendar.zone).strftime("%H:%M")
 
     def _write_lane(self, lane: _Lane) -> None:
         trial_dir = self.store.trial_path(lane.trial)

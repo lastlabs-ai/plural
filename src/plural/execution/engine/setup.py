@@ -351,7 +351,17 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
     self._hosted = self._wants_host()
     checkpoint = self.checkpoint
     if checkpoint is not None:
-        problem = task.environment.fork_problem or (
+        apps = task.environment.apps
+        # A live segment refreshes an App whose State lives outside instead of restoring it.
+        live_problem = "; ".join(
+            problem
+            for item in apps
+            if not item.external_state and (problem := item.restore_problem)
+        )
+        environment_problem = (
+            live_problem or None if self.live is not None else task.environment.fork_problem
+        )
+        problem = environment_problem or (
             None
             if self._hosted
             else "its Agent runs as its own service, with no App host to restore"

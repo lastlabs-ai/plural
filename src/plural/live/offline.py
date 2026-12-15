@@ -65,7 +65,7 @@ class Wallet:
     usd: float
     reserve_usd: float = 2.0
     measure_usd_per_hour: float = 0.0
-    top_ups: Sequence[tuple[datetime, float]] = ()
+    changes: Sequence[tuple[datetime, float]] = ()
 
 
 class OfflineControl:
@@ -88,7 +88,7 @@ class OfflineControl:
         self._owner = sorted(owner, key=lambda item: item.at)
         self._applied = 0
         self.wallet = wallet
-        self._top_ups = sorted(wallet.top_ups) if wallet is not None else []
+        self._changes = sorted(wallet.changes) if wallet is not None else []
         self.owner_paused: set[str] = set()
         self.stopped = False
         self.bindings_version = 0
@@ -168,20 +168,19 @@ class OfflineControl:
     def _draw(self, now: datetime) -> None:
         wallet = self.wallet
         assert wallet is not None
-        while self._top_ups and self._top_ups[0][0] <= now:
-            wallet.usd += self._top_ups.pop(0)[1]
-            if self.unmeasured and self.unmeasured[-1][1] is None:
-                start, _, why = self.unmeasured[-1]
-                self.unmeasured[-1] = (start, now, why)
+        while self._changes and self._changes[0][0] <= now:
+            wallet.usd += self._changes.pop(0)[1]
         last, self._last = self._last, now
-        if last is None or wallet.usd >= wallet.reserve_usd or wallet.usd <= 0:
-            return
-        if self.calendar.session_at(now) is None:
-            return
-        hours = max(0.0, (now - last).total_seconds() / 3600)
-        wallet.usd = max(0.0, wallet.usd - hours * wallet.measure_usd_per_hour)
-        if wallet.usd <= 0 and not (self.unmeasured and self.unmeasured[-1][1] is None):
+        low = 0 < wallet.usd < wallet.reserve_usd
+        if last is not None and low and self.calendar.session_at(now) is not None:
+            hours = max(0.0, (now - last).total_seconds() / 3600)
+            wallet.usd = max(0.0, wallet.usd - hours * wallet.measure_usd_per_hour)
+        open_gap = bool(self.unmeasured) and self.unmeasured[-1][1] is None
+        if wallet.usd <= 0 and not open_gap:
             self.unmeasured.append((now, None, NOT_MEASURED))
+        elif wallet.usd > 0 and open_gap:
+            start, _, why = self.unmeasured[-1]
+            self.unmeasured[-1] = (start, now, why)
 
     async def credentials(self, agent: str) -> dict[str, CredentialValue]:
         """The values bound to ``agent``'s credentials.
