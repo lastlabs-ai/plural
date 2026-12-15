@@ -299,7 +299,8 @@ def run_hosted_live(
         binding.name: SharedVolume(
             volumes,
             volume_id=volumes.create_volume(
-                f"{binding.name}-memory",
+                # One memory per Agent per live run: two arenas never share it.
+                f"{binding.name}-memory-{live_run_id}",
                 agent_id=hosted_agents[binding.name][0] if binding.name in hosted_agents else None,
                 live_run_id=live_run_id,
             ),

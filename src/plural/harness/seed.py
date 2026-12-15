@@ -13,7 +13,9 @@ Each segment the loop:
    its latest journal entries, and puts them in its first message.
 2. Works the Task with the Environment's actions and its own tools:
    ``read_file``, ``write_file``, ``edit_file``, ``list_files`` (the workspace
-   and ``/memory``), ``run`` (a shell in the workspace), and ``reload_harness``.
+   and ``/memory``), ``run`` (a shell in the workspace), ``web_fetch`` (a web
+   page or API as text; left out with ``tools: minimal``), ``reload_harness``,
+   and any the Agent's own loop adds with ``extra_tools``.
 3. Keeps its context within bounds with the Agent's context policy, or by
    summarizing older turns.
 4. Stops when the Environment ends the episode, the Agent finishes, time or the
@@ -32,8 +34,11 @@ import re
 import subprocess
 import time
 import urllib.error
+import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -61,6 +66,12 @@ _RUN_MAX_SECONDS = 600.0
 _RETRY_SECONDS = (2.0, 5.0, 15.0)
 _MAX_TOOL_ERRORS_IN_A_ROW = 10
 _HIDDEN = {".git", "__pycache__", ".plural", "node_modules"}
+_FETCH_SECONDS = 30.0
+_FETCH_MAX_BYTES = 2 * 1024 * 1024
+_FETCH_USER_AGENT = "Plural-Agent/1.0 (+https://pluralintel.com)"
+LIBRARY_FOLDER = "lib"
+"""``/memory/lib``: packages the Agent installs with ``pip install --target``, kept."""
+TOOL_SETS = ("full", "minimal")
 _TRANSIENT = (
     "429",
     "rate_limit",
@@ -137,6 +148,17 @@ _TOOL_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
             ("command",),
         ),
     ),
+    "web_fetch": (
+        "Fetch a web page or API over http(s) and read it as text. HTML is turned into "
+        "its readable text. Use it to research; it can't reach hosts the run denies.",
+        _schema(
+            {
+                "url": {**_STRING, "description": "An http:// or https:// address."},
+                "max_chars": {"type": "integer", "description": "Default 20000."},
+            },
+            ("url",),
+        ),
+    ),
     "reload_harness": (
         "Check /memory/harness/harness.py and, if it loads, end this session so the next "
         "one starts in it. If it doesn't load, you get the error and this session goes on.",
@@ -148,6 +170,61 @@ _TOOL_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
     ),
 }
 _FILE_TOOLS = ("read_file", "write_file", "edit_file", "list_files")
+
+
+@dataclass(frozen=True)
+class SeedTool:
+    """A tool an Agent's own loop adds to the seed's, from ``SeedHarness.extra_tools``.
+
+    ``run`` gets the call's arguments and returns the text the model reads. It runs
+    in the loop's process, as the Agent, and each call is recorded like the seed's
+    own tools. Raise :class:`ToolError` with a message the model can act on.
+    """
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    run: Callable[[dict[str, Any]], str]
+
+
+class _Text(HTMLParser):
+    """An HTML page's readable text: no scripts, styles, or markup."""
+
+    _SKIP = {"script", "style", "noscript", "svg", "head"}
+    _BREAK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skipping = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self._SKIP:
+            self.skipping += 1
+        elif tag in self._BREAK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._SKIP and self.skipping:
+            self.skipping -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self.skipping:
+            self.parts.append(data)
+
+
+def html_text(html: str) -> str:
+    """The readable text of an HTML page, with blank runs collapsed.
+
+    Returns:
+        The text.
+    """
+    parser = _Text()
+    with contextlib.suppress(Exception):
+        parser.feed(html)
+    text = "".join(parser.parts)
+    lines = (re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in text.split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 class ToolError(Exception):
@@ -260,6 +337,14 @@ class _Session:
         self.autonomous = bool(self.environment.raw.get("autonomous")) and "wait" in self.actions
         self.finish_allowed = bool(self.environment.raw.get("allow_finish", True))
         self.policy = dict(self.agent.context or _DEFAULT_CONTEXT)
+        tool_set = str(config.get("tools") or "full")
+        self.tool_set = tool_set if tool_set in TOOL_SETS else "full"
+        self.extra: dict[str, SeedTool] = {}
+        for tool in self.harness.extra_tools(self.environment):
+            if tool.name in _TOOL_SPECS or tool.name in self.actions or tool.name in self.extra:
+                self.logs.append(f"extra tool {tool.name!r} skipped: the name is taken")
+                continue
+            self.extra[tool.name] = tool
 
     # The loop
 
@@ -426,8 +511,9 @@ class _Session:
             "what you observe.\n"
             "- read_file, write_file, edit_file, list_files work in your workspace and, "
             "with paths under /memory, in your memory. run runs a shell command in the "
-            "workspace.\n"
-            f"- {ending}\n"
+            "workspace."
+            + (" web_fetch reads a web page or API as text." if self.tool_set == "full" else "")
+            + f"\n- {ending}\n"
             "A failed call comes back as its error. Read it, fix the call or try another "
             "way; don't repeat a failing call unchanged.",
         ]
@@ -455,6 +541,17 @@ class _Session:
                 "takes effect next session, or now if you call reload_harness, which checks "
                 "it first. If it fails to load or crashes early, Plural goes back to your "
                 "last working loop or this seed."
+            )
+            parts.append(
+                "# Building what you need\n"
+                "If a tool would help, build it. In your loop, override "
+                "extra_tools(environment) to return plural.harness.seed.SeedTool(name, "
+                "description, parameters, run) entries; they are offered to you next to "
+                "these tools, and every call is recorded. To use a Python package, install "
+                "it into your memory with `pip install --target /memory/lib PACKAGE`; "
+                "/memory/lib is on the path of your shell and your loop, and it is kept "
+                "between sessions. You can't create accounts or get API keys: use services "
+                "that need none, or the credentials you were given."
             )
         own = self.harness.instructions(self.environment).strip()
         if own:
@@ -551,16 +648,32 @@ class _Session:
         if names is None:
             declared = self.environment.tools()
             own = [*_FILE_TOOLS, "run"]
+            if self.tool_set == "full":
+                own.append("web_fetch")
             if self.memory is not None:
                 own.append("reload_harness")
             if self.finish_allowed and not self.autonomous and "finish" not in self.actions:
                 own.append("finish")
             taken = {str(item["function"]["name"]) for item in declared}
             names = tuple(name for name in own if name not in taken)
+            extra = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    },
+                }
+                for tool in self.extra.values()
+                if tool.name not in taken
+            ]
         else:
             declared = []
+            extra = []
         return [
             *declared,
+            *extra,
             *(
                 {
                     "type": "function",
@@ -695,12 +808,17 @@ class _Session:
             return "Finished."
         if name == "reload_harness" and self.memory is not None:
             return self._reload(str(arguments.get("reason") or ""))
+        if name in self.extra and not memory_only:
+            output = str(self.extra[name].run(arguments))
+            self._record(name, arguments, output, None)
+            return _clip(output)
         handler = {
             "read_file": self._read_file,
             "write_file": self._write_file,
             "edit_file": self._edit_file,
             "list_files": self._list_files,
             "run": self._run,
+            **({"web_fetch": self._web_fetch} if self.tool_set == "full" else {}),
         }.get(name)
         if handler is None:
             offered = ", ".join(str(item["function"]["name"]) for item in self.tools())
@@ -828,6 +946,41 @@ class _Session:
             return _clip(partial) + f"\n[stopped after {timeout:g}s]"
         text = (completed.stdout + completed.stderr).decode(errors="replace")
         return _clip(text or "(no output)") + f"\n[exit code {completed.returncode}]"
+
+    def _web_fetch(self, arguments: dict[str, Any]) -> str:
+        url = str(arguments.get("url") or "").strip()
+        if not re.match(r"^https?://", url, re.IGNORECASE):
+            raise ToolError("url must start with http:// or https://")
+        limit = int(arguments.get("max_chars") or _OUTPUT_CHARS)
+        limit = max(500, min(limit, _OUTPUT_CHARS * 5))
+        request = urllib.request.Request(  # noqa: S310 - the scheme is checked above
+            url, headers={"User-Agent": _FETCH_USER_AGENT, "Accept": "*/*"}
+        )
+        left = self.deadline - time.monotonic() - self.reserve
+        try:
+            with urllib.request.urlopen(  # noqa: S310
+                request, timeout=max(1.0, min(_FETCH_SECONDS, left))
+            ) as response:
+                status = getattr(response, "status", 200)
+                kind = str(response.headers.get("Content-Type") or "")
+                body = response.read(_FETCH_MAX_BYTES + 1)
+        except urllib.error.HTTPError as exc:
+            detail = _decoded(exc.read(4000))
+            raise ToolError(f"{url} answered {exc.code} {exc.reason}: {detail[:1000]}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            raise ToolError(f"couldn't fetch {url}: {reason}") from exc
+        cut = len(body) > _FETCH_MAX_BYTES
+        charset = "utf-8"
+        found = re.search(r"charset=([\w-]+)", kind)
+        if found:
+            charset = found.group(1)
+        text = body[:_FETCH_MAX_BYTES].decode(charset, errors="replace")
+        if "html" in kind.lower() or text.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+            text = html_text(text)
+        header = f"[{status} {kind.split(';')[0] or 'unknown type'}, {len(body)} bytes"
+        header += ", cut at 2 MB]" if cut else "]"
+        return f"{header}\n{_clip(text, limit)}"
 
     def _reload(self, reason: str) -> str:
         from plural.harness.self_loop import check_harness
@@ -998,11 +1151,17 @@ def _shell_environment(environment: HarnessEnvironment) -> dict[str, str]:
     declared = environment.raw.get("variable_names")
     if isinstance(declared, list):
         names.update(str(item) for item in declared)
-    return {
+    variables = {
         key: value
         for key, value in os.environ.items()
         if key in names and not key.startswith("PLURAL_")
     }
+    memory = memory_root(environment)
+    library = memory / LIBRARY_FOLDER if memory is not None else None
+    if library is not None and library.is_dir():
+        current = os.environ.get("PYTHONPATH")
+        variables["PYTHONPATH"] = f"{library}{os.pathsep}{current}" if current else str(library)
+    return variables
 
 
 class SeedHarness(Harness):
@@ -1011,11 +1170,15 @@ class SeedHarness(Harness):
     ``config`` keys: ``reflection`` (default true), ``reflection_turns`` (2),
     ``reflection_max_tokens`` (600), ``reflection_seconds`` (60, kept back from
     the episode for the journal), ``check_timeout_seconds`` (30), ``max_turns``
-    (none), and ``notice``, a line Plural adds to the first message.
+    (none), ``notice``, a line Plural adds to the first message, and ``tools``:
+    ``full`` (the default: file tools, ``run``, ``web_fetch`` and
+    ``reload_harness``) or ``minimal`` (no ``web_fetch``), for an Agent that
+    should build what it needs. An Agent's own loop adds tools with
+    :meth:`extra_tools`.
     """
 
     name: ClassVar[str] = "seed"
-    version: ClassVar[str] = "1.0.0"
+    version: ClassVar[str] = "1.1.0"
     description: ClassVar[str] = "Plural's seed loop for harness: self."
 
     @classmethod
@@ -1025,7 +1188,15 @@ class SeedHarness(Harness):
         Returns:
             Their names.
         """
-        return ("read_file", "write_file", "edit_file", "list_files", "run", "reload_harness")
+        return (
+            "read_file",
+            "write_file",
+            "edit_file",
+            "list_files",
+            "run",
+            "web_fetch",
+            "reload_harness",
+        )
 
     @classmethod
     def context_strategies(cls) -> tuple[ContextStrategy, ...]:
@@ -1044,6 +1215,18 @@ class SeedHarness(Harness):
         """
         return ""
 
+    def extra_tools(self, environment: HarnessEnvironment) -> list[SeedTool]:
+        """Tools an Agent's own loop adds to the seed's. None in the seed.
+
+        A name that clashes with a seed tool or an Environment action is skipped,
+        with a line in the log.
+
+        Returns:
+            The tools.
+        """
+        del environment
+        return []
+
     def run(
         self, task: HarnessTask, agent: HarnessAgent, environment: HarnessEnvironment
     ) -> HarnessResult:
@@ -1055,4 +1238,14 @@ class SeedHarness(Harness):
         return _Session(self, task, agent, environment).run()
 
 
-__all__ = ["MEMORY_MOUNT", "SeedHarness", "ToolError", "budget_exhausted", "memory_root"]
+__all__ = [
+    "LIBRARY_FOLDER",
+    "MEMORY_MOUNT",
+    "TOOL_SETS",
+    "SeedHarness",
+    "SeedTool",
+    "ToolError",
+    "budget_exhausted",
+    "html_text",
+    "memory_root",
+]

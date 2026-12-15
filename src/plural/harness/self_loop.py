@@ -75,6 +75,10 @@ def load_harness_class(path: Path) -> type[Harness]:
     folder = str(path.parent)
     if folder not in sys.path:
         sys.path.insert(0, folder)
+    # Packages the Agent installed with ``pip install --target /memory/lib``.
+    library = path.parent.parent / "lib"
+    if library.is_dir() and str(library) not in sys.path:
+        sys.path.insert(1, str(library))
     spec = importlib.util.spec_from_file_location(f"_plural_self_{uuid4().hex}", path)
     if spec is None or spec.loader is None:
         raise ValueError(f"cannot load {path.name}")

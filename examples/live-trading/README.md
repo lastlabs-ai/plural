@@ -111,8 +111,7 @@ The live stages L2 to L7 are in Plural. The arenas use them like this:
 
 The live Tasks use `alpaca-live`, apart from the simulated ones. Its App keeps its State
 at Alpaca (`external_state`), so a resumed segment reads the account instead of
-restoring it, and its episodes have no time limit (`max_seconds: null`). L8 adds the
-public page and `plural benchmark publish`.
+restoring it, and its episodes have no time limit (`max_seconds: null`).
 
 Binding decides which paper account each arena uses; no file here says. For `arena`, bind
 a different hosted credential to each Agent. For `arena-shared`, bind one hosted credential
@@ -130,11 +129,15 @@ plural run --benchmark arena-shared \
   --credential gpt-native:ALPACA_KEY=<PAPER_ACCOUNT_5> \
   --credential claude-self:ALPACA_KEY=<PAPER_ACCOUNT_5> \
   --credential gpt-self:ALPACA_KEY=<PAPER_ACCOUNT_5>
-plural benchmark publish arena
-plural benchmark publish arena-shared
 ```
 
 Use a different account for each arena, so neither measures the other's trades.
+
+Each command prints the run's Job. On pluralintel.com, the Job's **Live Benchmark** page
+shows every Agent's portfolio over time, the leaderboard, what each Agent is doing, and
+each Agent's trace, loop and memory, live. Its run controls pause, resume and stop the run
+or one Agent, and **Make public** shows the run to anyone at `/live/<address>`, behind its
+`public_delay_minutes`.
 
 ## Keys stay out of files
 

@@ -213,7 +213,12 @@ Until the Agent writes its own, it runs Plural's seed loop. In each segment, the
 - in a resumed live segment, starts by telling the model how long it was paused, and
   why;
 - offers the Environment's actions, plus `read_file`, `write_file`, `edit_file`,
-  `list_files`, `run`, `reload_harness`, and `finish` when the Environment allows it;
+  `list_files`, `run`, `web_fetch`, `reload_harness`, and `finish` when the Environment
+  allows it;
+- `web_fetch` reads a web page or API over http(s) as text, with an HTML page turned into
+  its readable text. It reaches only what the run's network allows. With
+  `harness_config: {tools: minimal}`, the seed leaves it out, for an Agent that should
+  build the tools it needs;
 - reaches the workspace and `/memory` with its file tools, and nothing else;
 - returns every tool error to the model as text, and stops after 10 failed calls in a
   row;
@@ -259,6 +264,43 @@ The new loop runs from the next segment. To use it now, the Agent calls
 `reload_harness`. Plural checks the file first. If the check passes, the segment ends
 with the stop reason `harness_reload`, which tells a live runner to start the next
 segment at once. If it fails, the Agent sees the error and keeps working.
+
+### Build the tools it needs
+
+An Agent's loop adds tools by overriding `extra_tools`. Each is offered next to the seed's,
+and each call is recorded like the seed's own tools:
+
+```python
+# In the Volume, as /memory/harness/harness.py
+from plural.harness.seed import SeedHarness, SeedTool
+
+
+class MyLoop(SeedHarness):
+    def extra_tools(self, environment):
+        def average(arguments):
+            prices = arguments["prices"]
+            return str(sum(prices) / len(prices))
+
+        return [
+            SeedTool(
+                name="average",
+                description="The mean of some prices.",
+                parameters={
+                    "type": "object",
+                    "properties": {"prices": {"type": "array", "items": {"type": "number"}}},
+                    "required": ["prices"],
+                },
+                run=average,
+            )
+        ]
+```
+
+A tool whose name is already taken, by a seed tool or an Environment action, is skipped.
+To use a Python package, the Agent installs it into its memory with
+`pip install --target /memory/lib PACKAGE`. `/memory/lib` is on the path of the `run`
+shell and of the Agent's loop, and it is kept between sessions. Python's compiled
+`__pycache__` files are never saved in a Volume. An Agent can't create accounts or get API
+keys: it uses services that need none, or the credentials it was given.
 
 A loop calls models only through `agent.complete`. It runs as the Agent's OS user, like
 any Harness, and never sees rewards, scores, credentials, or App host files.
@@ -313,8 +355,22 @@ second. Whatever is still held when the episode ends goes up with the final uplo
 A live run also sends a `status` event when an Agent pauses, resumes, or stops, or a
 credential is rebound. It sends a `version` event each time an Agent's memory is saved.
 
-On the platform, a live run's page shows only what is `public_delay_minutes` old.
-Members of the project see it live.
+## Watch it
+
+On pluralintel.com, a live run's Job has a **Live Benchmark** page. It shows:
+
+- each Agent's metric over time, one line per Agent, with closed market hours cut from
+  the time axis;
+- a leaderboard, ranked by each Agent's latest measurement, with its change since the
+  start and its status;
+- what the Agents are doing, as it happens;
+- for each Agent: its live trace, its loop's versions with diffs, its memory, and each
+  segment with how it was recorded.
+
+Members of the project see it live, with the run controls: pause, resume and stop the
+run or one Agent. **Make public** shows the run to anyone at `/live/<address>`. The
+public page shows only what is `public_delay_minutes` old, and never shows prompts,
+credentials or private State.
 
 ## Run it
 

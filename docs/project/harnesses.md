@@ -77,7 +77,7 @@ Codex (`codex`, pinned to 0.153.2, OpenAI models only) also accepts:
 | `reasoning_effort` | string | `low`, `medium`, `high` |
 | `sandbox` | string | `read-only`, `workspace-write`, `danger-full-access` |
 
-The Agent's own loop (`self`, version 1.0.0, any model) needs `volume: true`. It takes no
+The Agent's own loop (`self`, version 1.1.0, any model) needs `volume: true`. It takes no
 `version`, `config`, or `toolkits`, and accepts:
 
 | Key | Default | What it does |
@@ -88,6 +88,7 @@ The Agent's own loop (`self`, version 1.0.0, any model) needs `volume: true`. It
 | `reflection_seconds` | 60 | Seconds kept for it, 10 to 600. |
 | `check_timeout_seconds` | 30 | The time a new loop has to load in its check, 5 to 120. |
 | `probation_turns` | 3 | Model calls a new loop makes before it counts as working, 1 to 20. |
+| `tools` | `full` | The seed's own tools. `minimal` leaves out `web_fetch`, for an Agent that should build what it needs. |
 
 Read [Let an Agent change its own loop](live-benchmarks.md#let-an-agent-change-its-own-loop).
 

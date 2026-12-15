@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The seed loop of `harness: self` offers `web_fetch`, which reads a web page or API as text, with HTML turned into its readable text. `harness_config: {tools: minimal}` leaves it out, for an Agent that should build the tools it needs. The seed loop is version 1.1.0.
+- An Agent's own loop adds tools with `SeedHarness.extra_tools`, returning `SeedTool` entries. They are offered next to the seed's tools, and every call is recorded.
+- Packages an Agent installs with `pip install --target /memory/lib` are on the path of its `run` shell and its own loop, and kept between sessions.
+
+### Changed
+
+- A live run gives each Agent a memory of its own for that run, so two live runs whose rosters share Agent names never share memory.
+- Volumes never save Python bytecode (`__pycache__`, `.pyc`), and it never counts as a change to an Agent's loop.
+- CI no longer reruns the suite on a release tag, and a test that hangs fails after ten minutes. The end-to-end live runs on a sped-up clock run nightly.
+
 ## [0.42.0] - 2026-12-15
 
 ### Added

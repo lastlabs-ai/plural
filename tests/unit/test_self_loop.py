@@ -791,3 +791,130 @@ def test_two_tasks_starting_together_keep_their_own_journal_entries(
         )
     entries = sorted(path.name for path in (memory / "journal").iterdir())
     assert entries == ["2027-01-05T143000Z-bollinger-rsi.md", "2027-01-05T143000Z-make-money.md"]
+
+
+# Tools the seed offers, and tools an Agent builds
+
+
+def test_the_seed_offers_web_fetch_unless_its_tools_are_minimal(tmp_path: Path) -> None:
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    full = _Model(_say("Done."), _say("## What I did\nNothing."))
+    SeedHarness().run(_task(), full, _Env(memory, tmp_path / "ws"))  # type: ignore[arg-type]
+    assert "web_fetch" in full.calls[0]["tools"]
+    assert "web_fetch reads a web page" in full.calls[0]["messages"][0]["content"]
+    assert "pip install --target /memory/lib" in full.calls[0]["messages"][0]["content"]
+    assert "can't create accounts or get API keys" in full.calls[0]["messages"][0]["content"]
+
+    bare = _Model(_say("Done."), _say("## What I did\nNothing."))
+    SeedHarness(config={"tools": "minimal"}).run(  # type: ignore[arg-type]
+        _task(), bare, _Env(memory, tmp_path / "ws2")
+    )
+    assert "web_fetch" not in bare.calls[0]["tools"]
+    assert {"read_file", "run", "reload_harness"} <= set(bare.calls[0]["tools"])
+
+
+def test_web_fetch_reads_a_page_as_text(tmp_path: Path) -> None:
+    import http.server
+    import threading
+
+    page = (
+        b"<!doctype html><html><head><title>t</title><style>.x{}</style></head>"
+        b"<body><script>alert(1)</script><h1>AAPL</h1><p>Up 2% on earnings.</p></body></html>"
+    )
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - the stdlib's name
+            body = page if self.path == "/" else b"nope"
+            self.send_response(200 if self.path == "/" else 404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: Any) -> None:
+            return None
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        memory = tmp_path / "memory"
+        memory.mkdir()
+        model = _Model(
+            _call("web_fetch", url=url + "/"),
+            _call("web_fetch", url=url + "/missing"),
+            _call("web_fetch", url="file:///etc/passwd"),
+            _say("Read the news."),
+            _say("## What I did\nRead."),
+        )
+        SeedHarness().run(_task(), model, _Env(memory, tmp_path / "ws"))  # type: ignore[arg-type]
+    finally:
+        server.shutdown()
+    results = [
+        message["content"]
+        for message in model.calls[3]["messages"]
+        if message.get("role") == "tool"
+    ]
+    assert "AAPL" in results[0] and "Up 2% on earnings." in results[0]
+    assert "alert(1)" not in results[0] and ".x{}" not in results[0]
+    assert "404" in results[1]
+    assert "must start with http" in results[2]
+
+
+def test_an_agents_own_loop_adds_a_tool_and_every_call_is_recorded(tmp_path: Path) -> None:
+    from plural.harness.seed import SeedTool
+
+    recorded: list[tuple[str, Any]] = []
+
+    class Mine(SeedHarness):
+        def extra_tools(self, environment: HarnessEnvironment) -> list[SeedTool]:
+            return [
+                SeedTool(
+                    name="sma",
+                    description="The simple moving average of some prices.",
+                    parameters={
+                        "type": "object",
+                        "properties": {"prices": {"type": "array"}},
+                        "required": ["prices"],
+                    },
+                    run=lambda arguments: str(sum(arguments["prices"]) / len(arguments["prices"])),
+                ),
+                SeedTool(
+                    name="run",
+                    description="A clash with the seed's own run.",
+                    parameters={"type": "object", "properties": {}},
+                    run=lambda arguments: "never",
+                ),
+            ]
+
+    class Recording(_Env):
+        def record_tool(self, *args: Any, **kwargs: Any) -> int | None:
+            recorded.append((args[0], args[2]))
+            return None
+
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    model = _Model(
+        _call("sma", prices=[1, 2, 3]),
+        _say("The average is 2."),
+        _say("## What I did\nAveraged."),
+    )
+    result = Mine().run(_task(), model, Recording(memory, tmp_path / "ws"))  # type: ignore[arg-type]
+    assert result.response == "The average is 2."
+    assert model.calls[0]["tools"].count("run") == 1
+    assert "sma" in model.calls[0]["tools"]
+    assert recorded == [("sma", "2.0")]
+
+
+def test_packages_in_memory_lib_are_on_the_shells_path(tmp_path: Path) -> None:
+    memory = tmp_path / "memory"
+    (memory / "lib" / "hello").mkdir(parents=True)
+    (memory / "lib" / "hello" / "__init__.py").write_text("GREETING = 'hi from memory'\n")
+    model = _Model(
+        _call("run", command="python3 -c 'import hello; print(hello.GREETING)'"),
+        _say("Done."),
+        _say("## What I did\nRan."),
+    )
+    SeedHarness().run(_task(), model, _Env(memory, tmp_path / "ws"))  # type: ignore[arg-type]
+    output = [m["content"] for m in model.calls[1]["messages"] if m.get("role") == "tool"]
+    assert "hi from memory" in output[0]
