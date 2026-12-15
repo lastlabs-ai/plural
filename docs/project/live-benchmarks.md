@@ -156,6 +156,11 @@ In the run's sandbox, the folder is `/memory/<agent>`, owned by the Agent's OS u
 mode 0700. The file tools still call it `/memory`. A loop's own code finds the folder
 with `plural.harness.seed.memory_root(environment)`.
 
+The project's `memory/` folder is where each Agent's Volume starts. When a live run finds
+an Agent's Volume with no version yet, it saves that folder as the first one. Every
+`self` Agent begins with the same notes. Once the Volume has a version, the folder
+never replaces it.
+
 You can save versions yourself with `plural.volumes`:
 
 ```python
@@ -223,8 +228,9 @@ the segment ends.
 ### The journal
 
 At the end of each segment, the seed asks the model for a short journal entry and saves
-it as `/memory/journal/<time>.md`. The name is when the segment started on the run's
-clock, so a simulated market's entries carry its dates. It takes at most `reflection_turns` model calls of at
+it as `/memory/journal/<time>-<task>.md`. The time is when the segment started on the
+run's clock, so a simulated market's entries carry its dates. The Task keeps apart the
+entries of an Agent's Trials, which share its Volume. It takes at most `reflection_turns` model calls of at
 most `reflection_max_tokens` tokens each, and they count against the budget. The seed
 keeps `reflection_seconds` of the segment for it. When the budget is used up, or the
 time is, the entry is a note saying it was skipped.

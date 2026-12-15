@@ -729,8 +729,13 @@ class LiveRunner(JobRunner):
             await self._bind_credentials(lane)
             volume = self.volumes.get(lane.agent)
             if volume is not None:
-                held = [item.value for item in self.credentials[lane.agent].values() if item.value]
-                volume.secret_values = tuple(dict.fromkeys([*volume.secret_values, *held]))
+                held = [
+                    item.value if isinstance(item, CredentialValue) else item
+                    for item in self.credentials[lane.agent].values()
+                ]
+                volume.secret_values = tuple(
+                    dict.fromkeys([*volume.secret_values, *filter(None, held)])
+                )
         environ = {
             **self.environ,
             **(await self._budget_environ(lane, day) if kind == "agent" else {}),

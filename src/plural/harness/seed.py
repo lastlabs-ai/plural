@@ -28,6 +28,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -849,14 +850,18 @@ class _Session:
         return self.started_at.astimezone(timezone.utc)
 
     def journal_path(self) -> Path:
-        """This segment's journal entry, named for when the segment started.
+        """This segment's journal entry, named for when the segment started and the Task.
+
+        An Agent's Trials share one Volume and start together at the open, so the
+        Task keeps their entries apart.
 
         Returns:
             The path under ``/memory/journal/``.
         """
         assert self.memory is not None
         stamp = self._started_utc().strftime("%Y-%m-%dT%H%M%SZ")
-        return self.memory / JOURNAL_FOLDER / f"{stamp}.md"
+        task = re.sub(r"[^A-Za-z0-9._-]+", "-", self.task.id).strip("-.")
+        return self.memory / JOURNAL_FOLDER / (f"{stamp}-{task}.md" if task else f"{stamp}.md")
 
     def reflect(self) -> None:
         """Write this segment's journal entry, bounded in turns, tokens, and time.

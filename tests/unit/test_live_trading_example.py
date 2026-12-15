@@ -921,6 +921,59 @@ def test_the_project_validates_and_the_arenas_are_live(workspace: Workspace) -> 
     assert environment.apps[0].allocation_usd == 10_000
 
 
+def test_the_live_tasks_run_on_the_open_web_with_alpaca_denied(workspace: Workspace) -> None:
+    environment = workspace.load(ResourceRef("environment", "alpaca-live")).value
+    runtime = environment.runtime
+    assert runtime.provider == "daytona" and runtime.network.value == "open"
+    assert {
+        "paper-api.alpaca.markets",
+        "api.alpaca.markets",
+        "data.alpaca.markets",
+        "model_providers",
+    } <= set(runtime.denied_hosts)
+    assert environment.limits.max_seconds is None
+    (app,) = environment.apps
+    assert type(app).external_state and app.allocation_usd == 10_000
+    for name in ("make-money", "make-money-shared", "bollinger-rsi-shared"):
+        task = workspace.load(ResourceRef("task", name)).value
+        assert task.environment.name == "alpaca-live", name
+    # An Environment's code lives in its own folder: alpaca-live carries a copy.
+    for module in ("alpaca.py", "alpaca_broker.py"):
+        live = EXAMPLE / "environments" / "alpaca-live" / module
+        assert live.read_bytes() == (EXAMPLE / "environments" / "alpaca" / module).read_bytes()
+
+
+def test_a_live_account_starts_from_the_broker_and_is_never_reset(
+    workspace: Workspace, alpaca: FakeAlpaca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = workspace.load(ResourceRef("task", "make-money-shared")).value
+    fresh = Workspace(Project.at(workspace.project.root))
+    environment = fresh.load(ResourceRef("environment", "alpaca-live")).value
+    (app,) = environment.apps
+    app._transport = httpx.MockTransport(alpaca)
+    app.trial_key = TRIAL_KEY
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a live account is refreshed, never reset")
+
+    monkeypatch.setattr(type(app), "reset", refuse)
+    environment.reset(
+        initial_state={"alpaca": dict(task.initial_state["alpaca"])},
+        seed=7,
+        verifiers=list(task.verifiers),
+    )
+    try:
+        state = _app(environment).state
+        assert state.ledger_id == "pl-" + "0123456789abcdef" * 2
+        assert (state.equity, state.cash, state.positions) == (10_000.0, 10_000.0, {})
+        assert state.allow_short is False
+        assert _do(environment, "place_order", symbol="SPY", side="buy", qty=1).startswith(
+            "Placed."
+        )
+    finally:
+        environment.close()
+
+
 def test_no_project_file_holds_a_credential_value() -> None:
     for path in EXAMPLE.rglob("*"):
         if path.is_file() and "__pycache__" not in path.parts:

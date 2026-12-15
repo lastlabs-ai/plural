@@ -12,6 +12,7 @@ segments would leave a Task idle all day.
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 from collections.abc import Iterable
 from pathlib import Path
@@ -94,6 +95,24 @@ class SharedVolume(VolumeSnapshotter):
                     self.users -= 1
 
 
+SEED_FOLDER = "memory"
+"""A project's folder that each Agent's Volume starts from in a live run."""
+
+
+def seed_volume(volume: VolumeSnapshotter, folder: Path) -> VolumeVersion | None:
+    """Save ``folder`` as the Volume's first version, when it has none yet.
+
+    Returns:
+        The version saved, or ``None`` when the Volume already had one or
+        there is no such folder.
+    """
+    if not Path(folder).is_dir() or volume.store.latest(volume.volume_id) is not None:
+        return None
+    volume.start(None)
+    shutil.copytree(folder, volume.root, dirs_exist_ok=True)
+    return volume.end(execution_id=None, source="segment_end").version
+
+
 def local_volume(
     root: Path,
     *,
@@ -119,4 +138,4 @@ def local_volume(
     )
 
 
-__all__ = ["SharedVolume", "local_volume"]
+__all__ = ["SEED_FOLDER", "SharedVolume", "local_volume", "seed_volume"]

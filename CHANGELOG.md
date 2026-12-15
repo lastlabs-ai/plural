@@ -47,11 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A live run gives each roster Agent an OS user of its own (`live-0`, `live-1`, ...). Only that user and the App host can enter its Trials' folders, mode 0710, and its Volume, at `/memory/<agent>`, is that user's alone, mode 0700. The open network's deny list covers every one of those users and is installed again at each sandbox start, before any segment. `SandboxProvider.isolate_agent()` and `TrialRunner(agent_user=...)` do this for a Trial; a sandbox that can't keep Agents apart fails the segment instead of sharing a user.
 - A live run mounts each Agent's Volume for its segments and saves it at their end, with each `version` event on the live stream. `plural.live.volumes.SharedVolume` gives one Agent's Trials one folder and one line of versions: a segment that starts while another runs joins the folder instead of wiping it, and saves are taken one at a time.
 - `plural.budget.catalog_prices(model)` gives `PLURAL_BUDGET_PRICES` from the model catalog. A live run sets it, with the day's limit and spend, for each Agent's Harness.
+- A live run starts each Agent's Volume from the project's `memory/` folder: when the Volume has no version yet, the folder becomes its first. `plural.live.volumes.seed_volume` does this for a Volume of your own.
+- `examples/live-trading/scripts/rehearse_offline.py` plays the arenas as live Benchmarks offline, with a scripted model, a simulated clock and an optional restart, and checks what a live run must show. A short run of it is a unit test; the full one runs nightly.
 - `AppHost.set_wall(at, speed)`, and the App host's `wall` request, set the run's time and speed; a speed of 0 stands still, and wall-clock measurements wait.
 - `examples/live-trading`, trading arenas on Alpaca paper accounts: an `alpaca` App with quotes, bars, news, orders, positions and the account; guardrails that refuse margin, short sales and oversized positions; `refresh()` reading the account into State; a `portfolio_usd` metric measured every minute and a `traded` gate; and live Benchmarks for two small models, each on the native loop and on its own loop (`harness: self`) with a Volume, that follow the `XNYS` calendar and refuse to start without every Agent's `ALPACA_KEY` bound. `arena` gives each Agent its own account. `arena-shared` puts several Agents and both Tasks on one account, each valued by a ledger built only from its own orders' fills, tagged by `client_order_id` and named from the Trial's `trial_key`, with partial fills, cancellations and Alpaca's wash-trade refusals handled. Both run offline on a seeded simulated market, the shared one in a locked file several processes share, and live on Alpaca's paper endpoint only, with the Agent's `ALPACA_KEY` credential.
+- `examples/live-trading` runs its live Tasks on `alpaca-live`: the open internet on Daytona, with Alpaca's hosts and every model provider denied to the Agents, no time limit (`max_seconds: null`), and the account read from Alpaca at the start of every segment (`external_state`).
 
 ### Changed
 
+- The seed's journal entries are named for the segment's start and the Task, `/memory/journal/<time>-<task>.md`, so an Agent's Trials, which share its Volume, keep their own entries.
 - The native Harness treats a Task without `max_seconds` as open-ended, as a live Benchmark's Tasks are.
 - A detached or live run's sandbox closes `/workspace/detached` (the run's log, the project and the Job's records) and its config folder to every user but the runner's, mode 0700, before it unpacks anything.
 - One hosted credential may be bound to several roster Agents, as for a shared account; each Agent's binding serves all its Tasks.
@@ -63,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Job resumed by another process, such as a restarted live runner, is no longer refused as `lock_incompatible` because a set in its spec, such as a Harness's capabilities, was written in another order.
 - A live run on the open internet records its deny list for the sandbox when it starts, so its Trials are no longer refused for a deny list the sandbox doesn't have.
 - `PLURAL_BUDGET_LIMIT_USD`, `PLURAL_BUDGET_SPENT_USD` and `PLURAL_BUDGET_PRICES` reach the Harness; they were filtered out before it started.
 - Stopping a live run ends every running segment of an Agent that plays several Tasks. Before, only the segment started last was told.

@@ -208,3 +208,26 @@ def test_an_agents_volume_is_its_users_alone(tmp_path: Path) -> None:
     volume.start(None)
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert folder.stat().st_uid == os.getuid()
+
+
+def test_a_projects_memory_folder_is_each_volumes_first_version(tmp_path: Path) -> None:
+    from plural.live.volumes import local_volume, seed_volume
+
+    seed = tmp_path / "project" / "memory"
+    seed.mkdir(parents=True)
+    (seed / "playbook.md").write_text("Buy low.\n")
+    volume = local_volume(tmp_path / "store", volume_id="v", folder=tmp_path / "m")
+    first = seed_volume(volume, seed)
+    assert first is not None and volume.users == 0
+    assert volume.start(None) == first
+    assert (tmp_path / "m" / "playbook.md").read_text() == "Buy low.\n"
+    volume.end(execution_id=None, source="segment_end")
+    # Once the Volume has a version, the folder never replaces it.
+    (seed / "playbook.md").write_text("Something else.\n")
+    assert seed_volume(volume, seed) is None
+    assert (
+        seed_volume(
+            local_volume(tmp_path / "s2", volume_id="w", folder=tmp_path / "n"), tmp_path / "none"
+        )
+        is None
+    )

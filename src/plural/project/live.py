@@ -246,8 +246,9 @@ def run_hosted_live(
 
     It runs as root. Each roster Agent's Harness runs as its own OS user, whose
     Trial folders only it and the App host can enter and whose Volume, at
-    ``/memory/<agent>``, only it can read; the deny list is installed for
-    every one of those users before any segment runs.
+    ``/memory/<agent>``, only it can read, and which starts from the project's
+    ``memory/`` folder. The deny list is installed for every one of those users
+    before any segment runs.
 
     Returns:
         The runner's :class:`~plural.live.LiveResult`.
@@ -262,7 +263,7 @@ def run_hosted_live(
     from plural.live.network import install_open_network
     from plural.live.runner import LiveRunner
     from plural.live.users import make_users, roster_users
-    from plural.live.volumes import SharedVolume
+    from plural.live.volumes import SEED_FOLDER, SharedVolume, seed_volume
     from plural.project import detach
     from plural.project.runs import planned_record
     from plural.sandbox.detached import install, read_sandbox
@@ -308,6 +309,8 @@ def run_hosted_live(
         for binding in spec.agents
         if binding.agent.volume and binding.name in users
     }
+    for volume in memory.values():
+        seed_volume(volume, workspace.project.root / SEED_FOLDER)
     runner = LiveRunner(
         spec,
         control=HostedControl(client, live_run_id),

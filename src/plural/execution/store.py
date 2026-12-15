@@ -95,7 +95,9 @@ class JobStore:
         if config_path.exists():
             existing_spec = read_job_spec(config_path)
             # In memory a Verifier check is a callable; on disk it is its source digest.
-            if existing_spec.model_dump(mode="json") != spec.model_dump(mode="json"):
+            # Both are read back from JSON, so sets compare as sets, whatever order
+            # each process wrote them in.
+            if JobSpec.model_validate_json(spec.model_dump_json()) != existing_spec:
                 raise ValueError(ErrorCode.LOCK_INCOMPATIBLE.value)
         else:
             self._write_model(config_path, spec)
