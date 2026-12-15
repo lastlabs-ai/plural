@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
+import re
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -12,10 +16,12 @@ from plural.changes import ForkPoint
 from plural.checkpoints import Checkpoint
 from plural.credentials import CredentialValue
 from plural.execution.apps import AppHostSession
-from plural.execution.engine import collect, execute, plan, policy, score, setup, verify
+from plural.execution.engine import collect, execute, plan, policy, score, setup, stream, verify
+from plural.execution.engine.collect import RESULT_FILES, _redact_bytes, first_json_mapping
 from plural.execution.engine.plan import (
     GatewayKeys,
     GatewayUsageReader,
+    LiveSegment,
     ResumePoint,
     _Player,
 )
@@ -36,6 +42,21 @@ from plural.sandbox import (
     SandboxProvider,
 )
 from plural.tasks import TaskDefinition
+from plural.volumes import (
+    EventEmitter,
+    VolumeSave,
+    VolumeSnapshotter,
+    VolumeSource,
+    VolumeVersion,
+    emit_version,
+    harness_fingerprint,
+)
+
+logger = logging.getLogger(__name__)
+
+_HARNESS_SOURCE = re.compile(r"^(seed|volume@[0-9a-f]{64})$")
+HARNESS_WATCH_SECONDS = 2.0
+"""How often a running execution looks for changes to ``/memory/harness/``."""
 
 
 class TrialRunner:
@@ -76,11 +97,19 @@ class TrialRunner:
 
     _begin = execute._begin
     _execute = execute._execute
+    _segment_seconds = execute._segment_seconds
+    _watch_segment = execute._watch_segment
     _run_player = execute._run_player
     _start_journal = execute._start_journal
     _write_journal = execute._write_journal
     _episode_gateway = execute._episode_gateway
     _heartbeat = execute._heartbeat
+    request_segment_end = execute.request_segment_end
+
+    _begin_stream = stream._begin_stream
+    _open_stream = stream._open_stream
+    _mirror = stream._mirror
+    _close_stream = stream._close_stream
 
     _collect = collect._collect
     _collect_workspace = collect._collect_workspace
@@ -128,9 +157,41 @@ class TrialRunner:
         model_identity: LocalModelIdentity | None = None,
         resume_from: ResumePoint | None = None,
         budget_usd: float | None = None,
+        stream_records: bool = False,
+        live: LiveSegment | None = None,
+        volume: VolumeSnapshotter | None = None,
+        volume_version: str | None = None,
+        emit: EventEmitter | None = None,
+        agent_user: str | None = None,
     ) -> None:
         self.spec = spec
+        self.agent_user = agent_user
+        """The Agent's own OS user, for a live run whose Agents share one sandbox."""
+        self.volume = volume
+        """The Agent's Volume, mounted for an Agent with ``volume: true``."""
+        self.volume_version = volume_version
+        """The version to mount; the Volume's latest when ``None``."""
+        self.volume_save: VolumeSave | None = None
+        """What the last execution saved to the Volume at its end."""
+        self.emit = emit
+        """Posts live events (``version``, ``harness_fallback``) as ``(kind, payload, key)``."""
+        self.harness_watch_seconds = HARNESS_WATCH_SECONDS
+        self.harness_source: str | None = None
+        """For ``harness: self``: which loop ran last, ``seed`` or ``volume@<version>``."""
+        self._segment: execute._Segment | None = None
         self.job_spec = job_spec
+        self.live = live
+        """The live segment this execution runs, for a live Benchmark's runner."""
+        self.stream_records = stream_records
+        """Whether to mirror each execution's records as they happen, for a tracker."""
+        self._stream: (
+            tuple[SandboxProvider, SandboxHandle, AppHostSession | None, _Player, dict[str, str]]
+            | None
+        ) = None
+        self._stream_dir: Path | None = None
+        self._stream_cursors: dict[str, int] = {}
+        self._stream_episode = 0
+        self._stream_lock = asyncio.Lock()
         self.resume_from = resume_from
         self.budget_usd = budget_usd
         """At most what this execution may spend on models, on top of its Environment's limit."""
@@ -201,13 +262,26 @@ class TrialRunner:
         """Run one TrialExecution."""
         attempt = self._plan(retry, execution_id)
         heartbeat = self._begin(attempt)
+        volume_in: VolumeVersion | None = None
+        self.volume_save = None
+        self.harness_source = None
         try:
             await self._authorize(attempt)
             handle = await self._provision(attempt)
             try:
                 await self._setup(attempt, handle)
-                await self._execute(attempt, handle)
+                volume_in = await self._mount_volume()
+                watcher = await self._watch_harness()
+                try:
+                    await self._execute(attempt, handle)
+                finally:
+                    if watcher is not None:
+                        watcher.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await watcher
+                    await self._save_volume()
                 await self._collect(attempt, handle)
+                self._report_harness(attempt)
                 await self._verify(attempt)
             finally:
                 await self._teardown(attempt, handle)
@@ -216,8 +290,110 @@ class TrialRunner:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             result = await self._failed(attempt, exc)
+        if self.volume_save is not None:
+            result = result.model_copy(
+                update={"volume_in": volume_in, "volume_out": self.volume_save.version}
+            )
+        if self.harness_source is not None:
+            result = result.model_copy(update={"harness_source": self.harness_source})
         await self._record(attempt, result, heartbeat)
         return result
+
+    @property
+    def _uses_volume(self) -> bool:
+        return self.volume is not None and self.agent.agent.volume
+
+    async def _mount_volume(self) -> VolumeVersion | None:
+        """Put the pinned Volume version in its folder before the Harness starts."""
+        if not self._uses_volume:
+            return None
+        assert self.volume is not None
+        return await asyncio.to_thread(self.volume.start, self.volume_version)
+
+    async def _save_volume(self) -> None:
+        """Save the Volume's folder as its next version once the Harness has stopped."""
+        if not self._uses_volume or not (self.volume and self.volume.available):
+            return
+        self.volume_save = await self._volume_version("segment_end")
+
+    async def _volume_version(self, source: VolumeSource) -> VolumeSave:
+        """Save the Volume's folder now, and emit its ``version`` event when it made one."""
+        assert self.volume is not None
+        save = await asyncio.to_thread(self.volume.end, execution_id=None, source=source)
+        for warning in (f"{path}: {reason}" for path, reason in save.skipped):
+            logger.warning("Trial %s Volume: left out %s", self.spec.trial_id, warning)
+        if save.refused:
+            logger.warning("Trial %s Volume: %s", self.spec.trial_id, save.refused)
+        if self.emit is not None:
+            try:
+                emit_version(save, self.emit, agent_id=self.agent.name, source=source)
+            except Exception as exc:  # noqa: BLE001 - an event never fails the Trial
+                logger.warning("Trial %s version event: %s", self.spec.trial_id, exc)
+        return save
+
+    async def _watch_harness(self) -> asyncio.Task[None] | None:
+        """Watch ``/memory/harness/`` while the Harness runs; ``None`` without a Volume."""
+        if not self._uses_volume or not (self.volume and self.volume.available):
+            return None
+        mounted = await asyncio.to_thread(harness_fingerprint, self.volume.root)
+        return asyncio.create_task(self._harness_changes(mounted))
+
+    async def _harness_changes(self, mounted: str) -> None:
+        """Save a version each time the Agent's own loop changes and then holds still.
+
+        A change saves once the folder looks the same on two polls in a row, so a
+        loop written over several calls is saved once it is done.
+        """
+        assert self.volume is not None
+        root = self.volume.root
+        saved = seen = mounted
+        while True:
+            await asyncio.sleep(self.harness_watch_seconds)
+            current = await asyncio.to_thread(harness_fingerprint, root)
+            if current == seen and current != saved:
+                try:
+                    await self._volume_version("harness_changed")
+                except Exception as exc:  # noqa: BLE001 - the segment-end save still runs
+                    logger.warning("Trial %s Volume: %s", self.spec.trial_id, exc)
+                saved = current
+            seen = current
+
+    def _report_harness(self, attempt: Any) -> None:
+        """Read which loop ran from the Harness's result, and emit each fallback.
+
+        Only ``harness: self`` reports these. The values come from the Agent's own
+        process, so they are taken only in their expected shapes.
+        """
+        result = first_json_mapping(getattr(attempt, "artifacts", ()) or (), RESULT_FILES)
+        source = result.get("harness_source")
+        if isinstance(source, str) and _HARNESS_SOURCE.match(source):
+            self.harness_source = source
+        fallbacks = result.get("harness_fallback")
+        if self.emit is None or not isinstance(fallbacks, list):
+            return
+        execution_id = getattr(attempt, "execution_id", "")
+        secrets = getattr(attempt, "secrets", None) or {}
+        for item in fallbacks[:10]:
+            if not isinstance(item, dict):
+                continue
+            failed = item.get("failed_version")
+            using = item.get("using")
+            payload = {
+                "agent_id": self.agent.name,
+                "failed_version": failed if isinstance(failed, str) else None,
+                "error": _redact_bytes(str(item.get("error") or "").encode(), secrets).decode(
+                    errors="replace"
+                )[:2000],
+                "using": using
+                if isinstance(using, str) and _HARNESS_SOURCE.match(using)
+                else "seed",
+                "at": str(item.get("at") or datetime.now(timezone.utc).isoformat()),
+            }
+            key = f"{execution_id}:harness_fallback:{payload['failed_version']}"
+            try:
+                self.emit("harness_fallback", payload, key)
+            except Exception as exc:  # noqa: BLE001 - an event never fails the Trial
+                logger.warning("Trial %s fallback event: %s", self.spec.trial_id, exc)
 
     @property
     def seat_names(self) -> tuple[str, ...]:

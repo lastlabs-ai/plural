@@ -301,6 +301,13 @@ class Agent(FrozenModel):
             "description, or hidden: true. The Environment itself is unchanged."
         ),
     )
+    volume: bool = Field(
+        default=False,
+        description=(
+            "Give the Agent a Volume: a persistent /memory folder, saved as a new version "
+            "at the end of each segment of a live run."
+        ),
+    )
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     _credential_map = field_validator("credentials", mode="before")(_credential_map)
@@ -316,6 +323,8 @@ class Agent(FrozenModel):
         data = without_unset_title(handler(self))
         if isinstance(data, dict) and not self.tool_overrides:
             data.pop("tool_overrides", None)
+        if isinstance(data, dict) and not self.volume:
+            data.pop("volume", None)
         return data
 
     @model_validator(mode="before")
@@ -357,7 +366,9 @@ class Agent(FrozenModel):
             return self
         if self.endpoint is not None or self.endpoint_key is not None:
             self._validate_endpoint_agent()
-            if self.harness is not None:
+            if self.harness == "self":
+                self._check_self_endpoint_harness()
+            elif self.harness is not None:
                 self._check_custom_harness()
             else:
                 self._check_native_harness()
@@ -387,12 +398,18 @@ class Agent(FrozenModel):
         root_path = root if isinstance(root, Path) else Path.cwd()
         if isinstance(self.harness, str):
             from plural.harness.builtins import (
+                SELF_LOOP,
                 get_builtin,
                 model_supported,
                 normalize_kwargs,
             )
 
             spec = get_builtin(self.harness)
+            if self.harness == SELF_LOOP and not self.volume:
+                raise ValueError(
+                    f"Cannot create Agent {self.name!r}.\n"
+                    "harness: self keeps the Agent's own loop in its Volume. Add volume: true."
+                )
             self._check_context(spec.context_strategies, self.harness)
             if not model_supported(self.model, spec.supported_models):
                 allowed = ", ".join(spec.supported_models)
@@ -473,6 +490,7 @@ class Agent(FrozenModel):
                 ("max_tokens", self.max_tokens is not None),
                 ("secrets", bool(self.secrets)),
                 ("tool_overrides", bool(self.tool_overrides)),
+                ("volume", self.volume),
             )
             if given
         ]
@@ -494,11 +512,12 @@ class Agent(FrozenModel):
                 "endpoint must be the http(s) base URL of an OpenAI-compatible API, "
                 "such as https://agent.example.com/v1."
             )
-        if isinstance(self.harness, str):
+        if isinstance(self.harness, str) and self.harness != "self":
             raise ValueError(
                 f"Cannot create Agent {name!r}.\n"
                 f"Built-in Harness {self.harness!r} calls models through the Plural gateway, "
-                "so it cannot use an endpoint. Use Plural's native Harness or a custom one."
+                "so it cannot use an endpoint. Use Plural's native Harness, harness: self, "
+                "or a custom one."
             )
         unsupported = [
             label
@@ -522,6 +541,18 @@ class Agent(FrozenModel):
         semantic_version(self.version)
         if not self.name:
             object.__setattr__(self, "name", self.model.rsplit("/", 1)[-1])
+
+    def _check_self_endpoint_harness(self) -> None:
+        from plural.harness.builtins import SELF_LOOP, normalize_kwargs
+
+        if not self.volume:
+            raise ValueError(
+                f"Cannot create Agent {self.name or self.model!r}.\n"
+                "harness: self keeps the Agent's own loop in its Volume. Add volume: true."
+            )
+        options, context = without_context(self.harness_config)
+        normalized = normalize_kwargs(SELF_LOOP, options, root=Path.cwd())
+        object.__setattr__(self, "harness_config", with_context(normalized, context))
 
     @classmethod
     def from_catalog(cls, catalog: ModelCatalog, **fields: Any) -> Agent:
@@ -590,6 +621,7 @@ class Agent(FrozenModel):
             credentials=self.credentials,
             tool_overrides=self.tool_overrides,
             context=self.context,
+            volume=self.volume,
             metadata=self.metadata,
         )
 
@@ -622,6 +654,8 @@ class AgentDefinition(FrozenModel):
     """How the Environment's tools are described to the model, by tool name."""
     context: ContextPolicy | None = None
     """How the Harness keeps a long episode's context within bounds."""
+    volume: bool = False
+    """Whether the Agent has a Volume mounted at ``/memory``."""
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     _credential_map = field_validator("credentials", mode="before")(_credential_map)
@@ -636,6 +670,9 @@ class AgentDefinition(FrozenModel):
             data.pop("tool_overrides", None)
         if isinstance(data, dict) and self.context is None:
             data.pop("context", None)
+        # Agents without a Volume keep the identity and wire form they had before Volumes.
+        if isinstance(data, dict) and not self.volume:
+            data.pop("volume", None)
         return data
 
     @model_validator(mode="before")
@@ -668,6 +705,8 @@ class AgentDefinition(FrozenModel):
             raise ValueError("an external Agent has no harness or endpoint")
         if self.external is not None and self.tool_overrides:
             raise ValueError("an external Agent describes its own tools; it has no tool_overrides")
+        if self.external is not None and self.volume:
+            raise ValueError("an external Agent keeps its own files; it has no volume")
         if (
             self.harness is not None
             and self.harness_package is not None

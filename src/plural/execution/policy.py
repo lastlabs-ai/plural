@@ -30,6 +30,7 @@ from plural.sandbox.models import (
     SandboxRequirements,
     environment_required_capabilities,
 )
+from plural.sandbox.network import expand_hosts
 from plural.verifiers import VerifierRuntime, runtime_is_custom
 
 PolicyLayer = Literal["provider", "project", "environment", "harness", "agent"]
@@ -37,6 +38,7 @@ PolicyLayer = Literal["provider", "project", "environment", "harness", "agent"]
 _NETWORK_RANK = {
     NetworkMode.NONE: 0,
     NetworkMode.RESTRICTED: 1,
+    NetworkMode.OPEN: 2,
     NetworkMode.FULL: 2,
 }
 
@@ -197,6 +199,9 @@ def sandbox_requirements_for(
         resources=resources or runtime.compute,
         network=effective,
         network_allowlist=runtime.allowed_hosts if effective is NetworkMode.ALLOWLIST else (),
+        network_denylist=expand_hosts(runtime.denied_hosts)
+        if effective is NetworkMode.OPEN
+        else (),
         timeout_seconds=runtime.timeout_seconds,
         persistent=runtime.persistent,
         compose=runtime.compose,

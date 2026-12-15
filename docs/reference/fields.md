@@ -53,6 +53,10 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [HarnessPolicy](#harnesspolicy)
 - [HarnessTool](#harnesstool)
 - [Horizon](#horizon)
+- [LiveBudgets](#livebudgets)
+- [LiveSchedule](#liveschedule)
+- [LiveSegmentHours](#livesegmenthours)
+- [LiveSettings](#livesettings)
 - [NetworkMode](#networkmode)
 - [Party](#party)
 - [ResourceRequirements](#resourcerequirements)
@@ -186,6 +190,7 @@ A catalog-backed model and its optional execution harness.
 - **`external`** — `ExternalAgent | null`; optional. Default: `null`.
 - **`credentials`** — `object`; optional.
 - **`tool_overrides`** — `object`; optional. How the Environment's tools are described to the model, by tool name: a new description, or hidden: true. The Environment itself is unchanged.
+- **`volume`** — `boolean`; optional. Default: `false`. Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.
 - **`metadata`** — `object`; optional.
 
 ## Benchmark
@@ -204,6 +209,7 @@ A semantic version that pins an ordered set of Tasks.
 - **`license`** — `string`; optional. Default: `""`.
 - **`forked_from`** — `string | null`; optional. Default: `null`.
 - **`canary`** — `string | null`; optional. Default: `null`.
+- **`live`** — `LiveSettings | null`; optional. Default: `null`. Run the Benchmark live: a roster of Agents, a schedule, and budgets.
 - **`name`** — `string`; required. Constraints: `{"minLength": 1}`.
 - **`title`** — `string | null`; optional. Default: `null`. Display name in the hosted project. Defaults to name.
 - **`version`** — `string`; required.
@@ -261,6 +267,7 @@ One App inside an Environment.
 - **`has_snapshot`** — `boolean`; optional. Default: `false`.
 - **`control`** — `"owned" | "sandboxed" | "live" | "replayed"`; optional. Default: `"owned"`.
 - **`unrestorable`** — `string | null`; optional. Default: `null`.
+- **`external_state`** — `boolean`; optional. Default: `false`.
 
 ## BenchmarkCategory
 
@@ -400,6 +407,7 @@ Where an Environment runs: Docker, a trusted local process, or a remote sandbox.
 - **`network`** — `NetworkMode | null`; optional. Default: `null`. Egress during the episode. Unset, Plural chooses: a recorded run on a provider that enforces an allowlist gets one with the gateway's hosts, and any other run is public. Set public explicitly to keep the open internet.
 - **`isolation`** — `"required" | "best_effort" | null`; optional. Default: `null`. Whether a Trial may run when the sandbox cannot keep the Agent away from the App host and Verifiers. Unset, it is required everywhere but the local Runtime. best_effort runs anyway and labels the Trial's isolation none.
 - **`allowed_hosts`** — `array of string`; optional. Default: `[]`. Hosts the Runtime may reach when network is 'allowlist'.
+- **`denied_hosts`** — `array of string`; optional. Default: `[]`. Hosts the Agent may not reach when network is 'open': host names (which cover their subdomains), wildcards such as *.example.com, IP addresses or CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on the Agent's OS user only; best effort on an open network. In environment.yaml, write network: {mode: open, deny: [...]}.
 - **`compute`** — `ResourceRequirements`; optional. CPU, memory, storage, and process limits for the Runtime.
 - **`packages`** — `RuntimePackages`; optional. Packages installed in the Runtime before an episode. In environment.yaml, list Python ones under python_packages. On the local Runtime they must already be installed.
 - **`read_only_root`** — `boolean`; optional. Default: `false`.
@@ -433,17 +441,19 @@ Versioned rules that make results on one track comparable.
 
 ## Every
 
-A period: every ``sim_time`` clock units, or every ``steps`` steps.
+A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.
 
 - **`sim_time`** — `number | null`; optional. Default: `null`.
 - **`steps`** — `integer | null`; optional. Default: `null`.
+- **`wall_seconds`** — `number | null`; optional. Default: `null`.
+- **`wall`** — `string`; optional. Constraints: `{"pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$"}`. A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.
 
 ## ExecutionLimits
 
 How long one episode may run.
 
 - **`max_turns`** — `integer | null`; optional. Default: `null`. Turns the Agent may take. Null, the default, means no cap. Set any positive number to stop the run after that many actions.
-- **`max_seconds`** — `number`; optional. Default: `600`. Constraints: `{"exclusiveMinimum": 0}`. Seconds the episode may run. The default is 600, ten minutes.
+- **`max_seconds`** — `number | null`; optional. Default: `600`. Seconds the episode may run. The default is 600, ten minutes. Null means no cap, which only a Task in a live Benchmark may have.
 - **`max_cost_usd`** — `number | null`; optional. Default: `null`. Optional spending cap, in USD. Unset means no cost cap.
 - **`workspace_snapshot_mib`** — `integer`; optional. Default: `512`. Constraints: `{"minimum": 0}`. MiB of the workspace the App host snapshots after each step, so a Trial can be forked from any step. Files past the cap are recorded as skipped. 0 turns snapshots off.
 
@@ -535,11 +545,45 @@ When an autonomous episode ends: after ``sim_time`` clock units, or ``max_steps`
 - **`sim_time`** — `number | null`; optional. Default: `null`.
 - **`max_steps`** — `integer | null`; optional. Default: `null`.
 
+## LiveBudgets
+
+What a live Benchmark may spend on model calls.
+
+- **`daily_usd_per_agent`** — `number`; required. Constraints: `{"exclusiveMinimum": 0}`. USD each roster Agent may spend on model calls per day.
+- **`total_usd`** — `number`; required. Constraints: `{"exclusiveMinimum": 0}`. USD the whole live run may spend.
+
+## LiveSchedule
+
+The days and hours a live Benchmark's Agents run, in one time zone.
+
+- **`timezone`** — `string`; required. Constraints: `{"minLength": 1}`. An IANA time zone, such as America/New_York.
+- **`days`** — `array of "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"`; optional. Default: `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`. Constraints: `{"minItems": 1}`. The days the Agents run, such as [mon, tue, wed, thu, fri].
+- **`hours`** — `string`; optional. Default: `"00:00-24:00"`. The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.
+- **`calendar`** — `"XNYS" | null`; optional. Default: `null`. An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.
+
+## LiveSegmentHours
+
+A segment of a fixed number of hours.
+
+- **`hours`** — `number`; required. Constraints: `{"exclusiveMinimum": 0, "maximum": 24}`. Hours in each segment, up to 24.
+
+## LiveSettings
+
+How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.
+
+- **`roster`** — `array of string`; required. Constraints: `{"minItems": 1}`. The Agents that run, by name, such as [claude-native].
+- **`schedule`** — `LiveSchedule | null`; optional. Default: `null`. When the Agents run. Left out, they run at all hours.
+- **`segment`** — `"day" | LiveSegmentHours`; optional. Default: `"day"`. How the run is cut up for storage and recovery: day, or {hours: N}.
+- **`budgets`** — `LiveBudgets`; required. The model-call budgets for the run.
+- **`public_delay_minutes`** — `integer`; optional. Default: `15`. Constraints: `{"minimum": 0}`. Minutes the public view lags behind the run. The owner sees it live.
+- **`credentials`** — `array of string`; optional. Default: `[]`. Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].
+- **`network`** — `"allowlist" | null`; optional. Default: `null`. allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.
+
 ## NetworkMode
 
 Requested sandbox network policy.
 
-Allowed values: `"public" | "no-network" | "allowlist" | "public" | "no-network" | "allowlist"`.
+Allowed values: `"public" | "no-network" | "allowlist" | "open" | "public" | "no-network" | "allowlist"`.
 
 
 ## Party
@@ -580,7 +624,7 @@ A launch-time variable declaration. Values are supplied to Job, never saved here
 
 Individual controls a provider can enforce.
 
-Allowed values: `"image" | "build" | "resources" | "network_none" | "network_allowlist" | "upload" | "download" | "timeout" | "cancel" | "persistence" | "compose" | "read_only_root" | "working_directory" | "environment" | "log_capture"`.
+Allowed values: `"image" | "build" | "resources" | "network_none" | "network_allowlist" | "network_denylist" | "upload" | "download" | "timeout" | "cancel" | "persistence" | "compose" | "read_only_root" | "working_directory" | "environment" | "log_capture"`.
 
 
 ## Secret

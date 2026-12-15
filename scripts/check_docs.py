@@ -45,6 +45,7 @@ PACKAGE_NAV = [
     ("Build", "/docs/project/external-agents", "project/external-agents.md"),
     ("Build", "/docs/project/external-tracing", "project/external-tracing.md"),
     ("Build", "/docs/project/benchmarks", "project/benchmarks.md"),
+    ("Build", "/docs/project/live-benchmarks", "project/live-benchmarks.md"),
     ("Build", "/docs/project/multi-agent", "project/multi-agent.md"),
     ("Run", "/docs/running/jobs", "running/jobs.md"),
     ("Run", "/docs/running/trials", "running/trials.md"),

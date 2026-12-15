@@ -82,7 +82,7 @@ SEAT_TOKEN = "PLURAL_SEAT_TOKEN"
 SOCKET_NAME = "host.sock"
 _MAX_MESSAGE = 64 * 1024 * 1024
 _BOOTSTRAP_STDIN = "PLURAL_APPS_BOOTSTRAP_STDIN"
-_CONTROLLED = frozenset({"hello", "query", "progress", "finish", "stop"})
+_CONTROLLED = frozenset({"hello", "query", "progress", "finish", "stop", "end_segment", "wall"})
 _PR_SET_DUMPABLE = 4
 
 
@@ -268,7 +268,8 @@ def _load_host(
     expected = inputs.get("expected") if inputs is not None else None
     agent_workspace = inputs.get("workspace") if inputs is not None else None
     snapshot_mib = inputs.get("snapshot_mib") if inputs is not None else None
-    return AppHost(
+    key = inputs.get("trial_key") if inputs is not None else None
+    host = AppHost(
         environment,
         workspace=root,
         verifiers=load_reward_hooks(root, task.get("verifiers") or []),
@@ -289,6 +290,9 @@ def _load_host(
             if isinstance(item, str)
         ],
     )
+    for app in host.apps.values():
+        app.trial_key = key if isinstance(key, str) else ""
+    return host
 
 
 def _restore_inputs(inputs: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -496,6 +500,11 @@ def _handle(
         if isinstance(snapshots, dict) and snapshots.get("bundle"):
             report["workspace"] = {**snapshots, "bundle": runtime_path(snapshots["bundle"])}
         return {"ok": True, "result": report}, False
+    if operation == "end_segment":
+        return {"ok": True, "result": host.end_segment(str(request.get("message") or ""))}, False
+    if operation == "wall":
+        result = host.set_wall(float(request["at"]), float(request["speed"]))
+        return {"ok": True, "result": result}, False
     if operation == "stop":
         return {"ok": True, "result": "stopped"}, True
     return {"ok": False, "error": f"unknown App host operation {operation!r}"}, False
@@ -628,6 +637,15 @@ def serve(root: Path, private: Path | None = None) -> None:
             for key, value in oracles.items()
             if isinstance(value, dict)
         }
+    live = (inputs or {}).get("live")
+    if token and isinstance(live, dict):
+        every = live.get("measure_every_seconds")
+        origin = live.get("origin")
+        host.go_live(
+            speed=float(live.get("speed") or 1.0),
+            origin=float(origin) if isinstance(origin, int | float) else None,
+            measure_every_seconds=float(every) if isinstance(every, int | float) else None,
+        )
     restore = _restore_inputs(inputs)
     if token and restore is not None:
         # A fork: the Apps as they stood at the checkpoint, never a reset.
@@ -685,7 +703,8 @@ def serve(root: Path, private: Path | None = None) -> None:
     try:
         while (
             not stopping.is_set()
-            and time.monotonic() - activity[0] < IDLE_SECONDS
+            # A live run's host lives as long as its segment, however quiet.
+            and (host.live or time.monotonic() - activity[0] < IDLE_SECONDS)
             # Under a Job the Harness can delete or move any shared path, so only the
             # signed stop, the idle timer, or the end of the run's sandbox ends the host.
             and (token is not None or root.exists())
@@ -698,7 +717,8 @@ def serve(root: Path, private: Path | None = None) -> None:
             activity[0] = time.monotonic()
             stop = False
             try:
-                pending.response, stop = _handle(host, private, pending.request, control)
+                with host.lock:
+                    pending.response, stop = _handle(host, private, pending.request, control)
             except Exception as exc:  # noqa: BLE001 - every failure answers the caller
                 traceback.print_exc()
                 pending.response = _failure(pending.request, exc)

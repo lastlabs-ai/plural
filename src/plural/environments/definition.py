@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from pydantic import (
+    ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
     field_validator,
@@ -45,6 +46,7 @@ from plural.sandbox.models import (
     environment_required_capabilities,
     runtime_hash_payload,
 )
+from plural.sandbox.network import check_host_entry
 
 
 class EnvironmentIdentity(FrozenModel):
@@ -249,6 +251,49 @@ class RuntimePackages(FrozenModel):
         return bool(self.python)
 
 
+_NETWORK_KEYS = {"mode", "allow", "deny"}
+
+
+def network_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read ``network: {mode: ..., allow: [...]}`` or ``{mode: open, deny: [...]}``.
+
+    Both are written to the flat fields (``network``, ``allowed_hosts``,
+    ``denied_hosts``), so a Runtime keeps one identity however it was written.
+
+    Returns:
+        The payload with flat network fields.
+
+    Raises:
+        ValueError: When the block has unknown keys, no mode, or a list that
+            doesn't fit its mode.
+    """
+    block = payload.get("network")
+    if not isinstance(block, dict):
+        return payload
+    unknown = sorted(set(block) - _NETWORK_KEYS)
+    if unknown:
+        raise ValueError(
+            f"network has unknown keys {unknown}; use mode, and allow or deny. "
+            "Example: network: {mode: open, deny: [model_providers]}"
+        )
+    if "mode" not in block:
+        raise ValueError("network needs a mode: public, no-network, allowlist, or open")
+    mode = NetworkMode(block["mode"])
+    if "allow" in block and mode is not NetworkMode.ALLOWLIST:
+        raise ValueError("network allow is for mode: allowlist")
+    if "deny" in block and mode is not NetworkMode.OPEN:
+        raise ValueError("network deny is for mode: open")
+    for key, field in (("allow", "allowed_hosts"), ("deny", "denied_hosts")):
+        if key in block and payload.get(field):
+            raise ValueError(f"set {field} or network {key}, not both")
+    result = {**payload, "network": mode.value}
+    if "allow" in block:
+        result["allowed_hosts"] = tuple(block["allow"] or ())
+    if "deny" in block:
+        result["denied_hosts"] = tuple(block["deny"] or ())
+    return result
+
+
 def _network(value: NetworkMode | str | None) -> NetworkMode | None:
     if value is None or isinstance(value, NetworkMode):
         return value
@@ -289,6 +334,14 @@ class EnvironmentRuntime(FrozenModel):
         default=(),
         description="Hosts the Runtime may reach when network is 'allowlist'.",
     )
+    denied_hosts: tuple[str, ...] = Field(
+        default=(),
+        description="Hosts the Agent may not reach when network is 'open': host names "
+        "(which cover their subdomains), wildcards such as *.example.com, IP addresses or "
+        "CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on "
+        "the Agent's OS user only; best effort on an open network. In environment.yaml, "
+        "write network: {mode: open, deny: [...]}.",
+    )
     compute: ResourceRequirements = Field(
         default_factory=ResourceRequirements,
         description="CPU, memory, storage, and process limits for the Runtime.",
@@ -322,7 +375,7 @@ class EnvironmentRuntime(FrozenModel):
     def _convenience_resources(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
-        payload = dict(refuse_renamed_keys(value, RUNTIME_RENAMES, "Runtime"))
+        payload = network_fields(dict(refuse_renamed_keys(value, RUNTIME_RENAMES, "Runtime")))
         compute = dict(payload.get("compute") or {})
         for source, target in (
             ("cpus", "cpu"),
@@ -337,6 +390,11 @@ class EnvironmentRuntime(FrozenModel):
             payload["compute"] = compute
         return payload
 
+    @field_validator("denied_hosts")
+    @classmethod
+    def _deny_entries(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(check_host_entry(item) for item in value))
+
     @model_validator(mode="after")
     def _valid_runtime(self) -> EnvironmentRuntime:
         names = [item.name for item in self.variables]
@@ -349,6 +407,13 @@ class EnvironmentRuntime(FrozenModel):
                 f"network={self.network_mode.value!r}.\n"
                 "Set network='allowlist' (Harbor name) or network='restricted' "
                 "(legacy alias), or remove allowed_hosts."
+            )
+        if self.denied_hosts and self.network is not NetworkMode.OPEN:
+            raise ValueError(
+                "Cannot create Runtime.\n"
+                f"denied_hosts is set ({list(self.denied_hosts)!r}) but "
+                f"network={self.network_mode.value!r}.\n"
+                "Write network: {mode: open, deny: [...]}, or remove the deny list."
             )
         if self.network is NetworkMode.ALLOWLIST and not self.allowed_hosts:
             raise ValueError(
@@ -595,7 +660,8 @@ class ExecutionLimits(FrozenModel):
 
     The defaults apply when ``limits`` is left out of an Environment: no turn
     cap, and 600 seconds. Set ``max_turns`` to any positive number to cap turns.
-    ``max_seconds`` always stops the run.
+    ``max_seconds`` always stops the run. Only a Task in a live Benchmark may
+    set it to null, for an episode that never ends on its own.
     """
 
     max_turns: int | None = Field(
@@ -604,10 +670,11 @@ class ExecutionLimits(FrozenModel):
         description="Turns the Agent may take. Null, the default, means no cap. "
         "Set any positive number to stop the run after that many actions.",
     )
-    max_seconds: float = Field(
+    max_seconds: float | None = Field(
         default=600,
         gt=0,
-        description="Seconds the episode may run. The default is 600, ten minutes.",
+        description="Seconds the episode may run. The default is 600, ten minutes. Null "
+        "means no cap, which only a Task in a live Benchmark may have.",
     )
     max_cost_usd: float | None = Field(
         default=None,
@@ -621,6 +688,20 @@ class ExecutionLimits(FrozenModel):
         "Trial can be forked from any step. Files past the cap are recorded as skipped. "
         "0 turns snapshots off.",
     )
+
+
+def episode_seconds(limits: ExecutionLimits) -> float:
+    """An episode's ``max_seconds``, which every episode a Job runs has.
+
+    Returns:
+        The seconds.
+
+    Raises:
+        ValueError: When ``max_seconds`` is null; a Job refuses such a Task.
+    """
+    if limits.max_seconds is None:
+        raise ValueError("this episode has no max_seconds, so a Job cannot run it")
+    return limits.max_seconds
 
 
 ClockUnit = Literal["second", "minute", "hour", "day", "week"]
@@ -699,16 +780,78 @@ class Horizon(FrozenModel):
         return self
 
 
+WALL_UNITS: dict[str, float] = {"s": 1.0, "m": 60.0, "h": 3600.0}
+_WALL_PATTERN = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smh])\s*$")
+
+
+def wall_duration(value: Any) -> float:
+    """Seconds in a wall-clock duration such as ``30s``, ``15m``, or ``1h``.
+
+    Returns:
+        The duration in seconds.
+
+    Raises:
+        ValueError: When ``value`` is not a positive number with a unit.
+
+    Examples:
+        >>> wall_duration("15m")
+        900.0
+    """
+    match = _WALL_PATTERN.match(value) if isinstance(value, str) else None
+    if match is None or float(match.group(1)) <= 0:
+        raise ValueError(
+            f"wall takes a duration with a unit, such as 30s, 15m, or 1h; got {value!r}"
+        )
+    return float(match.group(1)) * WALL_UNITS[match.group(2)]
+
+
+def _wall_schema(schema: dict[str, Any]) -> None:
+    schema.setdefault("properties", {})["wall"] = {
+        "type": "string",
+        "pattern": _WALL_PATTERN.pattern,
+        "description": "A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.",
+    }
+
+
 class Every(FrozenModel):
-    """A period: every ``sim_time`` clock units, or every ``steps`` steps."""
+    """A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.
+
+    ``wall_seconds`` is real time, kept by the App host whether or not the
+    Agent acts. In YAML, ``every: {wall: 15m}`` is the same as
+    ``every: {wall_seconds: 900}``.
+    """
+
+    model_config = ConfigDict(json_schema_extra=_wall_schema)
 
     sim_time: float | None = Field(default=None, gt=0)
     steps: int | None = Field(default=None, ge=1)
+    wall_seconds: float | None = Field(default=None, gt=0)
+
+    @model_serializer(mode="wrap")
+    def _omit_wall(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        # A period without wall time serializes, and hashes, as it did before it.
+        if isinstance(data, dict) and self.wall_seconds is None:
+            data.pop("wall_seconds", None)
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _wall(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or "wall" not in value:
+            return value
+        payload = dict(value)
+        seconds = wall_duration(payload.pop("wall"))
+        if payload.get("wall_seconds") not in (None, seconds):
+            raise ValueError("give the wall-clock period once: wall or wall_seconds")
+        payload["wall_seconds"] = seconds
+        return payload
 
     @model_validator(mode="after")
     def _one(self) -> Every:
-        if (self.sim_time is None) == (self.steps is None):
-            raise ValueError("give exactly one of sim_time or steps")
+        given = [self.sim_time, self.steps, self.wall_seconds]
+        if sum(item is not None for item in given) != 1:
+            raise ValueError("give exactly one of sim_time, steps, or wall")
         return self
 
 
@@ -981,6 +1124,11 @@ class EnvironmentDefinition(FrozenModel):
                     f"Environment {self.name!r} sets {', '.join(needs)}, which needs a clock, "
                     "such as clock: {unit: day}."
                 )
+        if self.checkpoint_every is not None and self.checkpoint_every.wall_seconds is not None:
+            raise ValueError(
+                f"Environment {self.name!r} sets checkpoint_every.wall, but a run checkpoint "
+                "is saved every sim_time clock units or steps steps. Use one of those."
+            )
         if self.clock is not None and self.party is not None:
             raise ValueError(
                 f"Environment {self.name!r} has a clock and a party. A clock is for one "
@@ -1095,6 +1243,8 @@ class EnvironmentDefinition(FrozenModel):
                 del app["credentials"]
             if app["unrestorable"] is None:
                 del app["unrestorable"]
+            if not app["external_state"]:
+                del app["external_state"]
         if payload["limits"]["workspace_snapshot_mib"] == 512:
             del payload["limits"]["workspace_snapshot_mib"]
 
@@ -1114,8 +1264,10 @@ Secret = SecretReference
 
 
 __all__ = [
+    "network_fields",
     "UNIT_SECONDS",
     "WAIT_ACTION",
+    "WALL_UNITS",
     "Clock",
     "Every",
     "Horizon",
@@ -1133,6 +1285,8 @@ __all__ = [
     "Runtime",
     "Secret",
     "SecretReference",
+    "episode_seconds",
     "party_seats",
     "wait_action",
+    "wall_duration",
 ]

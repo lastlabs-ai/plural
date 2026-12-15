@@ -424,3 +424,29 @@ def test_a_detached_run_starts_its_sandbox_for_the_projects_daytona_runtime() ->
         _detach_runtime(client(("dock", "docker")), None)
     with pytest.raises(ProjectError, match="starts docker sandboxes"):
         _detach_runtime(client(("dock", "docker")), "dock")
+
+
+def test_a_detached_sandbox_denies_every_open_environments_hosts() -> None:
+    from types import SimpleNamespace
+
+    from plural.environments.definition import EnvironmentRuntime
+    from plural.sandbox.network import model_provider_hosts
+
+    def task(runtime: EnvironmentRuntime) -> Any:
+        return SimpleNamespace(environment=SimpleNamespace(runtime=runtime))
+
+    plan: Any = SimpleNamespace(
+        spec=SimpleNamespace(
+            tasks=[
+                task(EnvironmentRuntime.local(network="open", denied_hosts=("model_providers",))),
+                task(EnvironmentRuntime.local(network="open", denied_hosts=("b.example.com",))),
+                task(EnvironmentRuntime.local(network="open")),
+                task(EnvironmentRuntime.local(network="none")),
+            ]
+        )
+    )
+    hosts = detach.sandbox_denylist(plan)
+    assert set(hosts) == {*model_provider_hosts(), "b.example.com"}
+    assert len(hosts) == len(set(hosts))
+    plan.spec.tasks = plan.spec.tasks[2:]
+    assert detach.sandbox_denylist(plan) == ()

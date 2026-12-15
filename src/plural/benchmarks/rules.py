@@ -292,7 +292,7 @@ def check_track_limits(
     task: str,
     *,
     max_turns: int | None,
-    max_seconds: float,
+    max_seconds: float | None,
     max_cost_usd: float | None,
 ) -> list[str]:
     """Return every Environment limit on one Task that exceeds the track's caps.
@@ -307,9 +307,10 @@ def check_track_limits(
             f"Task {task!r} allows {allowed}; track {track.reference} caps "
             f"turns at {track.max_turns}."
         )
-    if track.max_seconds is not None and max_seconds > track.max_seconds:
+    if track.max_seconds is not None and (max_seconds is None or max_seconds > track.max_seconds):
+        allowed = "unlimited time" if max_seconds is None else f"{max_seconds:g} seconds"
         issues.append(
-            f"Task {task!r} allows {max_seconds:g} seconds; track {track.reference} caps "
+            f"Task {task!r} allows {allowed}; track {track.reference} caps "
             f"time at {track.max_seconds:g} seconds."
         )
     if track.max_cost_usd is not None and (

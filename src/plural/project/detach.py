@@ -63,8 +63,12 @@ App host's user, and Claude Code and Codex at the versions Plural pins."""
 PROJECT_FOLDER = "plural-project"
 """The project's folder in the sandbox user's home; the same for every Job and machine.
 The home is closed to every other user, so the Agent never reads the project."""
+LOCK = 'mkdir -p {remote}/config && chmod 700 "$HOME" {remote} {remote}/config'
+"""Close the runner's home, its folder in /workspace, and its config to every other
+user: they hold the project, the Job's records (the App host's ``steps.jsonl`` among
+them), the run's log, and the runner's credential store."""
 _SETUP = (
-    'set -e; chmod 700 "$HOME"; cd {remote}; mkdir -p config; mkdir -p {project}; '
+    "set -e; " + LOCK + "; cd {remote}; mkdir -p {project}; "
     "tar xzf project.tgz -C {project}; "
     "mkdir -p {venv} 2>/dev/null || sudo -n mkdir -p {venv}; "
     '[ -w {venv} ] || sudo -n chown "$(id -u):$(id -g)" {venv}; chmod 755 {venv}; '
@@ -167,7 +171,7 @@ def sandbox_network(plan: RunPlan, env: Mapping[str, str]) -> tuple[NetworkMode,
     from plural.execution.engine import default_allowlist
 
     runtimes = [task.environment.runtime for task in plan.spec.tasks]
-    if any(runtime.network is NetworkMode.PUBLIC for runtime in runtimes):
+    if any(runtime.network in {NetworkMode.PUBLIC, NetworkMode.OPEN} for runtime in runtimes):
         return NetworkMode.PUBLIC, ()
     declared = [host for runtime in runtimes for host in runtime.allowed_hosts]
     platform = [
@@ -177,6 +181,25 @@ def sandbox_network(plan: RunPlan, env: Mapping[str, str]) -> tuple[NetworkMode,
     ]
     return NetworkMode.ALLOWLIST, tuple(
         dict.fromkeys((*platform, *default_allowlist(env, declared)))
+    )
+
+
+def sandbox_denylist(plan: RunPlan) -> tuple[str, ...]:
+    """The hosts the sandbox's Agent users can't reach: every Environment's deny list.
+
+    The sandbox has one, because every Trial's Agent runs as the same user;
+    Plural enforces it in the sandbox for the Trials that deny hosts.
+
+    Returns:
+        The expanded hosts, empty when no Environment denies any.
+    """
+    from plural.sandbox.network import expand_hosts
+
+    return expand_hosts(
+        host
+        for task in plan.spec.tasks
+        if task.environment.runtime.network is NetworkMode.OPEN
+        for host in task.environment.runtime.denied_hosts
     )
 
 
@@ -249,6 +272,51 @@ def read_recording(root: Path) -> tuple[str, dict[str, tuple[str, str]]]:
     value = json.loads(path.read_text("utf-8"))
     agents = {str(k): (str(v[0]), str(v[1])) for k, v in dict(value.get("agents") or {}).items()}
     return str(value["hosted_job_id"]), agents
+
+
+LIVE_START = "start.sh"
+"""In a live run's bundle: the script each of its sandboxes runs, once unpacked in ``REMOTE``."""
+_LIVE_START = (
+    'project="$HOME/{folder}"; '
+    + _SETUP.format(remote=REMOTE, project='"$project"', wheel="{wheel}", venv=_VENV)
+    + '; export PATH={venv}/bin:"$PATH" PLURAL_CONFIG_HOME={remote}/config; cd "$project" && '
+    'setsid nohup sudo -n -E env PATH="$PATH" plural run --live-run "$PLURAL_LIVE_RUN_ID" '
+    "> {remote}/run.log 2>&1 < /dev/null & echo $!\n"
+)
+"""The runner runs as root: it makes each roster Agent's OS user and mounts its
+Volume, which only that user can read."""
+
+
+def live_bundle(workspace: Workspace, extra: Mapping[str, bytes]) -> bytes:
+    """What every sandbox of a live run starts from, kept by the hosted project.
+
+    A gzipped tar of the project archive, this Plural's wheel when it runs from
+    a source checkout, and :data:`LIVE_START`. Unpacked in :data:`REMOTE` and
+    run with the run's runner key, ``PLURAL_API_URL``, ``PLURAL_GATEWAY_URL``,
+    and ``PLURAL_LIVE_RUN_ID`` in its environment, the script installs Plural
+    and starts the run's runner in the background, printing its pid. Neither a
+    key nor a credential is in it.
+
+    Returns:
+        The bundle.
+    """
+    files: dict[str, bytes] = {"project.tgz": project_archive(_root(workspace), extra)}
+    with tempfile.TemporaryDirectory() as scratch:
+        wheel = sdk_wheel(Path(scratch))
+        if wheel is not None:
+            files[wheel.name] = wheel.read_bytes()
+    package = shlex.quote(f"{REMOTE}/{wheel.name}") if wheel else f"plural=={plural.__version__}"
+    files[LIVE_START] = _LIVE_START.format(
+        folder=PROJECT_FOLDER, wheel=package, venv=_VENV, remote=REMOTE
+    ).encode()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o600
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
 
 
 def sdk_wheel(directory: Path) -> Path | None:
@@ -343,6 +411,7 @@ async def launch(
             image_identity=handle.image_identity,
             network=network,
             network_allowlist=hosts,
+            network_denylist=sandbox_denylist(plan) if network is NetworkMode.PUBLIC else (),
             conformance=report.model_dump(mode="json") if report is not None else None,
         )
         with tempfile.TemporaryDirectory() as scratch:

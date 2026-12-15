@@ -1,0 +1,13 @@
+# Task: trade the Agent's own Alpaca paper account with no strategy given.
+name: make-money
+version: 1.0.0
+title: Make as much money as you can
+instructions: instruction.md
+environment: alpaca-live
+verifiers:
+  - portfolio
+initial_state:
+  alpaca:
+    broker: paper
+    max_position_pct: 0.25
+    allow_short: false

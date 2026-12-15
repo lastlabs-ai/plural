@@ -48,6 +48,7 @@ RESERVED_ACTION_NAMES = frozenset(
         "advance",
         "next_event_time",
         "action_duration",
+        "refresh",
         # Methods the App base class provides.
         "actions",
         "definition",
@@ -60,6 +61,7 @@ RESERVED_ACTION_NAMES = frozenset(
         "resolved_control",
         "restore_status",
         "schedule",
+        "trial_key",
     }
 )
 """Names an ``@action`` may not take, as its method name or its ``name=``.
@@ -115,6 +117,14 @@ class App(Generic[StateT]):
     The default :meth:`restore` loads ``self.state``. An App that keeps facts
     outside ``self.state`` overrides :meth:`restore` or sets this to ``False``,
     and a fork from one of its Trials is refused."""
+    external_state: ClassVar[bool] = False
+    """Whether the App's State lives outside the sandbox, such as a brokerage account.
+
+    Plural never resets or restores such an App. An episode starts by loading the
+    Task's initial state into ``self.state`` as data, without calling
+    :meth:`reset`, then calls :meth:`refresh`; a resumed live segment loads the
+    last State it saw the same way, without :meth:`restore`, then calls
+    :meth:`refresh`. Only a live Benchmark accepts such an App."""
 
     _init_config: dict[str, Any]
     _now: float | None
@@ -134,6 +144,14 @@ class App(Generic[StateT]):
     seed: int | None = None
     """The episode's seed. In a Job it is the same for every Agent on one attempt
     of a Task, so they face the same world. Set before :meth:`reset`."""
+    trial_key: str = ""
+    """A stable, opaque key for this Trial, such as ``tk_3f9c...``: the same in
+    every segment of a live run, after a sandbox restart, and when the Trial
+    starts over without a checkpoint, and different for every roster Agent and
+    Task. It names no Agent, credential, or other Trial, and nothing shows it
+    to the Agent unless the App does. Use it to tag what the App leaves outside
+    the sandbox, such as a broker order's id. Set before :meth:`reset` and
+    :meth:`refresh` in a Job; empty outside one."""
     rng: random.Random
     """Random numbers drawn from :attr:`seed`, so an episode can be repeated. Use
     it instead of the ``random`` module. Set before :meth:`reset`."""
@@ -262,6 +280,11 @@ class App(Generic[StateT]):
         """
         if self.resolved_control() == "live":
             return False, f"App {self.name!r} is live; its state cannot be put back"
+        if type(self).external_state:
+            return False, (
+                f"App {self.name!r} keeps its State outside the sandbox; it is refreshed, "
+                "never put back"
+            )
         if not type(self).restorable:
             return False, f"App {self.name!r} sets restorable = False"
         if not self.has_snapshot():
@@ -433,6 +456,16 @@ class App(Generic[StateT]):
         del action, arguments
         return 0.0
 
+    def refresh(self) -> None:
+        """Bring State up to date with the outside world, before a wall-clock measurement.
+
+        The App host calls it just before each measurement a Verifier takes on a
+        wall-clock period (``every: {wall: 15m}``), whether or not the Agent is
+        acting, so the measurement reads current facts, such as a portfolio read
+        from a broker with the Agent's credential. It runs on the App host, never
+        in the Agent's process. The default does nothing.
+        """
+
     def view(self) -> dict[str, Any]:
         """Return an optional render document for the run viewer.
 
@@ -595,6 +628,7 @@ class App(Generic[StateT]):
             has_snapshot=self.has_snapshot(),
             control=self.resolved_control(),
             unrestorable=self.restore_status()[1],
+            external_state=type(self).external_state,
         )
 
 

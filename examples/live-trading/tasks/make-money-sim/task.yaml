@@ -1,0 +1,16 @@
+# Task: the make-money Task on the simulated broker, for offline runs. Five market
+# days on a market drawn from the episode's seed; no network, no key.
+name: make-money-sim
+version: 1.0.0
+title: Make as much money as you can (simulated market)
+instructions: instruction.md
+environment: alpaca
+verifiers:
+  - portfolio
+initial_state:
+  alpaca:
+    broker: fake
+    days: 5
+    starting_cash: 100000
+    max_position_pct: 0.25
+    allow_short: false

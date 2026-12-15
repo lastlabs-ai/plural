@@ -63,6 +63,8 @@ from plural.rewards import (
 from plural.sandbox import (
     DownloadedFile,
 )
+from plural.sandbox.models import NetworkMode
+from plural.sandbox.network import provider_key_names
 from plural.sim import environment_cost
 from plural.tasks import TaskDefinition
 from plural.trust import (
@@ -146,6 +148,20 @@ def _trust(
             and self.task.environment.runtime.placement.get(FALLBACK_PLACEMENT) == "docker",
             own_credentials=own,
             model_vendor=self.spec.model.catalog_model_id.partition("/")[0] or None,
+            denied_hosts=(
+                self.task.environment.runtime.denied_hosts
+                if requirements.network is NetworkMode.OPEN
+                else ()
+            ),
+            egress_enforced=attempt.egress_enforced,
+            open_network_conformance=cast(ConformanceStatus, attempt.open_network_conformance),
+            provider_key_exposed=any(
+                provider_key_names(
+                    player.env,
+                    plural_keys=(self._gateway_key or "", self.environ.get("PLURAL_API_KEY", "")),
+                )
+                for player in attempt.players
+            ),
         ),
         record=(AWAITING,) if self._gateway_key is not None and not gateway_log else (),
     )

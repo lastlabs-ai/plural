@@ -1318,6 +1318,7 @@ The episode ends for one of the reasons in `plural.verifiers.STOP_REASONS`:
 | `max_turns`, `max_seconds`, `max_cost` | A limit ended it. |
 | `harness_timeout` | The Harness stopped answering. |
 | `horizon_reached` | A long-running Environment reached its horizon. |
+| `harness_reload`, `segment_ended` | A live segment ended early. The Agent reloaded its own Harness, or the runner asked the Harness to stop. |
 | `error` | Something failed. |
 
 **4. Grade it.** After the episode, each Verifier reads what happened, including the
@@ -1786,6 +1787,61 @@ Draw random numbers from `self.rng`, not `random`. Its seed, `self.seed`,
 depends only on the Task and the attempt, so every Agent on attempt 2 gets the same
 shuffle. Outside a Job, pass `environment.reset(seed=7)`.
 
+## Refresh State from the outside world
+
+Some facts change without the Agent, such as an account's value at a broker. Override
+`refresh()` to read them into State:
+
+```python
+from plural import App, State, action
+
+class Account(State):
+    value_usd: float = 0.0
+
+class Broker(App[Account]):
+    @action
+    def balance(self) -> float:
+        """Read the account's value."""
+        return self.state.value_usd
+
+    def refresh(self) -> None:
+        self.state.value_usd = 100_000.0
+```
+
+The App host calls `refresh()` on each App that defines it, before each
+measurement on a wall-clock period, such as `every: {wall: 15m}`. It runs whether or not
+the Agent acts, and never in the Agent's process. A `refresh()` that raises is recorded
+as a failed measurement, and that period gets no point. Read
+[Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks#measure-on-a-wall-clock-period).
+
+## Tell your own records apart with the Trial key
+
+An App that writes to an outside system, such as an order ledger at a broker, can tag
+what it writes with `self.trial_key`. A live Trial keeps one key for every segment
+and restart, even with no checkpoint left. The App can then
+find what it wrote before:
+
+```python
+from plural import App, State, action
+
+class Orders(State):
+    placed: int = 0
+
+class Broker(App[Orders]):
+    @action
+    def buy(self) -> str:
+        """Buy one share."""
+        self.state.placed += 1
+        client_order_id = f"{self.trial_key}-{self.state.placed}"
+        return f"placed {client_order_id}"
+```
+
+The key is set before `reset()` and `refresh()`. In a live run it comes from the run,
+the roster entry, and the Task. In any other Job it comes from the Job and the Trial.
+It is a keyed hash, `tk_` and 32 hex digits. It names no Agent, credential, or other
+Trial, and nobody can work it out from names they know. The Agent sees it only if your
+App puts it in an observation. Outside a Job it is empty.
+
 ## Credentials and secrets
 
 An App never holds the value of a credential. It declares the names it needs, and
@@ -2114,9 +2170,11 @@ Runtime.daytona(image="python:3.12-slim")        # a cloud sandbox
   image with `dockerfile=` and `build_context=`.
 - **Daytona** needs an image or snapshot it can reach, not a local Dockerfile.
 
-The `network` setting is `public`, `no-network`, or `allowlist` with
-`allowed_hosts`. Local can't isolate the network. Docker can block it, but not
-enforce an allowlist. Model calls run inside the Runtime, so it must reach the model
+The `network` setting is `public`, `no-network`, `allowlist` with
+`allowed_hosts`, or `open` with `denied_hosts`. It also takes a block, such as
+`network: {mode: open, deny: [model_providers]}`. Local can't isolate the network.
+Docker can block it, but not enforce an allowlist or a deny list. Daytona enforces
+both. Model calls run inside the Runtime, so it must reach the model
 endpoint.
 
 No bundled provider keeps workspaces between Trials, so create what each Trial
@@ -3033,7 +3091,9 @@ Runtime gives.
   `unreported`, counted on its Job.
 
 A Trial is Verified when it is `sandbox`, `os_user`, or `external`, and also
-`plural_gateway` and `attested`. The hosted checks run once the Job finishes. Until
+`plural_gateway` and `attested`. A Trial on an open network with a deny list is
+**Verified (open network)** under a stricter rule, in
+[Verified with an open network](#verified-with-an-open-network). The hosted checks run once the Job finishes. Until
 then, the Trial says "waiting for Plural's checks". A whole Job is scored again in
 one sandbox, each Trial with its own Plural release. Each release comes from PyPI and
 is checked against its digest. A release that can't be installed, such as a
@@ -3062,10 +3122,125 @@ Leave `network` unset on a provider that can enforce an allowlist, such as Dayto
 A recorded run can then reach only Plural's model gateway, the package index during
 setup, and the Environment's `allowed_hosts`. Any other run gets the open internet. `network: public` keeps the open internet, so isolation is `os_user`.
 
+`network` also takes a block, which names the mode and its hosts together:
+
+```yaml
+# part of environments/support-queue/environment.yaml
+runtime:
+  provider: daytona
+  network:
+    mode: open
+    deny: [model_providers, paper-api.alpaca.markets]
+```
+
+`mode: allowlist` takes `allow:` the same way, and means exactly what
+`network: allowlist` with `allowed_hosts` means. The two forms give the same
+Environment hash, and an Environment that never denies anything keeps the hash it had.
+
+`mode: open` is the open internet with a **deny list**. An entry is one of these:
+
+- a host name, which also matches its subdomains;
+- `*.example.com`, for subdomains only;
+- a pattern within labels, such as `bedrock-runtime.*.amazonaws.com`;
+- an address or CIDR range;
+- the group `model_providers`.
+
+That group is every model provider host Plural knows. It covers each catalog host and
+each provider adapter's API host. It also covers the regional Azure, Bedrock and Vertex
+endpoints, and OpenRouter. Use it when an Agent should browse the web but
+reach models only through Plural's gateway.
+
+A hostname deny list on an open network is best effort. An allowed host can relay
+to a denied one, and some CDNs serve many names from one address. The real guard is
+that provider keys never reach the Agent's user. The gateway key Plural makes for the
+Trial is the only model credential the Agent holds. A Trial that hands the Agent a
+provider key is not Verified.
+
+How it is enforced: before the App host starts, Plural runs as root in the sandbox.
+It starts a small proxy as root, and adds iptables rules that match the Agent's
+user, and each seat's, by owner. Their outbound ports 80 and 443 are redirected to
+the proxy. Every other outbound port is refused, except DNS to the sandbox's
+resolvers. The proxy reads the host from the TLS ClientHello's server name, or the
+HTTP `Host` header, without terminating TLS. It refuses a denied host, and a
+connection that names no host. It also refuses an address that serves a denied name,
+unless the name it was given resolves there. So the Agent can't reach a denied host
+by its address. Everything else passes through unchanged. The App host's user and
+root are never redirected, so Apps and Verifiers keep the open internet. If the rules
+can't be installed, the Trial stops. They need iptables, `NET_ADMIN`, and the App
+host as its own OS user. Plural's sandbox image includes iptables.
+
+Limits:
+
+- A wildcard or pattern entry is matched by name only, never by address.
+- Only the first request on a kept-alive HTTP connection is read.
+- A site behind a shared CDN address can be reached by naming a neighbor at that
+  address.
+- DNS goes only to the sandbox's resolvers, but DNS over HTTPS on port 443 is allowed.
+- The Harness's setup isn't filtered. It runs as root, because it installs system
+  packages, and root is never redirected. Installing the rules earlier wouldn't
+  change that. Setup runs before the Task, the Agent's user, or any key reaches
+  the sandbox. Verified (open network) rests on what setup can't change: no
+  provider key reaches the Agent's user, and every model call goes through the
+  gateway. Like App isolation, it assumes setup leaves the Agent no way to root.
+- The `local` Runtime on your machine refuses `mode: open` with a deny list.
+  Nothing there could hold the Agent to it, and an unenforced list would look like
+  protection. Docker refuses it too: Plural's Docker sandboxes drop `NET_ADMIN`. An
+  External Agent refuses it, because the Agent runs where the list can't reach.
+
+In a detached run, every Trial plays on the `local` Runtime inside one Daytona
+sandbox. That sandbox has one deny list: every Environment's list, joined. Each
+Trial's Agent runs as the same user, so a Trial without a deny list in that run is
+filtered too. In a live run, each roster Agent has an OS user of its own, and the list
+covers every one of them. Before each Trial's Agent starts, Plural installs the same proxy and
+rules for the Agent's user, and each seat's, through `sudo`. The App host's user
+and root are left alone. Installing again keeps a running proxy and the rules, and
+adds only a missing user, so Trials running at once are never cut off. After the
+sandbox stops and starts again, the rules and the proxy are gone, and the next
+install puts them back. A detached sandbox whose network isn't public refuses a
+deny list, and so does a Trial that denies a host the sandbox doesn't.
+
+A runner that starts the Agent itself, outside `plural run`, calls the same
+install first, and again whenever the sandbox resumes:
+
+```python
+from plural.sandbox.egress import NetworkEnforcement
+from plural.sandbox.network import install_open_network, open_network_users
+
+async def before_the_agent_starts(deny: list[str]) -> NetworkEnforcement:
+    agent_uids, exempt_uids = open_network_users(seats=0)
+    return await install_open_network(
+        deny=deny, agent_uids=agent_uids, exempt_uids=exempt_uids
+    )
+```
+
+### Verified with an open network
+
+An open network can still be Verified. A Trial shows **Verified (open network)**
+when all of these hold:
+
+- model calls are `plural_gateway`: every call went through Plural's gateway, and the
+  gateway logged it;
+- the deny list includes `model_providers`, and Plural enforced it in the sandbox;
+- no model provider key reached the Agent;
+- the provider passed the open-network conformance checks (NET-4 and NET-5);
+- the App host's report was signed;
+- and everything Verified already needs: the App host as its own OS user, the
+  provider's conformance, and an `attested` record.
+
+Its isolation is then `sandbox`, so a published Benchmark counts it. Short of any of
+these, the Trial is Not verified, with the reason. A Trial on an open network is
+never plain Verified with `os_user` isolation.
+
+A [live Benchmark](https://pluralintel.com/docs/project/live-benchmarks) can refuse open networks with
+`live: {network: allowlist}`: each Task must then use `allowlist` or `no-network`.
+
 ### Conformance
 
 Conformance is a suite of 14 probes that check, in a real sandbox, what a provider
-promises. The Agent's user must not read the App host's files or signal its
+promises. A provider that enforces deny lists also runs two open-network probes.
+NET-4: the Agent's user reaches a public page but not a denied host, while the App
+host reaches both. NET-5: the Agent can't reach the denied host's address under
+another server name, or with none, or any port other than 80, 443 and DNS. The Agent's user must not read the App host's files or signal its
 processes. The settings `no-network` and allowlists must hold. A sandbox must be
 deleted when its time is up. For a Runtime on Plural's Daytona account,
 use `--runtime`:
@@ -3671,7 +3846,8 @@ The Trial page charts each series. Each point records whether an Agent action or
 Environment made it, and the simulated time from the Environment's
 [clock](https://pluralintel.com/docs/project/environments#simulated-time). To sample on a period, give `measure` an
 `every` in clock units or steps. Here, `every: {sim_time: 1}` makes a simulated year 365
-points, however many actions the Agent takes. For a party, `measure` can return a value
+points, however many actions the Agent takes. For real time, write `every: {wall: 15m}`;
+read [Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks#measure-on-a-wall-clock-period). For a party, `measure` can return a value
 for each seat; see [each seat's score](https://pluralintel.com/docs/project/multi-agent#score-each-seat).
 
 ## Judge
@@ -3958,6 +4134,8 @@ this model better alone, or inside Claude Code?" The choices are:
   the Environment has actions, and a chat loop when it doesn't. Every model plays the
   same way, so model comparisons are fair.
 - **A built-in Harness** by name: `claude-code` or `codex`.
+- **`self`**, a loop the Agent keeps in its Volume and may rewrite. Read
+  [Let an Agent change its own loop](https://pluralintel.com/docs/project/live-benchmarks#let-an-agent-change-its-own-loop).
 - **Your own Harness**, a small Python class.
 
 The Harness runs in the Runtime of the Task's Environment, usually a Docker container.
@@ -3967,7 +4145,7 @@ If your agent already runs as its own service, it needs no Harness. Make it an
 ## Attach a built-in Harness
 
 `plural harness show claude-code --json` prints the options of `harness_config` as JSON
-Schema. Every key is optional. Every built-in accepts:
+Schema. Every key is optional. Claude Code and Codex accept:
 
 | Key | Type | Allowed values |
 | --- | --- | --- |
@@ -3989,6 +4167,20 @@ Codex (`codex`, pinned to 0.153.2, OpenAI models only) also accepts:
 | --- | --- | --- |
 | `reasoning_effort` | string | `low`, `medium`, `high` |
 | `sandbox` | string | `read-only`, `workspace-write`, `danger-full-access` |
+
+The Agent's own loop (`self`, version 1.0.0, any model) needs `volume: true`. It takes no
+`version`, `config`, or `toolkits`, and accepts:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `reflection` | `true` | Write a journal entry at the end of each segment. |
+| `reflection_turns` | 2 | The most model calls for it, 1 to 5. |
+| `reflection_max_tokens` | 600 | The most tokens each of those calls writes, 64 to 4000. |
+| `reflection_seconds` | 60 | Seconds kept for it, 10 to 600. |
+| `check_timeout_seconds` | 30 | The time a new loop has to load in its check, 5 to 120. |
+| `probation_turns` | 3 | Model calls a new loop makes before it counts as working, 1 to 20. |
+
+Read [Let an Agent change its own loop](https://pluralintel.com/docs/project/live-benchmarks#let-an-agent-change-its-own-loop).
 
 By default, Claude Code asks before it edits a file, and Codex runs read-only. An Agent
 that writes files sets `permission_mode: acceptEdits` or
@@ -4058,7 +4250,7 @@ toolkits: [pdf_viewer]
 
 It has no code, so you never push it. Each Agent that names it runs the
 loop with its options, which are part of the Agent's hash. `loop` is `native`,
-`claude-code`, or `codex`. `config` holds the loop's other options. An Agent's own
+`claude-code`, `codex`, or `self`. `config` holds the loop's other options. An Agent's own
 `harness_config` wins over both.
 
 `files`, `pdf_as`, and `dpi` belong to the native loop. Plural refuses a `claude-code`
@@ -4126,7 +4318,10 @@ class SupportHarness(Harness):
 ```
 
 - `task` has `id`, `name`, `instructions`, `info`, and `metadata`.
-- `agent.complete(messages, tools=...)` calls the Job's model gateway.
+- `agent.complete(messages, tools=...)` calls the Job's model gateway. The completion
+  has `text`, `tool_calls`, `usage`, `cost_usd`, and `budget`. `agent.budget()` reads
+  the budget at any time, and `agent.child(name)` makes a sub-agent that draws on it.
+  Read [Know what you spend](https://pluralintel.com/docs/project/live-benchmarks#know-what-you-spend).
 - `agent.context` is the Agent's
   [context policy](https://pluralintel.com/docs/project/agents#keep-a-long-episode-in-context), or `None`. To declare the
   strategies your loop carries out, override the classmethod `context_strategies()`.
@@ -5219,6 +5414,490 @@ canary: 3f6b2a9e-1c4d-4e8f-9a7b-5d2c8e1f0a6b
 scoring:
   integrity: exclude_critical
 ```
+
+
+# Live Benchmarks
+
+Source: https://pluralintel.com/docs/project/live-benchmarks
+
+A **live Benchmark** is a [Benchmark](https://pluralintel.com/docs/project/benchmarks) with `live:` settings: a fixed
+roster of Agents, a schedule, and budgets. Its Tasks and Verifiers are the same as
+in any Benchmark.
+
+```yaml
+# part of benchmarks/support-triage/benchmark.yaml
+live:
+  roster: [careful, concise]
+  schedule:
+    timezone: America/New_York
+    days: [mon, tue, wed, thu, fri]
+    hours: "09:30-16:00"
+    calendar: XNYS
+  segment: day
+  budgets:
+    daily_usd_per_agent: 5
+    total_usd: 500
+  public_delay_minutes: 15
+  credentials: [HELPDESK_KEY]
+```
+
+```bash
+plural benchmark validate support-triage
+```
+
+Plural checks the settings and the rules on this page.
+
+## The settings
+
+- `roster`: the Agents that run, by name. Each one must be an Agent in the project. Give
+  each name once, without a version.
+- `schedule`: when the Agents run. `timezone` is an IANA time zone. `days` defaults to
+  every day. `hours` is one window, such as `09:30-16:00`, that starts and ends on the
+  same day. `calendar: XNYS` also skips the New York Stock Exchange's holidays and ends
+  its early-close days at 13:00. Leave out `schedule` for all hours.
+- `segment`: how the run is cut up for storage and recovery: `day`, the default, or
+  `{hours: N}` for up to 24 hours.
+- `budgets`: `daily_usd_per_agent` and `total_usd`, both required, both in USD.
+- `public_delay_minutes`: how far behind the run the public view is. The default is 15.
+- `credentials`: names of credentials every roster Agent must have bound before the run
+  starts, on top of the ones its Apps require. Names only, such as `HELPDESK_KEY`.
+- `network`: set to `allowlist` to refuse open networks. Each Task must then use
+  `network: allowlist` or `no-network`. Leave it out to allow any network, including
+  an [open network with a deny list](https://pluralintel.com/docs/project/runtimes#network).
+
+## What a live Benchmark refuses
+
+Each roster Agent runs every Task once, for as long as the run lasts. So a live
+Benchmark refuses:
+
+- held-out Tasks, under `heldout:`;
+- a track with `attempts` above 1, and `plural run --attempts` above 1;
+- a Task whose Environment has a [party](https://pluralintel.com/docs/project/multi-agent).
+
+## Tasks without a time limit
+
+A Task in a live Benchmark may set `limits.max_seconds` to `null`. Its episode then has
+no time limit. A Task in any other Benchmark, or in a Job of its own, still needs
+`max_seconds`. The default is 600 seconds. `horizon` and `max_turns` are optional for
+every Task, as before.
+
+## Measure on a wall-clock period
+
+A [running metric](https://pluralintel.com/docs/project/verifiers#measure-while-the-episode-runs) can be measured on real
+time. Give the Verifier's `measure` hook `every: {wall: 15m}`, in seconds (`s`),
+minutes (`m`), or hours (`h`):
+
+```python
+# verifiers/ticket-open/verify.py
+from plural.verifiers import Step
+
+def measure(step: Step) -> dict[str, float]:
+    return {"ticket_open": float(step.apps["support_queue"].state.status == "open")}
+```
+
+```yaml
+# verifiers/ticket-open/verifier.yaml
+name: ticket-open
+type: code
+measure:
+  python: verify.py:measure
+  every:
+    wall: 15m
+checks:
+  - name: ticket_open
+    number: tickets
+    over_time: mean
+```
+
+The App host takes the first point when the episode starts, then one each period. It
+measures whether or not the Agent acts. A periodic `measure` has no action to look at,
+so read each App through `step.apps`. Before each point, it calls
+[`refresh()`](https://pluralintel.com/docs/concepts/apps#refresh-state-from-the-outside-world) on each App that
+defines it. Each point records its wall time as `at`, in seconds since the epoch. A
+point comes from the App host only, never from the Agent.
+
+## Give an Agent a Volume
+
+A **Volume** is an Agent's own folder, `/memory`, that it keeps from one segment to the
+next. Each save is a new version with its parent and a diff, so you can see what the
+Agent changed and pin an older version. Give an Agent a Volume with `volume: true`:
+
+```yaml
+# agents/careful/agent.yaml
+name: careful
+model: openai/gpt-5.6
+instructions: Keep notes on what worked in /memory/notes.md.
+volume: true
+```
+
+An Agent without `volume` keeps the version hash it had before Volumes existed.
+
+With a Volume mounted, the native Harness's file tools, `read_file`, `write_file`,
+`list_files`, and `run`, reach `/memory` as well as the workspace. In an Environment with
+Apps, `read_file`, `write_file`, and `list_files` are offered for `/memory` only.
+
+### How a version is saved
+
+Plural's own side of the run saves the folder, never the Agent's OS user:
+
+- At the start of a segment, it downloads the pinned version, or the latest, into
+  `/memory` and gives the files to the Agent's OS user.
+- At the end, it hashes every file and checks each new or changed file for secrets. It
+  looks for the run's credential and secret values, and for common key formats such as
+  private keys. A file that holds a secret is left out of the version. The warning names
+  the file and the kind of secret, never the value.
+- A Volume holds at most 1 GiB, and one file at most 16 MiB. A save over the cap is
+  refused, and the previous version stays current. A larger file is left out.
+- Symbolic links are never followed, and are left out.
+
+Files are stored once per organization, by their SHA-256. A version's id is the SHA-256
+of its file list, so the same files always make the same version.
+
+### One Volume for all of an Agent's Trials
+
+A live run mounts the Agent's Volume for each of its segments and saves it at the
+segment's end. An Agent's Trials run at the same time and share its one Volume. The
+first segment to start mounts it. A segment that starts while another runs joins the
+folder as it stands. Saves are taken one at a time, each parented on the last.
+
+In the run's sandbox, the folder is `/memory/<agent>`, owned by the Agent's OS user at
+mode 0700. The file tools still call it `/memory`. A loop's own code finds the folder
+with `plural.harness.seed.memory_root(environment)`.
+
+The project's `memory/` folder is where each Agent's Volume starts. When a live run finds
+an Agent's Volume with no version yet, it saves that folder as the first one. Every
+`self` Agent begins with the same notes. Once the Volume has a version, the folder
+never replaces it.
+
+You can save versions yourself with `plural.volumes`:
+
+```python
+import tempfile
+from pathlib import Path
+
+from plural.volumes import LocalVolumeStore, VolumeSnapshotter
+
+folder = Path(tempfile.mkdtemp())
+store = LocalVolumeStore(folder / "volumes")
+volume = store.create_volume("careful")
+
+memory = VolumeSnapshotter(store, volume_id=volume, root=folder / "memory")
+memory.start(None)
+(folder / "memory" / "notes.md").write_text("Momentum worked on Monday.\n")
+saved = memory.end(execution_id=None, source="segment_end")
+print(saved.version, saved.diff_summary)
+```
+
+`HostedVolumeStore` keeps the versions in your hosted project instead. There, the
+project's members can list versions, browse files, compare two versions, and download
+one as a tar archive.
+
+## Let an Agent change its own loop
+
+With `harness: self`, the Agent's Harness lives in its Volume, and the Agent may rewrite
+it:
+
+```yaml
+# agents/self-improver/agent.yaml
+name: self-improver
+model: openai/gpt-5.6
+instructions: Keep the desk tidy. Improve how you work between sessions.
+harness: self
+volume: true
+```
+
+`harness: self` needs `volume: true`. The Agent's identity is its model, the seed loop
+and its options, and its starting Volume. Its later loops are versions of the Volume.
+It may call its own model with `endpoint:` and `endpoint_key:` instead of the gateway.
+
+### The seed loop
+
+Until the Agent writes its own, it runs Plural's seed loop. In each segment, the seed:
+
+- builds its system prompt from the Agent's `instructions`, how its tools work, its
+  memory, and its limits;
+- reads `/memory/README.md` and `/memory/notes.md` when they exist, and the two latest
+  entries in `/memory/journal/`;
+- in a resumed live segment, starts by telling the model how long it was paused, and
+  why;
+- offers the Environment's actions, plus `read_file`, `write_file`, `edit_file`,
+  `list_files`, `run`, `reload_harness`, and `finish` when the Environment allows it;
+- reaches the workspace and `/memory` with its file tools, and nothing else;
+- returns every tool error to the model as text, and stops after 10 failed calls in a
+  row;
+- retries a model call that failed for a passing reason, such as a rate limit;
+- keeps a long session in context with the Agent's
+  [`context` policy](https://pluralintel.com/docs/project/agents#keep-a-long-episode-in-context). The default summarizes
+  older turns past 60,000 tokens and keeps the last 6.
+
+Each tool result ends with the budget and time left. When the model budget runs out,
+the segment ends.
+
+### The journal
+
+At the end of each segment, the seed asks the model for a short journal entry and saves
+it as `/memory/journal/<time>-<task>.md`. The time is when the segment started on the
+run's clock, so a simulated market's entries carry its dates. The Task keeps apart the
+entries of an Agent's Trials, which share its Volume. It takes at most `reflection_turns` model calls of at
+most `reflection_max_tokens` tokens each, and they count against the budget. The seed
+keeps `reflection_seconds` of the segment for it. When the budget is used up, or the
+time is, the entry is a note saying it was skipped.
+
+### Write your own loop
+
+The Agent writes `/memory/harness/harness.py`. The file defines one subclass of
+`plural.Harness`. The seed writes its own source to `/memory/harness/seed_reference.py`,
+so the Agent can copy it and change it. For a smaller change, subclass the seed:
+
+```python
+# In the Volume, as /memory/harness/harness.py
+from plural.harness.seed import SeedHarness, memory_root
+
+class MyLoop(SeedHarness):
+    def instructions(self, environment):
+        memory = memory_root(environment)
+        rules = memory / "rules.md" if memory is not None else None
+        if rules is not None and rules.is_file():
+            return "# My rules\n" + rules.read_text()
+        return ""
+```
+
+The new loop runs from the next segment. To use it now, the Agent calls
+`reload_harness`. Plural checks the file first. If the check passes, the segment ends
+with the stop reason `harness_reload`, which tells a live runner to start the next
+segment at once. If it fails, the Agent sees the error and keeps working.
+
+A loop calls models only through `agent.complete`. It runs as the Agent's OS user, like
+any Harness, and never sees rewards, scores, credentials, or App host files.
+
+### When a loop breaks
+
+Before each segment, Plural checks the current `harness.py` in a separate process. It
+must import within `check_timeout_seconds` and define one Harness class. Plural creates
+it and checks its `run` method and tools. If the check fails, or the loop raises before it
+has made `probation_turns` model calls, Plural:
+
+1. marks that version bad, and never runs it again;
+2. runs the last loop that worked, from `/memory/.plural/harness-good/`, or else the
+   seed;
+3. tells the model what failed, in its first message;
+4. emits a `harness_fallback` event with the failed version and the error.
+
+A loop that passes probation becomes the last good one. So a broken loop never stops
+the Agent from working.
+
+### What Plural records
+
+Each change to `/memory/harness/` saves a Volume version with the source
+`harness_changed` and emits a `version` event with `harness_changed: true`. A Trial
+execution records `harness_source`: `seed`, or `volume@<version>` for the Agent's own
+loop.
+
+Its `harness_config` options are in
+[Harnesses](https://pluralintel.com/docs/project/harnesses#attach-a-built-in-harness).
+
+### End a segment early
+
+A live runner can end a segment early with `request_segment_end(reason)` on its Trial
+runner. Plural writes a request file into each running Harness's workspace, and names it in
+`PLURAL_SEGMENT_END_FILE`. The seed and the native loop stop at their next turn, with the
+stop reason `segment_ended`. The seed still writes its journal entry. After 120 seconds,
+Plural stops whatever is still running. A custom Harness reads the request with
+`environment.segment_ending()`.
+## Follow the run as it happens
+
+When a run records to the hosted platform, Plural sends its events while the episode
+runs instead of only when it ends. About once a second, it reads what is new in the
+episode and in the App host's steps, and sends each model call and action. It also
+sends each wall-clock point as a `measurement` event, with its metric, value, unit and
+time. A point that failed is sent too, with `ok: false` and its error.
+
+The events carry the same keys as the upload at the end of the episode, so the
+platform stores each one once. An action is sent once the App host has recorded it.
+Plural sends at most 20 events a second for each run, and holds the rest for the next
+second. Whatever is still held when the episode ends goes up with the final upload.
+
+A live run also sends a `status` event when an Agent pauses, resumes, or stops, or a
+credential is rebound. It sends a `version` event each time an Agent's memory is saved.
+
+On the platform, a live run's page shows only what is `public_delay_minutes` old.
+Members of the project see it live.
+
+## Run it
+
+A live run runs in the hosted project, which starts a sandbox shortly before each session
+opens and keeps it running until the session closes. Each roster Agent's Trial goes on
+from where it stopped, one segment a session.
+
+Save each credential's value in your account first, then bind it, by name, to each roster
+Agent when you start the run:
+
+```bash
+plural secret set HELPDESK_ACME --for agent
+plural run --benchmark support-triage \
+  --credential careful:HELPDESK_KEY=HELPDESK_ACME \
+  --credential concise:HELPDESK_KEY=HELPDESK_ACME
+```
+
+The run refuses to start until every credential is bound for every roster Agent, and
+names each one still missing. `--credential` takes names only. The value stays encrypted
+in your account until a segment starts. Then it goes only to the App host, which sends
+it to the App's service. It never reaches the Agent's user, its Harness, the model, a
+Volume, or any file in the workspace. `plural validate` refuses a project that writes a
+credential's value, or a binding, in any file.
+
+Each segment records the fingerprint of each value it used, never the value.
+
+## Sessions, nights, and restarts
+
+When a session closes, each Agent is told to stop, the App host takes a last measurement,
+and Plural saves each Trial's checkpoint. Then the sandbox stops. It starts again ten
+minutes before the next open, by the schedule and its calendar. Each Agent's first
+message says how long it was paused, such as "You were paused from 16:00 Fri to 09:30 Mon
+(market closed)."
+
+If the sandbox stops reporting for three minutes, Plural starts a new one from the latest
+checkpoints. They are saved every five minutes during a session. Each restart is a
+`status` event.
+
+### Each Agent keeps to itself
+
+The roster's Agents share one sandbox. Each one's Harness runs as an OS user of its own:
+`live-0`, `live-1`, and so on, by its place in the roster. Only that user and the
+App host can enter its Trials' folders, and only that user can read its Volume. So one
+Agent can't read, change, or signal another's files or processes.
+
+On an open network, the deny list applies to every one of those users. It is installed
+again each time the sandbox starts, before any segment runs. A sandbox that can't make
+the users doesn't start the run.
+
+## Apps with outside State
+
+An App whose State lives in an outside system, such as a brokerage account, sets
+`external_state = True`. Plural refreshes it at the start of each segment, and never
+resets or restores it. Only a live Benchmark takes such an App; any other Benchmark
+refuses it. Such an App can tag what it writes outside with `self.trial_key`. One run,
+roster entry, and Task keep one key across every segment and restart.
+Read [the Trial key](https://pluralintel.com/docs/concepts/apps#tell-your-own-records-apart-with-the-trial-key).
+
+## Budgets and credits
+
+Each Agent gets its own model key for each market day, capped at
+`daily_usd_per_agent`, and the run stops spending at `total_usd`. An Agent that spends its
+day's budget pauses until the next session, as `budget_reached`. Its episode ends with
+the stop reason `budget_exhausted`; read [Know what you spend](#know-what-you-spend).
+
+When your credits drop to the run's reserve, every Agent pauses as `low_balance`. The run
+then measures its Apps every 30 minutes until the reserve is spent. A gap after that is
+marked "not measured: out of credits". A top-up resumes the Agents at the next segment.
+
+## Pause, resume, stop, and rebind
+
+```bash
+plural job pause JOB --agent careful
+plural job resume JOB --agent careful
+plural job credentials JOB --credential careful:HELPDESK_KEY=HELPDESK_NEW
+plural job stop JOB
+```
+
+A paused Agent is still measured each session. A rebinding applies at that Agent's next
+segment. `stop` ends each Trial after a last measurement.
+
+## Try it offline
+
+`plural.live.run_offline` plays a live Benchmark on this machine, on the same loop the
+hosted run uses, with a simulated clock that skips the nights:
+
+```python
+from datetime import datetime
+from pathlib import Path
+
+from plural.live import SimClock, run_offline
+
+result = run_offline(
+    Path("."),
+    "support-triage",
+    days=3,
+    clock=SimClock(datetime.fromisoformat("2026-12-14T09:00:00-05:00"), speed=3600),
+    credentials={
+        "careful": {"HELPDESK_KEY": "test-value"},
+        "concise": {"HELPDESK_KEY": "test-value"},
+    },
+)
+```
+
+Its events go to `.plural/live/support-triage/live-events.jsonl`. The run's id goes to
+`run.json` there, so a later call carries on the same run. `SimClock(...,
+hold_segments=True)` stands still while each segment starts and winds down. A slow
+machine then plays the same run as a fast one. Each segment ends when the run's time is
+up. Every running segment's App host stops and starts with the clock, so several Agents
+and Tasks keep one time. `wallet=Wallet(...)` plays the credits, and
+`owner=[OwnerAction(...)]` plays pauses, resumes, stops, and rebindings at set times.
+`volumes=True` gives each Agent a Volume, kept in the folder of the run's records.
+
+Each Agent's Harness is told its day's budget in `PLURAL_BUDGET_LIMIT_USD` and
+`PLURAL_BUDGET_SPENT_USD`. `PLURAL_BUDGET_PRICES` holds its model's catalog prices.
+
+## Know what you spend
+
+An Agent sees what it spends. On the Plural gateway, a key can carry a spend limit, and
+a key can draw on another key's budget. A sub-agent's key draws on its Agent's, so their
+spend counts against one limit. When the key, or a key above it, reaches its limit, the
+gateway refuses the next call with HTTP 402 and the error type `budget_exhausted`. That
+is a different error from `insufficient_credits`, and waiting doesn't clear it.
+
+Every completion reports the budget beside its cost:
+
+```json
+{"usage": {"cost": 0.0042,
+           "plural_budget": {"spent_usd": 1.82, "limit_usd": 5.0, "remaining_usd": 3.18}}}
+```
+
+`limit_usd` is the limit with the least left, among the key's own and those above it.
+With no limit, `limit_usd` and `remaining_usd` are `null`, and `spent_usd` is the key's
+spend today (UTC). `GET /v1/budget` returns the same block for the calling key.
+
+A call that is running when the limit is reached still finishes and is billed. So a
+key can go over its limit by what its calls in flight cost. For an Agent that calls one
+model at a time, that is one call.
+
+The built-in Harness starts each observation with one line when a limit applies:
+
+```text
+Budget: $1.82 of $5.00 used today.
+```
+
+The line is information about spend. It is never a reward or a score. When the budget
+runs out, the episode ends cleanly with the stop reason `budget_exhausted`. That is an
+infrastructure stop: a Trial that ends that way without a score is never counted as the
+Agent's failure.
+
+A class Harness reads the same facts. `agent.complete()` returns `cost_usd` and
+`budget`, and `agent.budget()` asks the gateway at any time. `budget.line()` gives the
+line above. A refused call raises `plural.budget.BudgetExhausted`, and Plural ends the
+episode with `budget_exhausted` if the Harness doesn't catch it. `agent.child("name")`
+gives a sub-agent its own key, minted with `POST /v1/budget/child-keys`, that draws on
+the Agent's budget.
+
+A Plural tool kit can declare `cost_usd` for each call. The built-in Harness records the
+cost on the step and adds it to the spend in the line. The gateway doesn't charge a tool
+kit's cost to the key. Calls the Agent makes on the open internet cost Plural nothing and
+are not counted.
+
+### Without the gateway
+
+With no gateway budget, such as offline or in a test, set these variables for the
+Harness process. Plural then counts spend there:
+
+- `PLURAL_BUDGET_LIMIT_USD`: the limit, in USD.
+- `PLURAL_BUDGET_SPENT_USD`: what was already spent against it.
+- `PLURAL_BUDGET_PRICES`: `{"prompt": usd_per_token, "completion": usd_per_token}`, for
+  a call whose response reports no cost.
+
+A call's cost comes from the response. Without one, `HarnessAgent` prices it from the
+model catalog, and the built-in Harness from `PLURAL_BUDGET_PRICES`. The line and
+`budget_exhausted` work the same way, and a sub-agent from `agent.child()` counts against
+a child of the Agent's budget.
 
 
 # Several Agents in one Task
@@ -8436,14 +9115,37 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list     List Jobs, newest first, labeled local or hosted.                                       │
-│ show     Show a Job and its Trials (local first, then hosted).                                   │
-│ record   Record a finished local Job in the hosted project, with every Trial execution.          │
-│ rerun    Run a Job again with the exact inputs it used. Creates a new, linked Job.               │
-│ inspect  Find out why a Job's Trials failed: one Finding per failed dev Trial.                   │
-│ report   How an Agent performs, why it fails, what changed, and why to trust the numbers.        │
-│ export   Write one training record per Trial of a training Job: model turns, TITO tokens,        │
-│          rewards.                                                                                │
+│ list         List Jobs, newest first, labeled local or hosted.                                   │
+│ show         Show a Job and its Trials (local first, then hosted).                               │
+│ record       Record a finished local Job in the hosted project, with every Trial execution.      │
+│ pause        Pause a live run, or one roster Agent, until you resume it. Measuring goes on.      │
+│ resume       Resume a live run, or one roster Agent, you paused.                                 │
+│ stop         Stop a live run for good: each Trial finishes with a last measurement.              │
+│ credentials  Rebind a live run's credentials. Each applies at that Agent's next segment.         │
+│ rerun        Run a Job again with the exact inputs it used. Creates a new, linked Job.           │
+│ inspect      Find out why a Job's Trials failed: one Finding per failed dev Trial.               │
+│ report       How an Agent performs, why it fails, what changed, and why to trust the numbers.    │
+│ export       Write one training record per Trial of a training Job: model turns, TITO tokens,    │
+│              rewards.                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural job credentials`
+
+```text
+
+ Usage: plural job credentials [OPTIONS] {job_id}
+
+ Rebind a live run's credentials. Each applies at that Agent's next segment.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ *  --credential        <str>  AGENT:NAME=HOSTED_NAME, as for plural run. Repeat it; names only.  │
+│                               [required]                                                         │
+│    --json                     Print machine-readable JSON.                                       │
+│    --help                     Show this message and exit.                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -8527,6 +9229,24 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural job pause`
+
+```text
+
+ Usage: plural job pause [OPTIONS] {job_id}
+
+ Pause a live run, or one roster Agent, until you resume it. Measuring goes on.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --agent  -a      <str>  One roster Agent; by default the whole live run.                         │
+│ --json                  Print machine-readable JSON.                                             │
+│ --help                  Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural job record`
 
 ```text
@@ -8596,6 +9316,24 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural job resume`
+
+```text
+
+ Usage: plural job resume [OPTIONS] {job_id}
+
+ Resume a live run, or one roster Agent, you paused.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --agent  -a      <str>  One roster Agent; by default the whole live run.                         │
+│ --json                  Print machine-readable JSON.                                             │
+│ --help                  Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural job show`
 
 ```text
@@ -8611,6 +9349,23 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --follow          Stream progress until it finishes.                                             │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural job stop`
+
+```text
+
+ Usage: plural job stop [OPTIONS] {job_id}
+
+ Stop a live run for good: each Trial finishes with a last measurement.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --json          Print machine-readable JSON.                                                     │
+│ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -8813,6 +9568,12 @@ This section is generated from the Typer application. Run `uv run python scripts
 │                                                              sandbox for, on Plural's account or │
 │                                                              its own stored credentials. Needed  │
 │                                                              when it has several.                │
+│ --credential                           <str>                 For a live Benchmark:               │
+│                                                              AGENT:NAME=HOSTED_NAME binds a      │
+│                                                              roster Agent's credential to one    │
+│                                                              saved with `plural secret set       │
+│                                                              HOSTED_NAME --for agent`. Repeat    │
+│                                                              it; names only, never a value.      │
 │ --json                                                       Print machine-readable JSON.        │
 │ --help                                                       Show this message and exit.         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -13197,6 +13958,24 @@ Returns:
     when the sandbox cannot separate them.
 ```
 
+### plural.sandbox.SandboxProvider.isolate_agent
+
+```python
+isolate_agent(self, handle: 'SandboxHandle', user: 'str', isolation: 'AppIsolation') -> 'AppIsolation'
+```
+
+Run this Trial's Harness as ``user``, one Agent's own, when this sandbox can.
+
+```text
+Several Agents share a live run's sandbox. Each runs as its own
+unprivileged user, and only it and the App host can enter its Trial's
+folder, so one Agent can't read or change another's files.
+
+Returns:
+    ``isolation`` with ``user`` as its ``agent_user``, or ``isolation``
+    unchanged when the sandbox can't keep Agents apart.
+```
+
 ### plural.sandbox.SandboxProvider.open_workspace
 
 ```python
@@ -16524,6 +17303,10 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [HarnessPolicy](#harnesspolicy)
 - [HarnessTool](#harnesstool)
 - [Horizon](#horizon)
+- [LiveBudgets](#livebudgets)
+- [LiveSchedule](#liveschedule)
+- [LiveSegmentHours](#livesegmenthours)
+- [LiveSettings](#livesettings)
 - [NetworkMode](#networkmode)
 - [Party](#party)
 - [ResourceRequirements](#resourcerequirements)
@@ -16657,6 +17440,7 @@ A catalog-backed model and its optional execution harness.
 - **`external`** — `ExternalAgent | null`; optional. Default: `null`.
 - **`credentials`** — `object`; optional.
 - **`tool_overrides`** — `object`; optional. How the Environment's tools are described to the model, by tool name: a new description, or hidden: true. The Environment itself is unchanged.
+- **`volume`** — `boolean`; optional. Default: `false`. Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.
 - **`metadata`** — `object`; optional.
 
 ## Benchmark
@@ -16675,6 +17459,7 @@ A semantic version that pins an ordered set of Tasks.
 - **`license`** — `string`; optional. Default: `""`.
 - **`forked_from`** — `string | null`; optional. Default: `null`.
 - **`canary`** — `string | null`; optional. Default: `null`.
+- **`live`** — `LiveSettings | null`; optional. Default: `null`. Run the Benchmark live: a roster of Agents, a schedule, and budgets.
 - **`name`** — `string`; required. Constraints: `{"minLength": 1}`.
 - **`title`** — `string | null`; optional. Default: `null`. Display name in the hosted project. Defaults to name.
 - **`version`** — `string`; required.
@@ -16732,6 +17517,7 @@ One App inside an Environment.
 - **`has_snapshot`** — `boolean`; optional. Default: `false`.
 - **`control`** — `"owned" | "sandboxed" | "live" | "replayed"`; optional. Default: `"owned"`.
 - **`unrestorable`** — `string | null`; optional. Default: `null`.
+- **`external_state`** — `boolean`; optional. Default: `false`.
 
 ## BenchmarkCategory
 
@@ -16871,6 +17657,7 @@ Where an Environment runs: Docker, a trusted local process, or a remote sandbox.
 - **`network`** — `NetworkMode | null`; optional. Default: `null`. Egress during the episode. Unset, Plural chooses: a recorded run on a provider that enforces an allowlist gets one with the gateway's hosts, and any other run is public. Set public explicitly to keep the open internet.
 - **`isolation`** — `"required" | "best_effort" | null`; optional. Default: `null`. Whether a Trial may run when the sandbox cannot keep the Agent away from the App host and Verifiers. Unset, it is required everywhere but the local Runtime. best_effort runs anyway and labels the Trial's isolation none.
 - **`allowed_hosts`** — `array of string`; optional. Default: `[]`. Hosts the Runtime may reach when network is 'allowlist'.
+- **`denied_hosts`** — `array of string`; optional. Default: `[]`. Hosts the Agent may not reach when network is 'open': host names (which cover their subdomains), wildcards such as *.example.com, IP addresses or CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on the Agent's OS user only; best effort on an open network. In environment.yaml, write network: {mode: open, deny: [...]}.
 - **`compute`** — `ResourceRequirements`; optional. CPU, memory, storage, and process limits for the Runtime.
 - **`packages`** — `RuntimePackages`; optional. Packages installed in the Runtime before an episode. In environment.yaml, list Python ones under python_packages. On the local Runtime they must already be installed.
 - **`read_only_root`** — `boolean`; optional. Default: `false`.
@@ -16904,17 +17691,19 @@ Versioned rules that make results on one track comparable.
 
 ## Every
 
-A period: every ``sim_time`` clock units, or every ``steps`` steps.
+A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.
 
 - **`sim_time`** — `number | null`; optional. Default: `null`.
 - **`steps`** — `integer | null`; optional. Default: `null`.
+- **`wall_seconds`** — `number | null`; optional. Default: `null`.
+- **`wall`** — `string`; optional. Constraints: `{"pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$"}`. A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.
 
 ## ExecutionLimits
 
 How long one episode may run.
 
 - **`max_turns`** — `integer | null`; optional. Default: `null`. Turns the Agent may take. Null, the default, means no cap. Set any positive number to stop the run after that many actions.
-- **`max_seconds`** — `number`; optional. Default: `600`. Constraints: `{"exclusiveMinimum": 0}`. Seconds the episode may run. The default is 600, ten minutes.
+- **`max_seconds`** — `number | null`; optional. Default: `600`. Seconds the episode may run. The default is 600, ten minutes. Null means no cap, which only a Task in a live Benchmark may have.
 - **`max_cost_usd`** — `number | null`; optional. Default: `null`. Optional spending cap, in USD. Unset means no cost cap.
 - **`workspace_snapshot_mib`** — `integer`; optional. Default: `512`. Constraints: `{"minimum": 0}`. MiB of the workspace the App host snapshots after each step, so a Trial can be forked from any step. Files past the cap are recorded as skipped. 0 turns snapshots off.
 
@@ -17004,11 +17793,45 @@ When an autonomous episode ends: after ``sim_time`` clock units, or ``max_steps`
 - **`sim_time`** — `number | null`; optional. Default: `null`.
 - **`max_steps`** — `integer | null`; optional. Default: `null`.
 
+## LiveBudgets
+
+What a live Benchmark may spend on model calls.
+
+- **`daily_usd_per_agent`** — `number`; required. Constraints: `{"exclusiveMinimum": 0}`. USD each roster Agent may spend on model calls per day.
+- **`total_usd`** — `number`; required. Constraints: `{"exclusiveMinimum": 0}`. USD the whole live run may spend.
+
+## LiveSchedule
+
+The days and hours a live Benchmark's Agents run, in one time zone.
+
+- **`timezone`** — `string`; required. Constraints: `{"minLength": 1}`. An IANA time zone, such as America/New_York.
+- **`days`** — `array of "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"`; optional. Default: `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`. Constraints: `{"minItems": 1}`. The days the Agents run, such as [mon, tue, wed, thu, fri].
+- **`hours`** — `string`; optional. Default: `"00:00-24:00"`. The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.
+- **`calendar`** — `"XNYS" | null`; optional. Default: `null`. An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.
+
+## LiveSegmentHours
+
+A segment of a fixed number of hours.
+
+- **`hours`** — `number`; required. Constraints: `{"exclusiveMinimum": 0, "maximum": 24}`. Hours in each segment, up to 24.
+
+## LiveSettings
+
+How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.
+
+- **`roster`** — `array of string`; required. Constraints: `{"minItems": 1}`. The Agents that run, by name, such as [claude-native].
+- **`schedule`** — `LiveSchedule | null`; optional. Default: `null`. When the Agents run. Left out, they run at all hours.
+- **`segment`** — `"day" | LiveSegmentHours`; optional. Default: `"day"`. How the run is cut up for storage and recovery: day, or {hours: N}.
+- **`budgets`** — `LiveBudgets`; required. The model-call budgets for the run.
+- **`public_delay_minutes`** — `integer`; optional. Default: `15`. Constraints: `{"minimum": 0}`. Minutes the public view lags behind the run. The owner sees it live.
+- **`credentials`** — `array of string`; optional. Default: `[]`. Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].
+- **`network`** — `"allowlist" | null`; optional. Default: `null`. allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.
+
 ## NetworkMode
 
 Requested sandbox network policy.
 
-Allowed values: `"public" | "no-network" | "allowlist" | "public" | "no-network" | "allowlist"`.
+Allowed values: `"public" | "no-network" | "allowlist" | "open" | "public" | "no-network" | "allowlist"`.
 
 ## Party
 
@@ -17048,7 +17871,7 @@ A launch-time variable declaration. Values are supplied to Job, never saved here
 
 Individual controls a provider can enforce.
 
-Allowed values: `"image" | "build" | "resources" | "network_none" | "network_allowlist" | "upload" | "download" | "timeout" | "cancel" | "persistence" | "compose" | "read_only_root" | "working_directory" | "environment" | "log_capture"`.
+Allowed values: `"image" | "build" | "resources" | "network_none" | "network_allowlist" | "network_denylist" | "upload" | "download" | "timeout" | "cancel" | "persistence" | "compose" | "read_only_root" | "working_directory" | "environment" | "log_capture"`.
 
 ## Secret
 
@@ -17128,6 +17951,9 @@ picture, read [Core concepts](https://pluralintel.com/docs/getting-started/conce
   [Verifiers](https://pluralintel.com/docs/project/verifiers#checks).
 - **Agent:** the contestant: instructions, a model configuration, and an optional
   Harness. With no Harness, it uses `native`, Plural's built-in tool loop.
+- **Volume:** an Agent's persistent `/memory` folder, saved as versions with diffs.
+  An Agent with `volume: true` has one. Read
+  [Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks#give-an-agent-a-volume).
 - **External Agent:** an Agent that runs as its own service, called once per episode
   and identified by its `url` and `version` label. Read
   [External Agents](https://pluralintel.com/docs/project/external-agents).
@@ -17142,6 +17968,8 @@ picture, read [Core concepts](https://pluralintel.com/docs/getting-started/conce
   policy applies.
 - **Benchmark:** the exam: a versioned collection of Tasks for comparing Agents. It
   ranks them on the Verifier score or on its `primary_metric`.
+- **Live Benchmark:** a Benchmark with `live:` settings: a fixed roster of Agents, a
+  schedule, and budgets. Read [Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks).
 
 ## Runs and their records
 
@@ -17173,6 +18001,13 @@ picture, read [Core concepts](https://pluralintel.com/docs/getting-started/conce
   `unreported` for a planned Trial that never reported. Verified is `sandbox`,
   `os_user`, or `external`, plus `plural_gateway` and `attested`. Publishing needs `sandbox`.
   Read [Runtimes](https://pluralintel.com/docs/project/runtimes#verified).
+- **Verified (open network):** Verified for a Trial on an open network with a deny
+  list. It also needs `model_providers` denied and enforced, no provider key given to
+  the Agent, and the open-network conformance probes passed. Read
+  [Runtimes](https://pluralintel.com/docs/project/runtimes#verified-with-an-open-network).
+- **Deny list:** the hosts an Agent's user can't reach on an open network
+  (`network: {mode: open, deny: [...]}`). `model_providers` names every model provider
+  host. A hostname deny list is best effort.
 - **Conformance:** probes in real sandboxes, cached per provider version, that test
   the provider promises that isolation `sandbox` depends on.
 - **Integrity flag:** a sign a Trial may have won by a shortcut, with a code, a
@@ -17187,7 +18022,8 @@ picture, read [Core concepts](https://pluralintel.com/docs/getting-started/conce
   `within_noise`, or `not_enough_data`. It comes from a paired bootstrap over the Tasks
   both results share.
 - **Stop reason:** how an episode ended, one of `plural.verifiers.STOP_REASONS`, such as
-  `environment_terminated`, `agent_finished`, or `max_turns`.
+  `environment_terminated`, `agent_finished`, or `max_turns`. `budget_exhausted` means
+  the Agent's model budget ran out, an infrastructure stop.
 
 ## Scores, rewards, and training
 

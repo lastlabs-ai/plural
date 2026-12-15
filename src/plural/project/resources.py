@@ -40,6 +40,7 @@ from plural.environments.definition import (
     EnvironmentResource,
     EnvironmentRuntime,
     RuntimeVariable,
+    network_fields,
 )
 from plural.harness.builtins import LoopHarness
 from plural.harness.models import Harness
@@ -471,7 +472,7 @@ def runtime_from_manifest(spec: Mapping[str, Any] | str) -> EnvironmentRuntime:
     """
     if isinstance(spec, str):
         spec = {"ref": spec}
-    payload = dict(spec)
+    payload = network_fields(dict(spec))
     if "provider" not in payload and set(payload) <= {"ref", "variables"} and payload.get("ref"):
         raise ValueError(
             f"runtime names project Runtime {payload['ref']!r} but not its settings. "
@@ -866,6 +867,10 @@ def _load_benchmark(workspace: Workspace, ref: ResourceRef, directory: Path) -> 
                 problems.append(
                     f"opponents: {item} is at version {opponent.value.version} in this project"
                 )
+        for name in manifest.live.roster if manifest.live is not None else ():
+            entry = _dependency(workspace, ResourceRef(AGENT.name, name))
+            if isinstance(entry, str):
+                problems.append(f"live.roster: {entry}")
         if not problems:
             try:
                 benchmark = Benchmark.model_validate(

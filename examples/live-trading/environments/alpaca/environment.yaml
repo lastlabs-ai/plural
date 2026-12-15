@@ -1,0 +1,32 @@
+# Environment: one brokerage account. Each Task picks in its initial state the
+# broker, fake (a seeded market that needs no network or key) or paper (an Alpaca
+# paper account), and whose the account is: the Agent's own, or shared with other
+# Trials, each valued by a ledger of its own fills.
+name: alpaca
+version: 1.0.0
+description: A brokerage account at Alpaca, simulated or paper, with guardrails on every order.
+overview: >-
+  The Agent researches and trades US stocks through one account. It reads quotes,
+  price bars, and news, and places and cancels orders. The App refuses orders that
+  would buy on margin, sell short, or make one position too large. The account's
+  value is read from the broker, never reported by the Agent.
+readme: README.md
+# What `plural validate` plays to show the traded gate can pass, on the simulated Tasks.
+reference: reference.py:solve
+apps:
+  # The paper broker reads the running Agent's ALPACA_KEY credential, KEY_ID:SECRET.
+  # It reaches only the App host, never the Agent or the model.
+  - python: alpaca.py:Alpaca
+    config:
+      # In a shared account, the cash each Agent's ledger starts with, per Task.
+      allocation_usd: 10000
+
+# local runs on this machine as a trusted subprocess, so the example runs anywhere.
+# The live arenas use alpaca-live, on Daytona with the open internet.
+runtime:
+  provider: local
+
+# One market session. Only a live Benchmark allows a null max_seconds; alpaca-live has one.
+limits:
+  max_turns: 400
+  max_seconds: 23400

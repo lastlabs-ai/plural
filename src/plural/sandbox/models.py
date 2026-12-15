@@ -21,12 +21,14 @@ class SandboxModel(BaseModel):
 class NetworkMode(str, Enum):
     """Requested sandbox network policy.
 
-    Use public, no-network, or allowlist to configure outbound access.
+    Use public, no-network, or allowlist to configure outbound access, or
+    open with a ``deny`` list: the open internet except the hosts it names.
     """
 
     PUBLIC = "public"
     NO_NETWORK = "no-network"
     ALLOWLIST = "allowlist"
+    OPEN = "open"
     FULL = "public"
     NONE = "no-network"
     RESTRICTED = "allowlist"
@@ -42,6 +44,7 @@ class NetworkMode(str, Enum):
             "none": cls.NO_NETWORK,
             "allowlist": cls.ALLOWLIST,
             "restricted": cls.ALLOWLIST,
+            "open": cls.OPEN,
         }
         return aliases.get(value.strip().lower())
 
@@ -54,6 +57,7 @@ class SandboxCapability(str, Enum):
     RESOURCES = "resources"
     NETWORK_NONE = "network_none"
     NETWORK_ALLOWLIST = "network_allowlist"
+    NETWORK_DENYLIST = "network_denylist"
     UPLOAD = "upload"
     DOWNLOAD = "download"
     TIMEOUT = "timeout"
@@ -126,6 +130,8 @@ class SandboxRequirements(SandboxModel):
     resources: ResourceRequirements = Field(default_factory=ResourceRequirements)
     network: NetworkMode = NetworkMode.PUBLIC
     network_allowlist: tuple[str, ...] = ()
+    network_denylist: tuple[str, ...] = ()
+    """Hosts an ``open`` network refuses the Agent, its groups already expanded."""
     timeout_seconds: float | None = Field(default=None, gt=0)
     persistent: bool = False
     compose: bool = False
@@ -141,6 +147,8 @@ class SandboxRequirements(SandboxModel):
     def _network_shape(self) -> SandboxRequirements:
         if self.network_allowlist and self.network is not NetworkMode.ALLOWLIST:
             raise ValueError("network_allowlist requires network='allowlist'")
+        if self.network_denylist and self.network is not NetworkMode.OPEN:
+            raise ValueError("network_denylist requires network='open'")
         sources = (
             self.image is not None,
             self.snapshot is not None,
@@ -171,6 +179,8 @@ class SandboxRequirements(SandboxModel):
             required.add(SandboxCapability.NETWORK_NONE)
         elif self.network is NetworkMode.RESTRICTED:
             required.add(SandboxCapability.NETWORK_ALLOWLIST)
+        elif self.network_denylist:
+            required.add(SandboxCapability.NETWORK_DENYLIST)
         if self.persistent:
             required.add(SandboxCapability.PERSISTENCE)
         if self.compose:
@@ -208,6 +218,9 @@ def runtime_hash_payload(runtime: dict[str, Any]) -> dict[str, Any]:
         payload["network"] = NetworkMode.PUBLIC.value
     if "isolation" in payload and payload["isolation"] is None:
         del payload["isolation"]
+    # A Runtime that denies nothing keeps the identity it had before deny lists.
+    if not payload.get("denied_hosts", True):
+        del payload["denied_hosts"]
     return payload
 
 
@@ -238,6 +251,8 @@ def environment_required_capabilities(runtime: Any) -> frozenset[SandboxCapabili
         required.add(SandboxCapability.NETWORK_NONE)
     elif network is NetworkMode.RESTRICTED:
         required.add(SandboxCapability.NETWORK_ALLOWLIST)
+    elif network is NetworkMode.OPEN and getattr(runtime, "denied_hosts", None):
+        required.add(SandboxCapability.NETWORK_DENYLIST)
     if getattr(runtime, "persistent", False):
         required.add(SandboxCapability.PERSISTENCE)
     if getattr(runtime, "compose", False):

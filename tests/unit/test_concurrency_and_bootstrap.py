@@ -96,6 +96,17 @@ def test_auto_runs_every_trial_at_once_when_the_machine_and_model_allow() -> Non
     assert advice.reason == "every Trial at once"
 
 
+def test_auto_runs_four_local_trials_per_cpu_up_to_its_ceiling() -> None:
+    spec = _spec([_task(f"case-{index}", "local") for index in range(100)])
+
+    small = recommend_concurrency(spec, trial_count=100, environ={}, cpu_count=4, memory_mb=65_536)
+    large = recommend_concurrency(spec, trial_count=100, environ={}, cpu_count=64, memory_mb=65_536)
+
+    assert (small.trials, small.reason) == (16, "local cpu on this machine")
+    assert large.trials == 64
+    assert large.reason == "the auto ceiling of 64; pass a number to go higher"
+
+
 def test_auto_is_bounded_by_docker_memory_per_container() -> None:
     spec = _spec(
         [_task("big", resources=ResourceRequirements(cpu=1, memory_mb=2048))],

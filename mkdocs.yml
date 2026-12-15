@@ -76,6 +76,7 @@ nav:
       - External Agents: project/external-agents.md
       - Trace an External Agent: project/external-tracing.md
       - Benchmarks: project/benchmarks.md
+      - Live Benchmarks: project/live-benchmarks.md
       - Several Agents in one Task: project/multi-agent.md
   - Run:
       - Run an evaluation: running/jobs.md

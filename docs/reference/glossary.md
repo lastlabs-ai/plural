@@ -48,6 +48,9 @@ picture, read [Core concepts](../getting-started/concepts.md).
   [Verifiers](../project/verifiers.md#checks).
 - **Agent:** the contestant: instructions, a model configuration, and an optional
   Harness. With no Harness, it uses `native`, Plural's built-in tool loop.
+- **Volume:** an Agent's persistent `/memory` folder, saved as versions with diffs.
+  An Agent with `volume: true` has one. Read
+  [Live Benchmarks](../project/live-benchmarks.md#give-an-agent-a-volume).
 - **External Agent:** an Agent that runs as its own service, called once per episode
   and identified by its `url` and `version` label. Read
   [External Agents](../project/external-agents.md).
@@ -62,6 +65,8 @@ picture, read [Core concepts](../getting-started/concepts.md).
   policy applies.
 - **Benchmark:** the exam: a versioned collection of Tasks for comparing Agents. It
   ranks them on the Verifier score or on its `primary_metric`.
+- **Live Benchmark:** a Benchmark with `live:` settings: a fixed roster of Agents, a
+  schedule, and budgets. Read [Live Benchmarks](../project/live-benchmarks.md).
 
 ## Runs and their records
 
@@ -93,6 +98,13 @@ picture, read [Core concepts](../getting-started/concepts.md).
   `unreported` for a planned Trial that never reported. Verified is `sandbox`,
   `os_user`, or `external`, plus `plural_gateway` and `attested`. Publishing needs `sandbox`.
   Read [Runtimes](../project/runtimes.md#verified).
+- **Verified (open network):** Verified for a Trial on an open network with a deny
+  list. It also needs `model_providers` denied and enforced, no provider key given to
+  the Agent, and the open-network conformance probes passed. Read
+  [Runtimes](../project/runtimes.md#verified-with-an-open-network).
+- **Deny list:** the hosts an Agent's user can't reach on an open network
+  (`network: {mode: open, deny: [...]}`). `model_providers` names every model provider
+  host. A hostname deny list is best effort.
 - **Conformance:** probes in real sandboxes, cached per provider version, that test
   the provider promises that isolation `sandbox` depends on.
 - **Integrity flag:** a sign a Trial may have won by a shortcut, with a code, a
@@ -107,7 +119,8 @@ picture, read [Core concepts](../getting-started/concepts.md).
   `within_noise`, or `not_enough_data`. It comes from a paired bootstrap over the Tasks
   both results share.
 - **Stop reason:** how an episode ended, one of `plural.verifiers.STOP_REASONS`, such as
-  `environment_terminated`, `agent_finished`, or `max_turns`.
+  `environment_terminated`, `agent_finished`, or `max_turns`. `budget_exhausted` means
+  the Agent's model budget ran out, an infrastructure stop.
 
 ## Scores, rewards, and training
 

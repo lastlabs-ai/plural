@@ -28,6 +28,7 @@ The complete documentation as one file: https://pluralintel.com/llms-full.txt
 - [External Agents](https://pluralintel.com/docs/project/external-agents): Evaluate an agent that already runs as its own service. Plural calls it once per episode, observes every action it takes, and scores its answer.
 - [Trace an External Agent](https://pluralintel.com/docs/project/external-tracing): Register an agent built with any framework, trace its runs to Plural from wherever it runs, and evaluate it on your Tasks with nothing to rewrite.
 - [Benchmarks](https://pluralintel.com/docs/project/benchmarks): A Benchmark is the exam, a fixed set of Tasks with a leaderboard. Build one, run your Agents on it, hold Tasks out, and choose on correctness, consistency, latency, and cost.
+- [Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks): A live Benchmark has a fixed roster of Agents, a schedule, and budgets. Declare one in benchmark.yaml, run it in the hosted project with its credentials bound by name, and try it offline first.
 - [Several Agents in one Task](https://pluralintel.com/docs/project/multi-agent): Give an Environment a party so several Agents share one episode, taking turns or moving at once, to cooperate or compete. Each seat sees only its own view and gets its own score.
 
 ## Run

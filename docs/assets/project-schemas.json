@@ -146,6 +146,11 @@
             ],
             "default": null,
             "title": "Unrestorable"
+          },
+          "external_state": {
+            "default": false,
+            "title": "External State",
+            "type": "boolean"
           }
         },
         "required": [
@@ -488,6 +493,15 @@
             "title": "Allowed Hosts",
             "type": "array"
           },
+          "denied_hosts": {
+            "default": [],
+            "description": "Hosts the Agent may not reach when network is 'open': host names (which cover their subdomains), wildcards such as *.example.com, IP addresses or CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on the Agent's OS user only; best effort on an open network. In environment.yaml, write network: {mode: open, deny: [...]}.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Denied Hosts",
+            "type": "array"
+          },
           "compute": {
             "$ref": "#/$defs/ResourceRequirements",
             "description": "CPU, memory, storage, and process limits for the Runtime."
@@ -551,7 +565,7 @@
       },
       "Every": {
         "additionalProperties": false,
-        "description": "A period: every ``sim_time`` clock units, or every ``steps`` steps.",
+        "description": "A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.\n\n``wall_seconds`` is real time, kept by the App host whether or not the\nAgent acts. In YAML, ``every: {wall: 15m}`` is the same as\n``every: {wall_seconds: 900}``.",
         "properties": {
           "sim_time": {
             "anyOf": [
@@ -578,6 +592,24 @@
             ],
             "default": null,
             "title": "Steps"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wall Seconds"
+          },
+          "wall": {
+            "description": "A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.",
+            "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$",
+            "type": "string"
           }
         },
         "title": "Every",
@@ -585,7 +617,7 @@
       },
       "ExecutionLimits": {
         "additionalProperties": false,
-        "description": "How long one episode may run.\n\nThe defaults apply when ``limits`` is left out of an Environment: no turn\ncap, and 600 seconds. Set ``max_turns`` to any positive number to cap turns.\n``max_seconds`` always stops the run.",
+        "description": "How long one episode may run.\n\nThe defaults apply when ``limits`` is left out of an Environment: no turn\ncap, and 600 seconds. Set ``max_turns`` to any positive number to cap turns.\n``max_seconds`` always stops the run. Only a Task in a live Benchmark may\nset it to null, for an episode that never ends on its own.",
         "properties": {
           "max_turns": {
             "anyOf": [
@@ -602,11 +634,18 @@
             "title": "Max Turns"
           },
           "max_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 600,
-            "description": "Seconds the episode may run. The default is 600, ten minutes.",
-            "exclusiveMinimum": 0,
-            "title": "Max Seconds",
-            "type": "number"
+            "description": "Seconds the episode may run. The default is 600, ten minutes. Null means no cap, which only a Task in a live Benchmark may have.",
+            "title": "Max Seconds"
           },
           "max_cost_usd": {
             "anyOf": [
@@ -766,11 +805,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -949,6 +989,7 @@
           "resources",
           "network_none",
           "network_allowlist",
+          "network_denylist",
           "upload",
           "download",
           "timeout",
@@ -1835,7 +1876,7 @@
       },
       "Every": {
         "additionalProperties": false,
-        "description": "A period: every ``sim_time`` clock units, or every ``steps`` steps.",
+        "description": "A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.\n\n``wall_seconds`` is real time, kept by the App host whether or not the\nAgent acts. In YAML, ``every: {wall: 15m}`` is the same as\n``every: {wall_seconds: 900}``.",
         "properties": {
           "sim_time": {
             "anyOf": [
@@ -1862,6 +1903,24 @@
             ],
             "default": null,
             "title": "Steps"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wall Seconds"
+          },
+          "wall": {
+            "description": "A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.",
+            "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$",
+            "type": "string"
           }
         },
         "title": "Every",
@@ -2002,11 +2061,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -2521,7 +2581,7 @@
       },
       "Every": {
         "additionalProperties": false,
-        "description": "A period: every ``sim_time`` clock units, or every ``steps`` steps.",
+        "description": "A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.\n\n``wall_seconds`` is real time, kept by the App host whether or not the\nAgent acts. In YAML, ``every: {wall: 15m}`` is the same as\n``every: {wall_seconds: 900}``.",
         "properties": {
           "sim_time": {
             "anyOf": [
@@ -2548,17 +2608,36 @@
             ],
             "default": null,
             "title": "Steps"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wall Seconds"
+          },
+          "wall": {
+            "description": "A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.",
+            "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$",
+            "type": "string"
           }
         },
         "title": "Every",
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -3006,11 +3085,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -4042,6 +4122,12 @@
         "title": "Tool Overrides",
         "type": "object"
       },
+      "volume": {
+        "default": false,
+        "description": "Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.",
+        "title": "Volume",
+        "type": "boolean"
+      },
       "metadata": {
         "additionalProperties": true,
         "title": "Metadata",
@@ -5021,7 +5107,7 @@
       },
       "Every": {
         "additionalProperties": false,
-        "description": "A period: every ``sim_time`` clock units, or every ``steps`` steps.",
+        "description": "A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.\n\n``wall_seconds`` is real time, kept by the App host whether or not the\nAgent acts. In YAML, ``every: {wall: 15m}`` is the same as\n``every: {wall_seconds: 900}``.",
         "properties": {
           "sim_time": {
             "anyOf": [
@@ -5048,6 +5134,24 @@
             ],
             "default": null,
             "title": "Steps"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wall Seconds"
+          },
+          "wall": {
+            "description": "A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.",
+            "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$",
+            "type": "string"
           }
         },
         "title": "Every",
@@ -5187,12 +5291,200 @@
         "title": "JudgeVerifier",
         "type": "object"
       },
+      "LiveBudgets": {
+        "additionalProperties": false,
+        "description": "What a live Benchmark may spend on model calls.",
+        "properties": {
+          "daily_usd_per_agent": {
+            "description": "USD each roster Agent may spend on model calls per day.",
+            "exclusiveMinimum": 0,
+            "title": "Daily Usd Per Agent",
+            "type": "number"
+          },
+          "total_usd": {
+            "description": "USD the whole live run may spend.",
+            "exclusiveMinimum": 0,
+            "title": "Total Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "daily_usd_per_agent",
+          "total_usd"
+        ],
+        "title": "LiveBudgets",
+        "type": "object"
+      },
+      "LiveSchedule": {
+        "additionalProperties": false,
+        "description": "The days and hours a live Benchmark's Agents run, in one time zone.",
+        "properties": {
+          "timezone": {
+            "description": "An IANA time zone, such as America/New_York.",
+            "minLength": 1,
+            "title": "Timezone",
+            "type": "string"
+          },
+          "days": {
+            "default": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ],
+            "description": "The days the Agents run, such as [mon, tue, wed, thu, fri].",
+            "items": {
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Days",
+            "type": "array"
+          },
+          "hours": {
+            "default": "00:00-24:00",
+            "description": "The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.",
+            "title": "Hours",
+            "type": "string"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "const": "XNYS",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.",
+            "title": "Calendar"
+          }
+        },
+        "required": [
+          "timezone"
+        ],
+        "title": "LiveSchedule",
+        "type": "object"
+      },
+      "LiveSegmentHours": {
+        "additionalProperties": false,
+        "description": "A segment of a fixed number of hours.",
+        "properties": {
+          "hours": {
+            "description": "Hours in each segment, up to 24.",
+            "exclusiveMinimum": 0,
+            "maximum": 24,
+            "title": "Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "hours"
+        ],
+        "title": "LiveSegmentHours",
+        "type": "object"
+      },
+      "LiveSettings": {
+        "additionalProperties": false,
+        "description": "How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.\n\nEach roster Agent runs every Task of the Benchmark once, for as long as the\nrun lasts. A Task in a live Benchmark may leave ``limits.max_seconds``\nnull, so its episode never ends on its own.",
+        "properties": {
+          "roster": {
+            "description": "The Agents that run, by name, such as [claude-native].",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Roster",
+            "type": "array"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LiveSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the Agents run. Left out, they run at all hours."
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "const": "day",
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/LiveSegmentHours"
+              }
+            ],
+            "default": "day",
+            "description": "How the run is cut up for storage and recovery: day, or {hours: N}.",
+            "title": "Segment"
+          },
+          "budgets": {
+            "$ref": "#/$defs/LiveBudgets",
+            "description": "The model-call budgets for the run."
+          },
+          "public_delay_minutes": {
+            "default": 15,
+            "description": "Minutes the public view lags behind the run. The owner sees it live.",
+            "minimum": 0,
+            "title": "Public Delay Minutes",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": [],
+            "description": "Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].",
+            "items": {
+              "type": "string"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "const": "allowlist",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.",
+            "title": "Network"
+          }
+        },
+        "required": [
+          "roster",
+          "budgets"
+        ],
+        "title": "LiveSettings",
+        "type": "object"
+      },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -5647,6 +5939,18 @@
         ],
         "default": null,
         "title": "Canary"
+      },
+      "live": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/LiveSettings"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Run the Benchmark live: a roster of Agents, a schedule, and budgets."
       },
       "name": {
         "minLength": 1,

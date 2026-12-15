@@ -1,0 +1,15 @@
+# Task: make-money on a paper account several Agents share. The Agent trades its
+# allocation, the Environment's allocation_usd, and is valued by a ledger of its own
+# fills; it never sees the other Agents' orders or positions.
+name: make-money-shared
+version: 1.0.0
+title: Make as much money as you can (shared account)
+instructions: instruction.md
+environment: alpaca-live
+verifiers:
+  - portfolio
+initial_state:
+  alpaca:
+    broker: paper
+    account: shared
+    max_position_pct: 0.25

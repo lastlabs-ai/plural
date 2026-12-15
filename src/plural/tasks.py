@@ -6,7 +6,13 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
-from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from plural._renamed import refuse_renamed_keys
 from plural.benchmarks.rules import (
@@ -244,18 +250,31 @@ def _constraint_phrase(spec: Mapping[str, Any]) -> str | None:
     return None
 
 
-def live_app_problems(task_name: str, environment: EnvironmentDefinition) -> list[str]:
+def live_app_problems(
+    task_name: str, environment: EnvironmentDefinition, *, live: bool = False
+) -> list[str]:
     """Why a Benchmark cannot include this Task's Environment, if it cannot.
 
     A ``live`` App has no reset hook, so Plural cannot return it to the Task's
     starting point. One whose actions can change state would let one attempt
-    change what the next one sees, so results would not be comparable.
+    change what the next one sees, so results would not be comparable. An App
+    with ``external_state`` is never reset at all. A live Benchmark, which runs
+    each Task once per Agent and keeps going, accepts one that declares
+    ``external_state``.
 
     Returns:
-        One message per ``live`` App with an action that can change state.
+        One message per App the Benchmark cannot include.
     """
     problems: list[str] = []
     for app in environment.apps:
+        if app.external_state:
+            if not live:
+                problems.append(
+                    f"Task {task_name!r} uses App {app.name!r}, whose State lives outside "
+                    "the sandbox (external_state), so Plural cannot reset it and one attempt "
+                    "would change what the next one sees. Only a live Benchmark accepts it."
+                )
+            continue
         if app.control != "live":
             continue
         changing = [item.name for item in app.actions if item.mutates_state]
@@ -275,6 +294,7 @@ def benchmark_problems(
     *,
     party_size: int | None = None,
     competitive: bool = False,
+    live: bool = False,
 ) -> list[str]:
     """Why a Benchmark cannot include this Task, if it cannot.
 
@@ -285,7 +305,7 @@ def benchmark_problems(
     Returns:
         One message per reason, ``live`` Apps first.
     """
-    problems = live_app_problems(task_name, environment)
+    problems = live_app_problems(task_name, environment, live=live)
     party = environment.party
     if party is None:
         return problems
@@ -863,6 +883,236 @@ class TaskDefinition(FrozenModel):
         return stable_id("tsk", self)
 
 
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+WEEKDAYS: tuple[Weekday, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_HOURS = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]|24):([0-5]\d)$")
+
+
+class LiveSchedule(FrozenModel):
+    """The days and hours a live Benchmark's Agents run, in one time zone."""
+
+    timezone: str = Field(min_length=1, description="An IANA time zone, such as America/New_York.")
+    days: tuple[Weekday, ...] = Field(
+        default=WEEKDAYS,
+        min_length=1,
+        description="The days the Agents run, such as [mon, tue, wed, thu, fri].",
+    )
+    hours: str = Field(
+        default="00:00-24:00",
+        description="The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.",
+    )
+    calendar: Literal["XNYS"] | None = Field(
+        default=None,
+        description="An exchange calendar whose holidays and early closes also apply: XNYS, "
+        "the New York Stock Exchange.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and data.get("calendar") is None:
+            data.pop("calendar", None)
+        return data
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_zone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(
+                f"timezone {value!r} is not an IANA time zone, such as America/New_York"
+            ) from None
+        return value
+
+    @field_validator("days")
+    @classmethod
+    def _unique_days(cls, value: tuple[Weekday, ...]) -> tuple[Weekday, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("days lists a day twice")
+        return value
+
+    @field_validator("hours")
+    @classmethod
+    def _window(cls, value: str) -> str:
+        match = _HOURS.match(value.strip())
+        if match is None:
+            raise ValueError(f"hours {value!r} must be HH:MM-HH:MM, such as 09:30-16:00")
+        start_h, start_m, end_h, end_m = (int(item) for item in match.groups())
+        if end_h == 24 and end_m:
+            raise ValueError(f"hours {value!r} ends after 24:00")
+        if start_h * 60 + start_m >= end_h * 60 + end_m:
+            raise ValueError(
+                f"hours {value!r} must start before it ends on the same day, such as 09:30-16:00"
+            )
+        return value.strip()
+
+
+class LiveSegmentHours(FrozenModel):
+    """A segment of a fixed number of hours."""
+
+    hours: float = Field(gt=0, le=24, description="Hours in each segment, up to 24.")
+
+
+class LiveBudgets(FrozenModel):
+    """What a live Benchmark may spend on model calls."""
+
+    daily_usd_per_agent: float = Field(
+        gt=0, description="USD each roster Agent may spend on model calls per day."
+    )
+    total_usd: float = Field(gt=0, description="USD the whole live run may spend.")
+
+
+class LiveSettings(FrozenModel):
+    """How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.
+
+    Each roster Agent runs every Task of the Benchmark once, for as long as the
+    run lasts. A Task in a live Benchmark may leave ``limits.max_seconds``
+    null, so its episode never ends on its own.
+    """
+
+    roster: tuple[str, ...] = Field(
+        min_length=1, description="The Agents that run, by name, such as [claude-native]."
+    )
+    schedule: LiveSchedule | None = Field(
+        default=None,
+        description="When the Agents run. Left out, they run at all hours.",
+    )
+    segment: Literal["day"] | LiveSegmentHours = Field(
+        default="day",
+        description="How the run is cut up for storage and recovery: day, or {hours: N}.",
+    )
+    budgets: LiveBudgets = Field(description="The model-call budgets for the run.")
+    public_delay_minutes: int = Field(
+        default=15,
+        ge=0,
+        description="Minutes the public view lags behind the run. The owner sees it live.",
+    )
+    credentials: tuple[str, ...] = Field(
+        default=(),
+        description="Credentials every roster Agent must have bound to start the run, by "
+        "name, even ones an App declares optional, such as [ALPACA_KEY].",
+    )
+    network: Literal["allowlist"] | None = Field(
+        default=None,
+        description="allowlist requires every Task's Environment to set network: allowlist "
+        "(or no-network). Left out, an open network with a deny list is accepted too.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and not data.get("credentials"):
+            data.pop("credentials", None)
+        # A live Benchmark that leaves network out keeps the identity it had before it.
+        if isinstance(data, dict) and data.get("network") is None:
+            data.pop("network", None)
+        return data
+
+    @field_validator("credentials")
+    @classmethod
+    def _credential_names(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for name in value:
+            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", name):
+                raise ValueError(
+                    f"credentials entry {name!r} must be a credential's name, such as ALPACA_KEY"
+                )
+        if len(set(value)) != len(value):
+            raise ValueError("credentials lists a name twice")
+        return value
+
+    @field_validator("roster")
+    @classmethod
+    def _plain_names(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for name in value:
+            if not name.strip() or "@" in name:
+                raise ValueError(
+                    f"roster entry {name!r} must be an Agent's name, such as claude-native, "
+                    "without a version"
+                )
+        if len(set(value)) != len(value):
+            twice = sorted({name for name in value if value.count(name) > 1})
+            raise ValueError(f"roster lists {', '.join(twice)} more than once")
+        return value
+
+
+def _without_unset_live(data: Any) -> Any:
+    """Drop an unset ``live`` from serialized data.
+
+    A Benchmark that doesn't run live serializes, and so hashes, as it did
+    before ``live`` existed.
+
+    Returns:
+        ``data``, without ``live`` when it is ``None``.
+    """
+    if isinstance(data, dict) and "live" in data and data["live"] is None:
+        del data["live"]
+    return data
+
+
+def _network_value(network: Any) -> str | None:
+    return None if network is None else str(getattr(network, "value", network))
+
+
+def _live_problems(
+    live: LiveSettings | None,
+    heldout: Sequence[str],
+    tracks: Sequence[EvaluationTrack],
+    tasks: Sequence[tuple[str, ExecutionLimits, bool]],
+    networks: Mapping[str, str | None] | None = None,
+) -> list[str]:
+    """What keeps a Benchmark from running live, or from leaving a time limit out.
+
+    ``tasks`` gives each Task's name, its Environment's limits, and whether the
+    Environment has a party; ``networks`` each Task's Environment network, as written.
+
+    Returns:
+        One plain sentence per problem.
+    """
+    unlimited = [name for name, limits, _ in tasks if limits.max_seconds is None]
+    if live is None:
+        return [
+            f"Task {name!r} has no limits.max_seconds, which only a Task in a live "
+            "Benchmark may leave out. Set it, such as max_seconds: 600, or add live: to "
+            "this Benchmark."
+            for name in unlimited
+        ]
+    problems: list[str] = []
+    if heldout:
+        problems.append(
+            "A live Benchmark cannot hold Tasks out: each roster Agent runs every Task "
+            f"for as long as the run lasts, so none is kept back. Remove heldout: "
+            f"({', '.join(heldout)})."
+        )
+    repeated = [track.reference for track in tracks if track.attempts > 1]
+    if repeated:
+        problems.append(
+            "A live Benchmark runs each Task once per roster Agent, so a track cannot ask "
+            f"for more attempts. Set attempts: 1 on {', '.join(repeated)}."
+        )
+    shared = [name for name, _, party in tasks if party]
+    if shared:
+        problems.append(
+            "A live Benchmark runs one Agent per episode, so it cannot include a Task "
+            f"several Agents share: {', '.join(shared)}."
+        )
+    if live.network == "allowlist":
+        unlisted = [
+            name
+            for name, network in (networks or {}).items()
+            if network not in {"allowlist", "no-network"}
+        ]
+        if unlisted:
+            problems.append(
+                "This live Benchmark sets network: allowlist, so every Task's Environment "
+                "must set network: allowlist (or no-network). These don't: "
+                f"{', '.join(unlisted)}."
+            )
+    return problems
+
+
 RELEASE_FIELDS = (
     "seatings",
     "opponents",
@@ -876,6 +1126,7 @@ RELEASE_FIELDS = (
     "license",
     "forked_from",
     "canary",
+    "live",
 )
 
 
@@ -911,6 +1162,8 @@ class BenchmarkRelease(FrozenModel):
             a Task several Agents share, the same every run. They are not
             ranked. A cooperative Task without them seats the evaluated Agent
             in every seat.
+        live: How the Benchmark runs live, with a fixed roster of Agents
+            measured on a schedule. Unset for an ordinary Benchmark.
     """
 
     seatings: Literal["rotate", "fixed"] = "rotate"
@@ -925,6 +1178,10 @@ class BenchmarkRelease(FrozenModel):
     license: str = ""
     forked_from: str | None = None
     canary: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{16,64}$")
+    live: LiveSettings | None = Field(
+        default=None,
+        description="Run the Benchmark live: a roster of Agents, a schedule, and budgets.",
+    )
 
     def _release_payload(self) -> dict[str, Any]:
         """Release fields that differ from their defaults.
@@ -1049,6 +1306,10 @@ class BenchmarkDefinition(BenchmarkRelease):
     heldout: tuple[str, ...] = ()
     """Task names kept back for confirmation; a plain run leaves them out."""
 
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return _without_unset_live(handler(self))
+
     @model_validator(mode="after")
     def _unique_tasks(self) -> BenchmarkDefinition:
         identities = [task.identity for task in self.tasks]
@@ -1062,11 +1323,22 @@ class BenchmarkDefinition(BenchmarkRelease):
                 task.environment,
                 party_size=task.party_size,
                 competitive=task.competitive,
+                live=self.live is not None,
             )
         ]
         problems += _party_problems(
             [(task.task_id, task.party is not None, task.competitive) for task in self.tasks],
             self.opponents,
+        )
+        problems += _live_problems(
+            self.live,
+            self.heldout,
+            self.tracks,
+            [
+                (task.task_id, task.environment.limits, task.party is not None)
+                for task in self.tasks
+            ],
+            {task.task_id: _network_value(task.environment.runtime.network) for task in self.tasks},
         )
         if problems:
             raise ValueError(f"Cannot create Benchmark {self.name!r}.\n" + "\n".join(problems))
@@ -1180,7 +1452,7 @@ class Benchmark(BenchmarkRelease):
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> Any:
-        return without_unset_title(handler(self))
+        return _without_unset_live(without_unset_title(handler(self)))
 
     @model_validator(mode="after")
     def _valid_benchmark(self) -> Benchmark:
@@ -1196,6 +1468,7 @@ class Benchmark(BenchmarkRelease):
                 task._environment_definition(),
                 party_size=task.party_size,
                 competitive=task.competitive,
+                live=self.live is not None,
             )
         ]
         problems += _party_problems(
@@ -1204,6 +1477,23 @@ class Benchmark(BenchmarkRelease):
                 for task in self.tasks
             ],
             self.opponents,
+        )
+        problems += _live_problems(
+            self.live,
+            self.heldout,
+            self.tracks,
+            [
+                (
+                    task.name,
+                    task._environment_definition().limits,
+                    task._environment_definition().party is not None,
+                )
+                for task in self.tasks
+            ],
+            {
+                task.name: _network_value(task._environment_definition().runtime.network)
+                for task in self.tasks
+            },
         )
         if problems:
             raise ValueError(f"Cannot create Benchmark {self.name!r}.\n" + "\n".join(problems))
@@ -1304,9 +1594,9 @@ class Benchmark(BenchmarkRelease):
             configuration_changes["verifiers"] = verifiers
         configuration_changes.update(
             {
-                field: (before_release[field], after_release[field])
+                field: (before_release.get(field), after_release.get(field))
                 for field in RELEASE_FIELDS
-                if before_release[field] != after_release[field]
+                if before_release.get(field) != after_release.get(field)
             }
         )
         return BenchmarkDiff(
@@ -1383,6 +1673,10 @@ __all__ = [
     "BenchmarkDefinition",
     "BenchmarkRelease",
     "BenchmarkDiff",
+    "LiveBudgets",
+    "LiveSchedule",
+    "LiveSegmentHours",
+    "LiveSettings",
     "Task",
     "TaskDefinition",
     "TaskPin",

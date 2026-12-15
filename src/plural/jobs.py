@@ -47,7 +47,14 @@ from plural.local_models import LocalModelError, LocalModelIdentity, Status
 from plural.metrics import MetricAggregate, MetricFailure
 from plural.rewards import RewardFailure
 from plural.sandbox.models import NetworkMode
-from plural.tasks import Benchmark, BenchmarkDefinition, Task, TaskDefinition, TaskPin
+from plural.tasks import (
+    Benchmark,
+    BenchmarkDefinition,
+    LiveSettings,
+    Task,
+    TaskDefinition,
+    TaskPin,
+)
 from plural.trust import TrustLabels
 from plural.volumes import VolumeVersion
 
@@ -707,6 +714,23 @@ class JobSpec(FrozenModel):
             )
         if self.fork is not None:
             self._check_fork(self.fork)
+        if (
+            isinstance(self.source, BenchmarkJobSource)
+            and self.source.benchmark.live is not None
+            and self.attempts > 1
+        ):
+            raise ValueError(
+                f"Benchmark {self.source.benchmark.name!r} is live, so each roster Agent runs "
+                f"each Task once; it cannot take {self.attempts} attempts. Leave out --attempts."
+            )
+        unlimited = [
+            task.task_id for task in self.tasks if task.environment.limits.max_seconds is None
+        ]
+        if unlimited and not self.live:
+            raise ValueError(
+                f"Task {unlimited[0]!r} has no limits.max_seconds, so its episode would never "
+                "end and this Job would never finish. Set max_seconds to run it as a Job."
+            )
         names = {agent.name for agent in self.agents}
         unknown = sorted(set(self.party) - names)
         if unknown:
@@ -778,6 +802,13 @@ class JobSpec(FrozenModel):
     def tasks(self) -> tuple[TaskDefinition, ...]:
         """Selected Tasks in deterministic order."""
         return self.source.tasks
+
+    @property
+    def live(self) -> LiveSettings | None:
+        """The live settings of the Benchmark this Job runs, or ``None`` for an ordinary Job."""
+        if isinstance(self.source, BenchmarkJobSource):
+            return self.source.benchmark.live
+        return None
 
     @property
     def rotates(self) -> bool:
@@ -1420,9 +1451,17 @@ class TrialResult(FrozenModel):
     """For an execution that continued an interrupted one from its latest run
     checkpoint: where, and what it carried over."""
     volume_in: VolumeVersion | None = None
-    """The Volume version the Agent started from. ``None`` until Volumes exist."""
+    """The Volume version the Agent started from. ``None`` without a Volume, or for an
+    empty one."""
     volume_out: VolumeVersion | None = None
-    """The Volume version a ``learn`` Trial wrote. ``None`` for every other Trial."""
+    """The Volume version current when the execution ended: the one it saved, or the one
+    it started from when nothing changed. ``None`` without a Volume."""
+    harness_source: str | None = Field(
+        default=None, pattern=r"^(seed|volume@[0-9a-f]{64})$", max_length=80
+    )
+    """For an Agent with ``harness: self``, the loop that ran last: ``seed``, or
+    ``volume@<version>`` for the Agent's own loop from that Volume version. The loop
+    reports it. ``None`` for every other Harness."""
 
     @model_validator(mode="after")
     def _shape(self) -> TrialResult:

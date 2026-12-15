@@ -445,3 +445,52 @@ async def test_daytona_without_sudo_reports_no_isolation() -> None:
     isolation = await provider.isolate_apps(handle)
 
     assert isolation.app_user is None and isolation.level == "none"
+
+
+class _PerAgent(FakeProvider):
+    """A sandbox that can run each live Agent as its own OS user, or can't."""
+
+    def __init__(self, *, separates: bool = True) -> None:
+        super().__init__("docker")
+        self.isolates = True
+        self.separates = separates
+        self.isolated: list[str] = []
+
+    async def isolate_agent(self, handle: Any, user: str, isolation: Any) -> Any:
+        self.isolated.append(user)
+        if not self.separates:
+            return isolation
+        return isolation.model_copy(update={"agent_user": user})
+
+
+async def _run_as(provider: FakeProvider, tmp_path: Path, user: str) -> Any:
+    from plural.execution.engine.trial import TrialRunner
+
+    spec = _spec(_task(CodeVerifier(name="progress", run=lambda episode: None, checks=OK)))
+    store = JobStore(tmp_path / "jobs")
+    job = JobRunner(spec, provider=provider, store=store)
+    store.initialize(spec, job.plan)
+    runner = TrialRunner(
+        job.plan.trials[0],
+        job_spec=spec,
+        provider_for=job._provider_for,
+        store=store,
+        environ={},
+        project_policy=job.project_policy,
+        agent_user=user,
+    )
+    return await runner.run(0, 1)
+
+
+async def test_a_live_agents_harness_runs_as_its_own_user(tmp_path: Path) -> None:
+    provider = _PerAgent()
+    await _run_as(provider, tmp_path, "live-1")
+    assert provider.isolated == ["live-1"]
+    assert [request.user for request in provider.harness_requests] == ["live-1"]
+
+
+async def test_a_live_agent_never_runs_as_a_user_it_shares(tmp_path: Path) -> None:
+    provider = _PerAgent(separates=False)
+    result = await _run_as(provider, tmp_path, "live-1")
+    assert result.status == "failed" and provider.harness_requests == []
+    assert "OS user of its own" in (result.error_message or "")

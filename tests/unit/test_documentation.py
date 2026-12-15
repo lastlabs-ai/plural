@@ -29,6 +29,7 @@ EXAMPLES = {
     "vending-sim": ("vending-quarter", "vending-rules"),
     "negotiation": ("negotiation", "negotiator-luna"),
     "bring-your-own-agent": ("triage", "support-bot"),
+    "live-trading": ("arena-sim", "gpt-native"),
 }
 
 

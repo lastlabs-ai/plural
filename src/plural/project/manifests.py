@@ -259,10 +259,11 @@ class HarnessManifest(ManifestModel):
         min_length=1,
         description="The Harness subclass, as file.py:ClassName, relative to this folder.",
     )
-    loop: Literal["native", "claude-code", "codex"] | None = Field(
+    loop: Literal["native", "claude-code", "codex", "self"] | None = Field(
         default=None,
-        description="A built-in loop in place of python: native, claude-code or codex. "
-        "Each Agent that names this Harness runs that loop with these options.",
+        description="A built-in loop in place of python: native, claude-code, codex, or "
+        "self (the Agent's own loop from its Volume, which needs volume: true). Each Agent "
+        "that names this Harness runs that loop with these options.",
     )
     config: dict[str, Any] = Field(
         default_factory=dict,

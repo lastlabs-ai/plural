@@ -670,7 +670,7 @@
     },
     "Every": {
       "additionalProperties": false,
-      "description": "A period: every ``sim_time`` clock units, or every ``steps`` steps.",
+      "description": "A period: every ``sim_time`` clock units, ``steps`` steps, or ``wall_seconds`` of real time.\n\n``wall_seconds`` is real time, kept by the App host whether or not the\nAgent acts. In YAML, ``every: {wall: 15m}`` is the same as\n``every: {wall_seconds: 900}``.",
       "properties": {
         "sim_time": {
           "anyOf": [
@@ -697,6 +697,24 @@
           ],
           "default": null,
           "title": "Steps"
+        },
+        "wall": {
+          "description": "A wall-clock period such as 30s, 15m, or 1h. Read as wall_seconds.",
+          "pattern": "^\\s*(\\d+(?:\\.\\d+)?)\\s*([smh])\\s*$",
+          "type": "string"
+        },
+        "wall_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wall Seconds"
         }
       },
       "title": "Every",
@@ -837,11 +855,12 @@
       "type": "object"
     },
     "NetworkMode": {
-      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
       "enum": [
         "public",
         "no-network",
         "allowlist",
+        "open",
         "public",
         "no-network",
         "allowlist"

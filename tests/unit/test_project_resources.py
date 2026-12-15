@@ -117,6 +117,57 @@ def test_a_python_job_with_a_deterministic_verifier_resumes_its_own_store(
         job().run()
 
 
+def test_a_job_resumes_whatever_order_another_process_wrote_its_sets_in(
+    project: Project, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from plural import Job
+    from plural.common import HarnessCapability
+    from plural.execution.store import JobStore, read_job_spec
+    from plural.jobs import JobLock
+
+    workspace = Workspace(project)
+    store = JobStore(tmp_path / "jobs")
+    job_id = (
+        Job(
+            workspace.get("task", "refund"),
+            agents=[workspace.get("agent", "baseline")],
+            store=store,
+        )
+        .run()
+        .job_id
+    )
+    folder = store.job_path(job_id)
+    spec = read_job_spec(folder / "config.json")
+    binding = spec.agents[0]
+    package = binding.agent.harness_package
+    assert package is not None
+    many = frozenset(HarnessCapability)
+    agent = binding.agent.model_copy(
+        update={
+            "harness_package": package.model_copy(
+                update={"definition": package.definition.model_copy(update={"capabilities": many})}
+            )
+        }
+    )
+    spec = spec.model_copy(update={"agents": (binding.model_copy(update={"agent": agent}),)})
+    lock = JobLock.model_validate_json((folder / "lock.json").read_text())
+    names = sorted(item.value for item in many)
+    # A set's order can follow the order it was filled in, which another process
+    # (another hash seed) need not share: write it in every rotation.
+    for start in range(len(names)):
+        written = json.loads(spec.model_dump_json())
+        definition = written["agents"][0]["agent"]["harness_package"]["definition"]
+        definition["capabilities"] = names[start:] + names[:start]
+        (folder / "config.json").write_text(json.dumps(written))
+        store.initialize(spec, SimpleNamespace(job_id=job_id, lock=lock))  # type: ignore[arg-type]
+
+    changed = spec.model_copy(update={"agents": (binding,)})
+    with pytest.raises(ValueError, match="lock_incompatible"):
+        store.initialize(changed, SimpleNamespace(job_id=job_id, lock=lock))  # type: ignore[arg-type]
+
+
 def test_task_needs_instructions_one_environment_and_a_verifier(project: Project) -> None:
     task = project.root / "tasks/refund"
     (task / "instruction.md").write_text("   \n")

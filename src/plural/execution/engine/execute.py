@@ -5,15 +5,24 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
 
 from plural.common import ErrorCode, HarnessProtocol
 from plural.config import resolve_gateway_url
+from plural.environments.definition import episode_seconds
 from plural.execution.apps import AppHostSession
 from plural.execution.engine.collect import _host_file, _redact_bytes
 from plural.execution.engine.errors import ExecutionFailure, _classify
-from plural.execution.engine.plan import _Attempt, _Player
+from plural.execution.engine.plan import (
+    HELD_CLOCK_ALLOWANCE_SECONDS,
+    LiveSegment,
+    _Attempt,
+    _Player,
+)
+from plural.execution.engine.stream import STREAM_SECONDS
 from plural.execution.external import ExternalAgentRunner
 from plural.execution.journal import RunJournal
 from plural.external.protocol import EpisodeGateway, signing_key
@@ -29,8 +38,15 @@ from plural.harness.runner import (
     HarnessRunner,
     is_native_runner,
 )
+from plural.harness.segments import (
+    DEFAULT_GRACE_SECONDS,
+    SEGMENT_END_VARIABLE,
+    SEGMENT_STARTED_VARIABLE,
+    segment_end_request,
+)
 from plural.sandbox import (
     DownloadedFile,
+    FileUpload,
     SandboxHandle,
     SandboxProvider,
 )
@@ -69,12 +85,20 @@ async def _run_player(
     request = self._run_request(task, player)
     external = player.binding.external
     if external is None:
+        env = _stop_env(task, player.package.definition, player.env, self._segment_seconds())
+        if self._segment is not None:
+            env[SEGMENT_END_VARIABLE] = self._segment.file
+        if self.live is not None and self.live.origin is not None:
+            started = datetime.fromtimestamp(self.live.origin, timezone.utc)
+            env[SEGMENT_STARTED_VARIABLE] = started.isoformat()
         return await HarnessRunner(provider).run(
             handle,
             player.package.definition,
             request,
-            env=_stop_env(task, player.package.definition, player.env),
-            timeout_seconds=_harness_timeout(task, player.package.definition, player.env),
+            env=env,
+            timeout_seconds=_harness_timeout(
+                task, player.package.definition, player.env, self._segment_seconds()
+            ),
             user=player.user,
             setup=False,
             private=player.seat is not None and self._seats_isolated(task),
@@ -95,7 +119,7 @@ async def _run_player(
         user=player.user,
         files=self._resource_files,
         gateway=self._episode_gateway(),
-        timeout_seconds=task.environment.limits.max_seconds,
+        timeout_seconds=self._segment_seconds() or episode_seconds(task.environment.limits),
         on_token=lambda token: secrets.__setitem__("PLURAL_EPISODE_TOKEN", token),
     )
     player.run = run
@@ -107,8 +131,9 @@ async def _run_player(
 
 
 def _start_journal(self: TrialRunner, task: TaskDefinition, execution_id: int) -> None:
-    """Begin the run journal of an execution whose Environment checkpoints as it runs."""
-    if task.environment.checkpoint_every is None:
+    """Begin the run journal of an execution whose Environment checkpoints as it runs,
+    or of a live segment, which always does."""
+    if task.environment.checkpoint_every is None and self.live is None:
         return
     journal = RunJournal.of(self.store.trial_path(self.spec))
     resume = self.resume_from
@@ -180,8 +205,19 @@ def _episode_gateway(self: TrialRunner) -> EpisodeGateway | None:
 
 
 async def _heartbeat(self: TrialRunner, execution_id: int) -> None:
+    beat = asyncio.get_running_loop().time()
     while True:
-        await asyncio.sleep(5)
+        if self._stream_dir is not None:
+            await asyncio.sleep(STREAM_SECONDS)
+            try:
+                await self._mirror()
+            except Exception as exc:  # noqa: BLE001 - streaming never fails the Trial
+                logger.warning("Trial %s live records: %s", self.spec.trial_id, exc)
+            if asyncio.get_running_loop().time() - beat < HEARTBEAT_SECONDS:
+                continue
+        else:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+        beat = asyncio.get_running_loop().time()
         if self._journal is not None:
             try:
                 await self._write_journal()
@@ -196,12 +232,77 @@ async def _heartbeat(self: TrialRunner, execution_id: int) -> None:
         )
 
 
+HEARTBEAT_SECONDS = 5.0
+
+
+@dataclass
+class _Segment:
+    """The Harnesses running now, so the runner can ask them to end the segment."""
+
+    provider: SandboxProvider
+    handle: SandboxHandle
+    players: list[_Player]
+    file: str
+    """The request's path in each player's workspace, unique to this execution."""
+    enforcer: asyncio.Task[None] | None = field(default=None, repr=False)
+
+
+async def request_segment_end(
+    self: TrialRunner, reason: str, *, grace_seconds: float = DEFAULT_GRACE_SECONDS
+) -> bool:
+    """Ask the running Harness to end its segment, and stop it after ``grace_seconds``.
+
+    A live run's runner calls this when it ends a segment the Environment won't end
+    itself, such as at a scheduled close or an owner's pause. The Harness sees the
+    request through ``PLURAL_SEGMENT_END_FILE``, wraps up, and returns with the stop
+    reason ``segment_ended``. Then the execution finishes as usual: the Volume is
+    saved and the Trial recorded.
+
+    Args:
+        reason: Why the segment ends, such as ``market_closed`` or ``by_owner``.
+        grace_seconds: How long the Harness has before its processes are stopped.
+
+    Returns:
+        True when a Harness was running and was asked; False otherwise.
+    """
+    segment = self._segment
+    if segment is None:
+        return False
+    data = segment_end_request(reason, grace_seconds=grace_seconds)
+    for player in segment.players:
+        await segment.provider.upload_files(
+            segment.handle,
+            (FileUpload(path=segment.file, data=data, mode=0o644),),
+            root=player.workspace,
+        )
+    if segment.enforcer is None:
+        segment.enforcer = asyncio.create_task(_stop_after(self, segment, grace_seconds))
+    return True
+
+
+async def _stop_after(self: TrialRunner, segment: _Segment, grace_seconds: float) -> None:
+    await asyncio.sleep(grace_seconds)
+    if self._segment is segment:
+        logger.warning(
+            "Trial %s: the Harness did not end its segment within %gs; stopping it.",
+            self.spec.trial_id,
+            grace_seconds,
+        )
+        with contextlib.suppress(Exception):
+            await segment.provider.stop_user_processes(
+                segment.handle, [player.user for player in segment.players]
+            )
+
+
 STOP_GRACE_SECONDS = 30.0
 """How long past its own deadline the native runner has to stop before it is killed."""
 
 
 def _harness_timeout(
-    task: TaskDefinition, definition: HarnessProtocol, env: Mapping[str, str]
+    task: TaskDefinition,
+    definition: HarnessProtocol,
+    env: Mapping[str, str],
+    episode: float | None = None,
 ) -> float:
     """Seconds a Harness may run before it is killed.
 
@@ -212,12 +313,17 @@ def _harness_timeout(
     episode and write its files; a Trial it ends that way is still scored.
     """
     limits = task.environment.limits
-    allowed = limits.max_seconds + (STOP_GRACE_SECONDS if is_native_runner(definition) else 0.0)
+    allowed = (episode_seconds(limits) if episode is None else episode) + (
+        STOP_GRACE_SECONDS if is_native_runner(definition) else 0.0
+    )
     return allowed + _credit_pause(definition, env)
 
 
 def _stop_env(
-    task: TaskDefinition, definition: HarnessProtocol, env: Mapping[str, str]
+    task: TaskDefinition,
+    definition: HarnessProtocol,
+    env: Mapping[str, str],
+    episode: float | None = None,
 ) -> dict[str, str]:
     """A Harness's environment, told how many seconds the episode has.
 
@@ -225,7 +331,7 @@ def _stop_env(
     later, so the kill never cuts it off mid-episode.
     """
     del definition
-    stop = max(1.0, task.environment.limits.max_seconds)
+    stop = max(1.0, episode_seconds(task.environment.limits) if episode is None else episode)
     return {**env, STOP_VARIABLE: f"{stop:g}"}
 
 
@@ -252,6 +358,7 @@ def _begin(self: TrialRunner, attempt: _Attempt) -> asyncio.Task[None]:
     self._journal = None
     with contextlib.suppress(OSError):
         self._start_journal(attempt.task, attempt.execution_id)
+    self._begin_stream(attempt)
     heartbeat = asyncio.create_task(self._heartbeat(attempt.execution_id))
     self.store.emit(
         self.spec.job_id,
@@ -264,6 +371,108 @@ def _begin(self: TrialRunner, attempt: _Attempt) -> asyncio.Task[None]:
     return heartbeat
 
 
+def _outputs(error: BaseException) -> tuple[bytes, bytes]:
+    if isinstance(error, HarnessExecutionError):
+        return error.stdout, error.stderr
+    return b"", b""
+
+
+def _segment_seconds(self: TrialRunner) -> float | None:
+    """How long a live segment's Harness may run before it stops itself, or ``None``.
+
+    The segment ends first; the Harness's own deadline is its grace later, so
+    it stops on the App host's word, between actions.
+    """
+    if self.live is None:
+        return None
+    return _segment_timeout(self.live) + self.live.grace_seconds
+
+
+def _segment_timeout(live: LiveSegment) -> float:
+    """Real seconds until a segment ends on its own, if the runner hasn't ended it."""
+    return live.seconds + (HELD_CLOCK_ALLOWANCE_SECONDS if live.on_clock else 0.0)
+
+
+async def _follow_clock(self: TrialRunner, attempt: _Attempt) -> None:
+    """Tell the App host the run's time each time the run's clock stops or starts."""
+    live = self.live
+    if live is None or live.wall is None or attempt.host is None:
+        return
+    while True:
+        at, speed = live.wall()
+        try:
+            await attempt.host.request("wall", timeout=30, at=at, speed=speed)
+        except Exception as exc:  # noqa: BLE001 - the host keeps its last clock
+            logger.warning("Trial %s run clock: %s", self.spec.trial_id, exc)
+        await live.clock_moved.wait()
+        live.clock_moved.clear()
+
+
+@contextlib.asynccontextmanager
+async def _following_clock(self: TrialRunner, attempt: _Attempt) -> AsyncIterator[None]:
+    follower = asyncio.create_task(_follow_clock(self, attempt))
+    try:
+        yield
+    finally:
+        follower.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await follower
+
+
+async def _watch_segment(
+    self: TrialRunner, attempt: _Attempt, handle: SandboxHandle, harness: asyncio.Future[Any]
+) -> None:
+    """End a live segment when it is due or the runner asks, then stop a Harness that lingers."""
+    live = self.live
+    host = attempt.host
+    if live is None:
+        return
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(live.end.wait(), timeout=_segment_timeout(live))
+    if live.closing is not None:
+        live.closing()
+    if harness.done():
+        return
+    if host is not None:
+        try:
+            await host.request("end_segment", timeout=120, message=live.message)
+        except Exception as exc:  # noqa: BLE001 - a host that can't answer still lets the Harness stop
+            logger.warning("Trial %s end of segment: %s", self.spec.trial_id, exc)
+    live.ended = True
+    # A Harness that reflects at a segment's end is told why, and given the grace.
+    try:
+        await self.request_segment_end(live.reason, grace_seconds=live.grace_seconds)
+    except Exception as exc:  # noqa: BLE001 - the grace and the stop below still apply
+        logger.warning("Trial %s segment-end request: %s", self.spec.trial_id, exc)
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(asyncio.shield(harness), timeout=live.grace_seconds)
+    if not harness.done():
+        live.stopped = True
+        with contextlib.suppress(Exception):
+            await attempt.provider.stop_user_processes(
+                handle, [item.user for item in attempt.players]
+            )
+
+
+async def _measure_segment(self: TrialRunner, attempt: _Attempt) -> None:
+    """A paused Agent's segment: the App host measures on its own; no Harness runs."""
+    live = self.live
+    assert live is not None
+    async with _following_clock(self, attempt):
+        if live.started is not None:
+            live.started()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(live.end.wait(), timeout=_segment_timeout(live))
+        if live.closing is not None:
+            live.closing()
+    if attempt.host is not None:
+        try:
+            await attempt.host.request("end_segment", timeout=120, message=live.message)
+        except Exception as exc:  # noqa: BLE001 - the report still has every earlier point
+            logger.warning("Trial %s end of segment: %s", self.spec.trial_id, exc)
+    live.ended = True
+
+
 async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
     task, players, provider, secrets = (
         attempt.task,
@@ -271,16 +480,53 @@ async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
         attempt.provider,
         attempt.secrets,
     )
-    async with attempt.phase("agent_execution"):
-        outcomes = await asyncio.gather(
-            *(self._run_player(provider, handle, task, player, secrets) for player in players),
-            return_exceptions=True,
-        )
+    if self.live is not None and self.live.measure_only:
+        async with attempt.phase("agent_execution"):
+            await _measure_segment(self, attempt)
+        return
+    self._segment = _Segment(
+        provider, handle, list(players), f".plural/segment-end-{attempt.execution_id}.json"
+    )
+    try:
+        async with attempt.phase("agent_execution"), _following_clock(self, attempt):
+            if self.live is not None and self.live.started is not None:
+                self.live.started()
+            harness = asyncio.ensure_future(
+                asyncio.gather(
+                    *(
+                        self._run_player(provider, handle, task, player, secrets)
+                        for player in players
+                    ),
+                    return_exceptions=True,
+                )
+            )
+            watcher = (
+                asyncio.create_task(self._watch_segment(attempt, handle, harness))
+                if self.live is not None
+                else None
+            )
+            try:
+                outcomes = await harness
+            finally:
+                if self.live is not None and self.live.closing is not None:
+                    self.live.closing()
+                if watcher is not None:
+                    watcher.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await watcher
+    finally:
+        segment, self._segment = self._segment, None
+        if segment is not None and segment.enforcer is not None:
+            segment.enforcer.cancel()
     failure: BaseException | None = None
     for player, outcome in zip(players, outcomes, strict=True):
         if isinstance(outcome, BaseException):
             if not isinstance(outcome, Exception):
                 raise outcome
+            if self.live is not None and self.live.ended:
+                # Stopped after its segment ended: the pause's doing, never the Agent's.
+                player.stdout, player.stderr = _outputs(outcome)
+                continue
             if not self.seat_names:
                 failure = outcome
                 break
@@ -293,7 +539,8 @@ async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
             continue
         player.execution = outcome
         player.stdout, player.stderr = outcome.stdout, outcome.stderr
-    if failure is None and all(player.execution is None for player in players):
+    segment_over = self.live is not None and self.live.ended
+    if failure is None and not segment_over and all(item.execution is None for item in players):
         failure = next(item for item in outcomes if isinstance(item, BaseException))
     # Whatever a Harness left running must neither act during verification
     # nor swap a declared file for a symlink while it is downloaded.
