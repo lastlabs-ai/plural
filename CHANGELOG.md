@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `examples/live-trading`, a trading arena: an `alpaca` App with quotes, bars, news, orders, positions and the account; guardrails that refuse margin, short sales and oversized positions; `refresh()` reading the account into State; a `portfolio_usd` metric measured every minute; two Tasks; and live Benchmarks for two small models. It runs offline on a seeded simulated market, and on Alpaca's paper endpoint only, with the Agent's `ALPACA_KEY` credential.
+- `examples/live-trading`, trading arenas on Alpaca paper accounts: an `alpaca` App with quotes, bars, news, orders, positions and the account; guardrails that refuse margin, short sales and oversized positions; `refresh()` reading the account into State; a `portfolio_usd` metric measured every minute and a `traded` gate; and live Benchmarks for two small models. `arena` gives each Agent its own account. `arena-shared` puts several Agents and both Tasks on one account, each valued by a ledger built only from its own orders' fills, tagged by `client_order_id`, with partial fills, cancellations and Alpaca's wash-trade refusals handled. Both run offline on a seeded simulated market, the shared one in a locked file several processes share, and live on Alpaca's paper endpoint only, with the Agent's `ALPACA_KEY` credential.
 
 ## [0.41.0] - 2026-12-14
 

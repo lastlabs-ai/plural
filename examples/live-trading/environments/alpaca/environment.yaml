@@ -1,6 +1,7 @@
-# Environment: one brokerage account. Each Task picks the broker in its initial
-# state: fake, a seeded market that needs no network or key, or paper, the Agent's
-# own Alpaca paper account.
+# Environment: one brokerage account. Each Task picks in its initial state the
+# broker, fake (a seeded market that needs no network or key) or paper (an Alpaca
+# paper account), and whose the account is: the Agent's own, or shared with other
+# Trials, each valued by a ledger of its own fills.
 name: alpaca
 version: 1.0.0
 description: A brokerage account at Alpaca, simulated or paper, with guardrails on every order.
@@ -10,10 +11,15 @@ overview: >-
   would buy on margin, sell short, or make one position too large. The account's
   value is read from the broker, never reported by the Agent.
 readme: README.md
+# What `plural validate` plays to show the traded gate can pass, on the simulated Tasks.
+reference: reference.py:solve
 apps:
   # The paper broker reads the running Agent's ALPACA_KEY credential, KEY_ID:SECRET.
   # It reaches only the App host, never the Agent or the model.
   - python: alpaca.py:Alpaca
+    config:
+      # In a shared account, the cash each Agent's ledger starts with, per Task.
+      allocation_usd: 10000
 
 # local runs on this machine as a trusted subprocess, so the example runs anywhere.
 # The arena runs on Daytona (provider: daytona), once live runs land.

@@ -1,12 +1,12 @@
-# Benchmark: both trading Tasks on the simulated broker, for offline runs. It isn't
-# live, so it runs today as an ordinary Job, with no network and no key.
+# Benchmark: the arena on the simulated broker, for offline runs. Each Trial has a
+# simulated account of its own. It isn't live, so it runs today as an ordinary Job,
+# with no network and no key.
 name: arena-sim
 version: 0.1.0
-description: The arena's two Tasks on a simulated market of five made-up stocks.
+description: The arena's Task on a simulated market of five made-up stocks.
 purpose: >-
-  Checks an Agent, a model, or a change to the App on the arena's Tasks before it
+  Checks an Agent, a model, or a change to the App on the arena's Task before it
   trades a paper account: five simulated market days, the same for every Agent.
 tasks:
   - make-money-sim
-  - bollinger-rsi-sim
 primary_metric: portfolio_usd

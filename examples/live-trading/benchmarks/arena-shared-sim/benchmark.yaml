@@ -1,0 +1,13 @@
+# Benchmark: arena-shared on the simulated broker, for offline runs. Every Trial trades
+# one simulated account, a file shared across processes on this machine, so it runs
+# on the local Runtime. No network, no key.
+name: arena-shared-sim
+version: 0.1.0
+description: arena-shared's two Tasks on one simulated account of five made-up stocks.
+purpose: >-
+  Checks Agents, models, or a change to the App on arena-shared's Tasks before they
+  share a paper account: five simulated market days, one market for every Trial.
+tasks:
+  - make-money-shared-sim
+  - bollinger-rsi-shared-sim
+primary_metric: portfolio_usd

@@ -5,15 +5,24 @@ and its Verifier never know which one they talk to. The simulation needs no netw
 and no credential: its prices are drawn from the episode's seed, so the same seed
 always gives the same market. The paper broker calls Alpaca's REST API, and only
 its paper endpoint.
+
+Every order carries a ``client_order_id`` that starts with the placing Trial's
+ledger id, so :func:`ledger_account` can rebuild one Trial's share of an account
+from the broker's own record of its fills.
 """
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import random
 import re
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
@@ -34,7 +43,13 @@ OrderType = Literal["market", "limit"]
 Timeframe = Literal["1Min", "15Min", "1Hour", "1Day"]
 OrderStatus = Literal["open", "closed", "all"]
 TIMEFRAME_MINUTES = {"1Min": 1, "15Min": 15, "1Hour": 60, "1Day": SESSION_MINUTES}
+PAGE = 500
+"""The most orders Alpaca returns in one page."""
+OPEN_STATUSES = frozenset({"new", "open", "accepted", "pending_new", "partially_filled"})
+"""Order statuses that may still fill."""
 _SYMBOL = re.compile(r"^[A-Z][A-Z.]{0,9}$")
+_WASH_TRADE = "potential wash trade detected. use complex orders"
+"""Alpaca's own words when it refuses an order that could trade against an open one."""
 
 SIM_STOCKS: dict[str, tuple[float, float, float, float]] = {
     "ACME": (120.0, 0.0004, 0.018, 0.0),
@@ -51,7 +66,14 @@ class BrokerError(ValueError):
     """A broker refused or failed a request. The message is safe to show the Agent.
 
     A ``ValueError``, so the App host shows it to the Agent as the action's
-    error and the episode goes on.
+    error and the     episode goes on.
+    """
+
+
+class WashTrade(BrokerError):
+    """The broker refused an order that could trade against an open order on the
+    other side of the same stock in the same account. Alpaca never lets an account
+    trade with itself, even when the two orders belong to different Agents.
     """
 
 
@@ -102,6 +124,11 @@ class Order:
     filled_qty: float = 0.0
     filled_avg_price: float | None = None
     submitted_at: str = ""
+    client_order_id: str = ""
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in OPEN_STATUSES
 
 
 @dataclass(frozen=True)
@@ -130,8 +157,15 @@ class Broker(Protocol):
     def news(self, symbol: str, limit: int) -> list[NewsItem]: ...
     def account(self) -> Account: ...
     def orders(self, status: OrderStatus) -> list[Order]: ...
+    def history(self, prefix: str, since: str | None) -> list[Order]: ...
     def submit(
-        self, symbol: str, side: Side, qty: int, type: OrderType, limit_price: float | None
+        self,
+        symbol: str,
+        side: Side,
+        qty: int,
+        type: OrderType,
+        limit_price: float | None,
+        client_order_id: str,
     ) -> Order: ...
     def cancel(self, order_id: str) -> Order: ...
 
@@ -152,20 +186,133 @@ def symbol_name(symbol: str) -> str:
     return text
 
 
+# One Trial's share of an account.
+
+
+def ledger_account(
+    orders: Sequence[Order],
+    *,
+    allocation: float,
+    prices: Mapping[str, float],
+    as_of: str,
+) -> Account:
+    """One Trial's share of an account, built only from the fills of its own orders.
+
+    The ledger starts with ``allocation`` in cash. Each fill moves cash and
+    shares, whether its order was filled whole, filled in part and then
+    canceled, or is still partly filled and open. Shares are valued at
+    ``prices``, so the result moves with the market as an account does.
+
+    Returns:
+        The ledger as an :class:`Account`: ``cash`` and ``equity`` are this
+        Trial's alone.
+
+    Raises:
+        BrokerError: When a held stock has no price.
+    """
+    cash = allocation
+    held: dict[str, list[float]] = {}
+    for order in sorted(orders, key=lambda item: item.submitted_at):
+        if not order.filled_qty or order.filled_avg_price is None:
+            continue
+        qty, cost = held.setdefault(order.symbol, [0.0, 0.0])
+        value = order.filled_qty * order.filled_avg_price
+        if order.side == "buy":
+            cash -= value
+            held[order.symbol] = [qty + order.filled_qty, cost + value]
+        else:
+            cash += value
+            # A sale keeps the average cost of what is left.
+            left = qty - order.filled_qty
+            held[order.symbol] = [left, cost * left / qty if qty else 0.0]
+    positions = []
+    for symbol, (qty, cost) in sorted(held.items()):
+        if abs(qty) < 1e-9:
+            continue
+        if symbol not in prices:
+            raise BrokerError(f"No price for {symbol}, so the ledger can't be valued now.")
+        mark = prices[symbol]
+        average = cost / qty
+        positions.append(
+            Position(
+                symbol=symbol,
+                qty=qty,
+                avg_entry_price=round(average, 4),
+                market_value=round(qty * mark, 2),
+                unrealized_pl=round((mark - average) * qty, 2),
+            )
+        )
+    equity = cash + sum(item.market_value for item in positions)
+    return Account(
+        cash=round(cash, 2), equity=round(equity, 2), positions=tuple(positions), as_of=as_of
+    )
+
+
 # The simulation.
 
 
 @dataclass
 class SimBook:
-    """The simulated account: everything the fake broker changes, as plain JSON."""
+    """A simulated account: what the fake broker changes, as plain JSON.
+
+    The clock is not part of it. Each Trial keeps its own, so several Trials can
+    share one account while each moves through the market at its own pace.
+    """
 
     cash: float
-    minute: int = 0
-    """Session minutes since the first open. A day is SESSION_MINUTES of them."""
     holdings: dict[str, dict[str, float]] = field(default_factory=dict)
     """Symbol to ``{"qty", "avg_price"}``. A short position has a negative qty."""
     orders: list[dict[str, Any]] = field(default_factory=list)
     next_id: int = 1
+
+
+class BookStore(Protocol):
+    """Where a simulated account lives. ``open`` lends it out, and keeps what changed."""
+
+    def open(self) -> Any: ...
+
+
+class StateBook:
+    """An account only one App uses, kept in that App's State."""
+
+    def __init__(self, book: dict[str, Any]) -> None:
+        self.book = book
+
+    @contextmanager
+    def open(self) -> Iterator[dict[str, Any]]:
+        yield self.book
+
+
+class SharedBook:
+    """An account in a file that several Apps share, even in other processes.
+
+    Each :meth:`open` holds an exclusive lock on the account for as long as it
+    is lent out, and writes it back only when the block finishes without an
+    error, so every change is whole or not at all. Needs a POSIX system.
+    """
+
+    def __init__(self, path: Path, *, cash: float) -> None:
+        self.path = path
+        self.cash = cash
+
+    @contextmanager
+    def open(self) -> Iterator[dict[str, Any]]:
+        import fcntl
+
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path.with_suffix(".lock"), "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                if self.path.exists():
+                    book = json.loads(self.path.read_text("utf-8"))
+                else:
+                    book = asdict(SimBook(cash=self.cash))
+                yield book
+                partial = self.path.with_suffix(".partial")
+                partial.write_text(json.dumps(book), "utf-8")
+                os.replace(partial, self.path)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 class FakeBroker:
@@ -173,15 +320,33 @@ class FakeBroker:
 
     Time counts session minutes only, so a day is 390 minutes and the night
     between two days is a price gap, not time to wait through. Time moves only
-    when :meth:`advance` is called. A market order fills at once at the ask or
-    the bid; a limit order fills in a later minute whose price reaches it; an
+    when :meth:`advance` is called. A market order fills at once and whole, at
+    the ask or the bid. A limit order fills when the price reaches it, at most a
+    tenth of the minute's volume each minute, so a large one fills in parts. An
     order still open at the close expires.
+
+    The account comes from ``store``. Several brokers may share one, each with
+    its own clock: ``owner`` is the ``client_order_id`` prefix of the orders
+    this broker's clock fills and expires. Like Alpaca, the account refuses an
+    order that could trade against an open order on the other side of the same
+    stock, whoever placed it.
     """
 
-    def __init__(self, book: SimBook, *, seed: int, start: date) -> None:
-        self.book = book
+    def __init__(
+        self,
+        store: BookStore,
+        *,
+        seed: int,
+        start: date,
+        minute: int = 0,
+        owner: str | None = None,
+    ) -> None:
+        self.store = store
         self.seed = seed
         self.start = start
+        self.minute = minute
+        """Session minutes since the first open. A day is SESSION_MINUTES of them."""
+        self.owner = owner
         self._paths: dict[str, list[list[tuple[float, int]]]] = {}
         self._rngs: dict[str, random.Random] = {}
 
@@ -216,9 +381,18 @@ class FakeBroker:
         Returns:
             The price in USD.
         """
-        at = self.book.minute if minute is None else minute
+        at = self.minute if minute is None else minute
         day, offset = divmod(at, SESSION_MINUTES)
         return self._path(symbol_name(symbol), day)[offset][0]
+
+    def volume(self, symbol: str, minute: int) -> int:
+        """Shares traded in ``minute``.
+
+        Returns:
+            The volume.
+        """
+        day, offset = divmod(minute, SESSION_MINUTES)
+        return self._path(symbol_name(symbol), day)[offset][1]
 
     def _spread(self, mid: float) -> tuple[float, float]:
         half = max(0.01, round(mid * 0.0001, 2))
@@ -244,7 +418,7 @@ class FakeBroker:
         Returns:
             The label.
         """
-        at = self.book.minute if minute is None else minute
+        at = self.minute if minute is None else minute
         day, offset = divmod(at, SESSION_MINUTES)
         clock = datetime(2000, 1, 1, 9, 30) + timedelta(minutes=offset)
         return f"{self._date(day).isoformat()} {clock:%H:%M} ET"
@@ -252,7 +426,7 @@ class FakeBroker:
     @property
     def day(self) -> int:
         """The session in progress, from 0."""
-        return self.book.minute // SESSION_MINUTES
+        return self.minute // SESSION_MINUTES
 
     # The Broker interface.
 
@@ -273,7 +447,7 @@ class FakeBroker:
     def bars(self, symbol: str, timeframe: Timeframe, limit: int) -> list[Bar]:
         name = symbol_name(symbol)
         size = TIMEFRAME_MINUTES[timeframe]
-        now = self.book.minute
+        now = self.minute
         bars: list[Bar] = []
         day = now // SESSION_MINUTES
         # Newest first. A bar never spans two sessions, and the current one holds
@@ -313,8 +487,11 @@ class FakeBroker:
         return []
 
     def account(self) -> Account:
+        with self.store.open() as book:
+            cash = float(book["cash"])
+            holdings = {key: dict(value) for key, value in book["holdings"].items()}
         positions = []
-        for symbol, holding in sorted(self.book.holdings.items()):
+        for symbol, holding in sorted(holdings.items()):
             qty = float(holding["qty"])
             if not qty:
                 continue
@@ -328,100 +505,155 @@ class FakeBroker:
                     unrealized_pl=round((mark - float(holding["avg_price"])) * qty, 2),
                 )
             )
-        equity = self.book.cash + sum(item.market_value for item in positions)
+        equity = cash + sum(item.market_value for item in positions)
         return Account(
-            cash=round(self.book.cash, 2),
+            cash=round(cash, 2),
             equity=round(equity, 2),
             positions=tuple(positions),
             as_of=self.stamp(),
         )
 
     def orders(self, status: OrderStatus) -> list[Order]:
-        chosen = [
-            item
-            for item in self.book.orders
-            if status == "all" or (item["status"] == "open") == (status == "open")
-        ]
+        with self.store.open() as book:
+            chosen = [
+                item
+                for item in book["orders"]
+                if status == "all" or (item["status"] in OPEN_STATUSES) == (status == "open")
+            ]
         return [_order(item) for item in reversed(chosen)]
 
+    def history(self, prefix: str, since: str | None = None) -> list[Order]:
+        """Every order whose ``client_order_id`` starts with ``prefix``, oldest first.
+
+        Returns:
+            The orders. ``since`` is for Alpaca; a simulated account keeps no
+            orders older than the ledgers that placed them would care about.
+        """
+        with self.store.open() as book:
+            return [
+                _order(item)
+                for item in book["orders"]
+                if str(item.get("client_order_id") or "").startswith(prefix)
+            ]
+
     def submit(
-        self, symbol: str, side: Side, qty: int, type: OrderType, limit_price: float | None
+        self,
+        symbol: str,
+        side: Side,
+        qty: int,
+        type: OrderType,
+        limit_price: float | None,
+        client_order_id: str = "",
     ) -> Order:
         name = symbol_name(symbol)
         self.price(name)
-        record: dict[str, Any] = {
-            "id": f"sim-{self.book.next_id}",
-            "symbol": name,
-            "side": side,
-            "qty": qty,
-            "type": type,
-            "limit_price": limit_price,
-            "status": "open",
-            "filled_qty": 0,
-            "filled_avg_price": None,
-            "submitted_at": self.stamp(),
-            "day": self.day,
-        }
-        self.book.next_id += 1
-        self.book.orders.append(record)
-        if type == "market":
-            bid, ask = self._spread(self.price(name))
-            self._fill(record, ask if side == "buy" else bid)
-        else:
-            self._try_fill(record, self.book.minute)
-        return _order(record)
+        with self.store.open() as book:
+            for other in book["orders"]:
+                if _crosses(side, type, limit_price, other, name):
+                    raise WashTrade(_WASH_TRADE)
+            record: dict[str, Any] = {
+                "id": f"sim-{book['next_id']}",
+                "client_order_id": client_order_id,
+                "symbol": name,
+                "side": side,
+                "qty": qty,
+                "type": type,
+                "limit_price": limit_price,
+                "status": "open",
+                "filled_qty": 0,
+                "filled_avg_price": None,
+                "submitted_at": self.stamp(),
+                "day": self.day,
+            }
+            book["next_id"] += 1
+            book["orders"].append(record)
+            if type == "market":
+                bid, ask = self._spread(self.price(name))
+                self._fill(book, record, qty, ask if side == "buy" else bid)
+            else:
+                self._try_fill(book, record, self.minute)
+            return _order(record)
 
     def cancel(self, order_id: str) -> Order:
-        for record in self.book.orders:
-            if record["id"] == order_id:
-                if record["status"] != "open":
-                    raise BrokerError(f"Order {order_id} is already {record['status']}.")
-                record["status"] = "canceled"
-                return _order(record)
+        with self.store.open() as book:
+            for record in book["orders"]:
+                if record["id"] == order_id:
+                    if record["status"] not in OPEN_STATUSES:
+                        raise BrokerError(f"Order {order_id} is already {record['status']}.")
+                    record["status"] = "canceled"
+                    return _order(record)
         raise BrokerError(f"No order {order_id}.")
 
     # Time.
 
+    def _owns(self, record: Mapping[str, Any]) -> bool:
+        if self.owner is None:
+            return True
+        return str(record.get("client_order_id") or "").startswith(self.owner)
+
     def advance(self, minutes: int) -> list[str]:
         """Run the market forward, filling limit orders and expiring the day's at the close.
 
-        Returns:
-            One line per order that filled or expired.
-        """
-        events: list[str] = []
-        for _ in range(minutes):
-            self.book.minute += 1
-            for record in self.book.orders:
-                if record["status"] != "open":
-                    continue
-                if record["day"] < self.day:
-                    record["status"] = "expired"
-                    events.append(f"Order {record['id']} expired at the close.")
-                elif self._try_fill(record, self.book.minute):
-                    events.append(
-                        f"Order {record['id']} filled: {record['side']} {record['qty']} "
-                        f"{record['symbol']} at ${record['filled_avg_price']:,.2f}."
-                    )
-        return events
+        Only this broker's own orders move: another Trial sharing the account
+        fills its orders on its own clock.
 
-    def _try_fill(self, record: dict[str, Any], minute: int) -> bool:
+        Returns:
+            One line per order that filled, filled in part, or expired.
+        """
+        with self.store.open() as book:
+            mine = [
+                record
+                for record in book["orders"]
+                if record["status"] in OPEN_STATUSES and self._owns(record)
+            ]
+            before = {id(record): (record["status"], record["filled_qty"]) for record in mine}
+            for _ in range(minutes):
+                self.minute += 1
+                for record in mine:
+                    if record["status"] not in OPEN_STATUSES:
+                        continue
+                    if record["day"] < self.day:
+                        record["status"] = "expired"
+                    else:
+                        self._try_fill(book, record, self.minute)
+            return [
+                _event(record)
+                for record in mine
+                if (record["status"], record["filled_qty"]) != before[id(record)]
+            ]
+
+    def expire_open(self) -> list[str]:
+        """Expire this broker's open orders, as the close of the last day does.
+
+        Returns:
+            One line per order that expired.
+        """
+        with self.store.open() as book:
+            events = []
+            for record in book["orders"]:
+                if record["status"] in OPEN_STATUSES and self._owns(record):
+                    record["status"] = "expired"
+                    events.append(_event(record))
+            return events
+
+    def _try_fill(self, book: dict[str, Any], record: dict[str, Any], minute: int) -> None:
         limit = record["limit_price"]
         bid, ask = self._spread(self.price(record["symbol"], minute))
+        room = max(1, self.volume(record["symbol"], minute) // 10)
+        qty = min(room, record["qty"] - record["filled_qty"])
         if record["side"] == "buy" and ask <= limit:
-            self._fill(record, min(ask, limit))
-            return True
-        if record["side"] == "sell" and bid >= limit:
-            self._fill(record, max(bid, limit))
-            return True
-        return False
+            self._fill(book, record, qty, min(ask, limit))
+        elif record["side"] == "sell" and bid >= limit:
+            self._fill(book, record, qty, max(bid, limit))
 
-    def _fill(self, record: dict[str, Any], price: float) -> None:
-        signed = record["qty"] if record["side"] == "buy" else -record["qty"]
+    def _fill(self, book: dict[str, Any], record: dict[str, Any], qty: int, price: float) -> None:
+        signed = qty if record["side"] == "buy" else -qty
         cost = signed * price
-        if cost > self.book.cash + 1e-9:
-            record["status"] = "rejected"
+        if cost > book["cash"] + 1e-9:
+            # The account can't pay: whatever filled stands, the rest is dropped.
+            record["status"] = "canceled" if record["filled_qty"] else "rejected"
             return
-        holding = self.book.holdings.setdefault(record["symbol"], {"qty": 0, "avg_price": 0.0})
+        holding = book["holdings"].setdefault(record["symbol"], {"qty": 0, "avg_price": 0.0})
         held = holding["qty"]
         after = held + signed
         if held == 0 or (held > 0) == (signed > 0):
@@ -432,8 +664,40 @@ class FakeBroker:
         holding["qty"] = after
         if not after:
             holding["avg_price"] = 0.0
-        self.book.cash = round(self.book.cash - cost, 2)
-        record.update(status="filled", filled_qty=record["qty"], filled_avg_price=price)
+        book["cash"] = round(book["cash"] - cost, 2)
+        filled = record["filled_qty"] + qty
+        paid = (record["filled_avg_price"] or 0.0) * record["filled_qty"] + price * qty
+        record.update(
+            filled_qty=filled,
+            filled_avg_price=round(paid / filled, 4),
+            status="filled" if filled >= record["qty"] else "partially_filled",
+        )
+
+
+def _crosses(
+    side: Side, type: OrderType, limit_price: float | None, other: Mapping[str, Any], symbol: str
+) -> bool:
+    """Whether a new order could trade against ``other``, an order in the same account."""
+    if other["status"] not in OPEN_STATUSES or other["symbol"] != symbol or other["side"] == side:
+        return False
+    if type == "market" or other["limit_price"] is None or limit_price is None:
+        return True
+    if side == "buy":
+        return bool(limit_price >= other["limit_price"])
+    return bool(limit_price <= other["limit_price"])
+
+
+def _event(record: Mapping[str, Any]) -> str:
+    what = f"{record['side']} {record['qty']:g} {record['symbol']}"
+    if record["status"] == "filled":
+        return f"Order {record['id']} filled: {what} at ${record['filled_avg_price']:,.2f}."
+    if record["status"] == "partially_filled":
+        return (
+            f"Order {record['id']} partly filled: {record['filled_qty']:g} of {what} "
+            f"at ${record['filled_avg_price']:,.2f} so far."
+        )
+    done = f", after {record['filled_qty']:g} filled" if record["filled_qty"] else ""
+    return f"Order {record['id']} {record['status']} at the close{done}: {what}."
 
 
 def _order(record: dict[str, Any]) -> Order:
@@ -448,6 +712,7 @@ def _order(record: dict[str, Any]) -> Order:
         filled_qty=float(record["filled_qty"] or 0),
         filled_avg_price=record["filled_avg_price"],
         submitted_at=str(record["submitted_at"]),
+        client_order_id=str(record.get("client_order_id") or ""),
     )
 
 
@@ -553,7 +818,8 @@ class PaperBroker:
                 message = str(response.json().get("message") or response.text)
             except ValueError:
                 message = response.text
-            raise BrokerError(
+            error = WashTrade if "wash trade" in message.lower() else BrokerError
+            raise error(
                 self._redact(
                     f"Alpaca refused {method} {path} ({response.status_code}): {message[:300]}"
                 )
@@ -652,12 +918,43 @@ class PaperBroker:
 
     def orders(self, status: OrderStatus) -> list[Order]:
         rows = self._call(
-            self._trading, "GET", "/v2/orders", params={"status": status, "limit": 50}
+            self._trading, "GET", "/v2/orders", params={"status": status, "limit": PAGE}
         )
         return [_alpaca_order(row) for row in rows or []]
 
+    def history(self, prefix: str, since: str | None = None) -> list[Order]:
+        """Every order whose ``client_order_id`` starts with ``prefix``, oldest first.
+
+        Pages through the account's orders submitted after ``since``, an
+        RFC 3339 time, so a shared account's other orders cost pages, not misses.
+
+        Returns:
+            The orders.
+        """
+        found: list[Order] = []
+        after = since
+        while True:
+            params: dict[str, Any] = {"status": "all", "limit": PAGE, "direction": "asc"}
+            if after:
+                params["after"] = after
+            rows = self._call(self._trading, "GET", "/v2/orders", params=params) or []
+            found += [
+                _alpaca_order(row)
+                for row in rows
+                if str(row.get("client_order_id") or "").startswith(prefix)
+            ]
+            if len(rows) < PAGE:
+                return found
+            after = str(rows[-1]["submitted_at"])
+
     def submit(
-        self, symbol: str, side: Side, qty: int, type: OrderType, limit_price: float | None
+        self,
+        symbol: str,
+        side: Side,
+        qty: int,
+        type: OrderType,
+        limit_price: float | None,
+        client_order_id: str = "",
     ) -> Order:
         body: dict[str, Any] = {
             "symbol": symbol_name(symbol),
@@ -666,6 +963,8 @@ class PaperBroker:
             "type": type,
             "time_in_force": "day",
         }
+        if client_order_id:
+            body["client_order_id"] = client_order_id
         if limit_price is not None:
             body["limit_price"] = f"{limit_price:.2f}"
         return _alpaca_order(self._call(self._trading, "POST", "/v2/orders", body=body))
@@ -693,6 +992,7 @@ def _alpaca_order(row: dict[str, Any]) -> Order:
         filled_qty=float(row.get("filled_qty") or 0),
         filled_avg_price=number("filled_avg_price"),
         submitted_at=str(row.get("submitted_at") or ""),
+        client_order_id=str(row.get("client_order_id") or ""),
     )
 
 
@@ -712,8 +1012,12 @@ __all__ = [
     "PaperBroker",
     "Position",
     "Quote",
+    "SharedBook",
     "SimBook",
+    "StateBook",
+    "WashTrade",
     "check_paper",
+    "ledger_account",
     "parse_credential",
     "symbol_name",
 ]

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator
+from dataclasses import asdict
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,14 +46,26 @@ def workspace(tmp_path: Path) -> Workspace:
 
 
 def _start(
-    workspace: Workspace, task_name: str, *, seed: int = 7, transport: Any = None
+    workspace: Workspace,
+    task_name: str,
+    *,
+    seed: int = 7,
+    transport: Any = None,
+    allocation: float | None = None,
+    state: dict[str, Any] | None = None,
 ) -> Environment:
     task = workspace.load(ResourceRef("task", task_name)).value
-    environment = workspace.load(ResourceRef("environment", "alpaca")).value
-    if transport is not None:
-        for app in environment.apps:
-            app._transport = transport
-    environment.reset(initial_state=task.initial_state, seed=seed, verifiers=list(task.verifiers))
+    # A workspace keeps what it loaded; each Trial needs an Environment of its own.
+    fresh = Workspace(Project.at(workspace.project.root))
+    environment = fresh.load(ResourceRef("environment", "alpaca")).value
+    for app in environment.apps:
+        # Shared simulated accounts live in the test's own folder, never the system's.
+        app.sim_dir = str(workspace.project.root / ".sim")
+        app._transport = transport
+        if allocation is not None:
+            app.allocation_usd = allocation
+    initial = {"alpaca": {**task.initial_state["alpaca"], **(state or {})}}
+    environment.reset(initial_state=initial, seed=seed, verifiers=list(task.verifiers))
     return environment
 
 
@@ -66,8 +79,9 @@ def _do(environment: Environment, action: str, **arguments: Any) -> str:
 # The fake broker.
 
 
-def _fake(seed: int) -> brokers.FakeBroker:
-    return brokers.FakeBroker(brokers.SimBook(cash=100_000.0), seed=seed, start=date(2026, 1, 5))
+def _fake(seed: int, store: Any = None, owner: str | None = None) -> brokers.FakeBroker:
+    book = store or brokers.StateBook(asdict(brokers.SimBook(cash=100_000.0)))
+    return brokers.FakeBroker(book, seed=seed, start=date(2026, 1, 5), owner=owner)
 
 
 def test_the_fake_broker_gives_the_same_market_for_the_same_seed() -> None:
@@ -113,9 +127,9 @@ def test_the_fake_broker_fills_limit_orders_later_and_expires_them_at_the_close(
     near = broker.submit("CRWN", "buy", 10, "limit", round(price * 1.001, 2))
     assert near.status == "filled" and low.status == "open"
     events = broker.advance(390)
-    assert f"Order {low.id} expired at the close." in events
+    assert f"Order {low.id} expired at the close: buy 10 CRWN." in events
     assert broker.account().positions[0].qty == 10
-    assert broker.book.cash == pytest.approx(100_000 - 10 * near.filled_avg_price)
+    assert broker.store.book["cash"] == pytest.approx(100_000 - 10 * near.filled_avg_price)
 
 
 # Guardrails.
@@ -224,18 +238,49 @@ def test_refresh_reads_the_account_into_state_and_the_verifier_measures_it(
     verifier = workspace.load(ResourceRef("verifier", "portfolio")).value
     assert isinstance(verifier, CodeVerifier)
     output = verifier.invoke(episode)
-    expected = round((app.state.equity - 100_000) / 100_000 * 100, 3)
-    assert output.checks["return_pct"] == expected
-    spec = {item.name: item for item in verifier.checks}["portfolio_usd"]
+    assert output.checks == {"traded": True}
+    assert "1 of the Agent's orders filled" in output.evidence
+    specs = {item.name: item for item in verifier.checks}
+    spec = specs["portfolio_usd"]
     assert (spec.over_time, spec.unit, verifier.measure_every.wall_seconds) == (  # type: ignore[union-attr]
         "final",
         "USD",
         60.0,
     )
+    assert specs["traded"].gate and specs["traded"].over_time is None
+
+
+def test_doing_nothing_never_passes_the_traded_gate(workspace: Workspace) -> None:
+    # A do-nothing Agent ranks on its unchanged value, but fails the gate, and so do
+    # orders that never fill.
+    verifier = workspace.load(ResourceRef("verifier", "portfolio")).value
+    assert isinstance(verifier, CodeVerifier)
+    for task in ("make-money-sim", "make-money-shared-sim"):
+        environment = _start(workspace, task)
+        host = environment._host
+        assert host is not None
+        try:
+            _do(
+                environment,
+                "place_order",
+                symbol="ACME",
+                side="buy",
+                qty=1,
+                type="limit",
+                limit_price=1.0,
+            )
+            _do(environment, "wait", minutes=60)
+            app = host.apps["alpaca"]
+            episode = Episode(
+                apps={"alpaca": {"initial": host.initial["alpaca"], "final": host._snapshot(app)}}
+            )
+        finally:
+            environment.close()
+        assert verifier.invoke(episode).checks == {"traded": False}, task
 
 
 def test_the_sim_episode_ends_after_its_market_days(workspace: Workspace) -> None:
-    environment = _start(workspace, "bollinger-rsi-sim")
+    environment = _start(workspace, "bollinger-rsi-shared-sim")
     host = environment._host
     assert host is not None
     try:
@@ -248,6 +293,273 @@ def test_the_sim_episode_ends_after_its_market_days(workspace: Workspace) -> Non
         environment.close()
 
 
+# One account, shared.
+
+
+def _app(environment: Environment) -> Any:
+    host = environment._host
+    assert host is not None
+    return host.apps["alpaca"]
+
+
+def _fills(path: Path, prefix: str) -> list[dict[str, Any]]:
+    book = json.loads(path.read_text(encoding="utf-8"))
+    return [
+        order
+        for order in book["orders"]
+        if order["client_order_id"].startswith(prefix) and order["filled_qty"]
+    ]
+
+
+def test_two_agents_trade_one_stock_in_a_shared_account_and_each_keeps_its_own_value(
+    workspace: Workspace,
+) -> None:
+    first = _start(workspace, "make-money-shared-sim")
+    second = _start(workspace, "bollinger-rsi-shared-sim")
+    try:
+        a, b = _app(first), _app(second)
+        assert a.state.ledger_id != b.state.ledger_id
+        assert (a.state.equity, b.state.equity) == (10_000.0, 10_000.0)
+        assert "It started with $10,000.00" in _do(first, "account")
+        for environment, side, qty in ((first, "buy", 10), (second, "buy", 15), (first, "sell", 4)):
+            placed = _do(environment, "place_order", symbol="ACME", side=side, qty=qty)
+            assert placed.startswith("Placed."), placed
+        _do(first, "wait", minutes=30)
+        _do(second, "wait", minutes=90)
+        path = workspace.project.root / ".sim" / "plural-live-trading" / "arena-shared-sim.json"
+        book = json.loads(path.read_text(encoding="utf-8"))
+        # The broker holds all of it; each ledger holds only what its own orders filled.
+        assert book["holdings"]["ACME"]["qty"] == 21
+        assert {name: item.qty for name, item in a.state.positions.items()} == {"ACME": 6}
+        assert {name: item.qty for name, item in b.state.positions.items()} == {"ACME": 15}
+        for app in (a, b):
+            mine = _fills(path, app.state.ledger_id)
+            spent = sum(
+                (1 if order["side"] == "buy" else -1)
+                * order["filled_qty"]
+                * order["filled_avg_price"]
+                for order in mine
+            )
+            held = app.state.positions["ACME"].qty
+            price = app._broker.price("ACME")
+            assert app.state.cash == pytest.approx(10_000 - spent, abs=0.01)
+            assert app.state.equity == pytest.approx(10_000 - spent + held * price, abs=0.02)
+        # The two Trials are at different times, so they value ACME at different prices.
+        assert a.state.as_of != b.state.as_of
+    finally:
+        first.close()
+        second.close()
+
+
+def test_an_agent_sees_and_cancels_only_its_own_orders(workspace: Workspace) -> None:
+    first = _start(workspace, "make-money-shared-sim")
+    second = _start(workspace, "make-money-shared-sim")
+    try:
+        mine = _do(
+            first, "place_order", symbol="BOLT", side="buy", qty=5, type="limit", limit_price=1.0
+        )
+        theirs = _do(second, "place_order", symbol="CRWN", side="buy", qty=2)
+        their_id = theirs.split()[2].rstrip(":")
+        listed = _do(first, "list_orders", status="all")
+        assert "BOLT" in listed and "CRWN" not in listed and their_id not in listed
+        assert _do(first, "positions") == "You hold no positions."
+        assert _do(second, "list_orders") == "No open orders."
+        refused = _do(second, "cancel_order", order_id=mine.split()[2].rstrip(":"))
+        assert refused.startswith("Refused: you have no open order")
+        assert "BOLT" in _do(first, "list_orders")
+        assert _do(first, "cancel_order", order_id=mine.split()[2].rstrip(":")).startswith(
+            "Canceled."
+        )
+    finally:
+        first.close()
+        second.close()
+
+
+def test_a_shared_ledger_spends_only_its_own_cash_and_never_shorts(
+    workspace: Workspace,
+) -> None:
+    other = _start(workspace, "make-money-shared-sim")
+    # Even a Task that allows short selling can't, in a shared account.
+    environment = _start(workspace, "make-money-shared-sim", state={"allow_short": True})
+    try:
+        assert _do(other, "place_order", symbol="DYNA", side="buy", qty=20).startswith("Placed.")
+        # The account holds DYNA and has about $1,000,000 in cash; this ledger has neither.
+        refusal = _do(environment, "place_order", symbol="DYNA", side="sell", qty=1)
+        assert refusal.startswith("Refused: no short selling. You hold 0 DYNA")
+        refusal = _do(environment, "place_order", symbol="INDX", side="buy", qty=27)
+        assert refusal.startswith("Refused: no margin") and "$10,000.00 in cash" in refusal
+        assert _app(environment).state.allow_short is False
+        assert _app(environment).state.fills == 0
+    finally:
+        other.close()
+        environment.close()
+
+
+def test_a_wash_trade_is_refused_with_a_plain_observation(workspace: Workspace) -> None:
+    seller = _start(workspace, "make-money-shared-sim")
+    buyer = _start(workspace, "make-money-shared-sim")
+    try:
+        _do(seller, "place_order", symbol="ACME", side="buy", qty=10)
+        price = _app(seller)._broker.price("ACME")
+        resting = round(price * 1.05, 2)
+        assert _do(
+            seller,
+            "place_order",
+            symbol="ACME",
+            side="sell",
+            qty=10,
+            type="limit",
+            limit_price=resting,
+        ).startswith("Placed.")
+        refusal = _do(buyer, "place_order", symbol="ACME", side="buy", qty=5)
+        assert refusal.startswith("Refused by the broker: potential wash trade.")
+        assert "open sell order for ACME" in refusal and "another Agent's" in refusal
+        crossing = _do(
+            buyer,
+            "place_order",
+            symbol="ACME",
+            side="buy",
+            qty=5,
+            type="limit",
+            limit_price=resting,
+        )
+        assert "potential wash trade" in crossing
+        # A limit that can't reach the other order goes through.
+        assert _do(
+            buyer,
+            "place_order",
+            symbol="ACME",
+            side="buy",
+            qty=5,
+            type="limit",
+            limit_price=round(price * 0.95, 2),
+        ).startswith("Placed.")
+        assert _app(buyer).state.positions == {} and _app(buyer).state.equity == 10_000.0
+    finally:
+        seller.close()
+        buyer.close()
+
+
+def test_a_large_limit_order_fills_in_parts_and_a_cancel_keeps_what_filled(
+    workspace: Workspace,
+) -> None:
+    other = _start(workspace, "make-money-shared-sim")
+    environment = _start(workspace, "make-money-shared-sim", allocation=200_000)
+    try:
+        app = _app(environment)
+        broker = app._broker
+        price = broker.price("BOLT")
+        limit = round(price * 1.02, 2)
+        placed = _do(
+            environment,
+            "place_order",
+            symbol="BOLT",
+            side="buy",
+            qty=1_000,
+            type="limit",
+            limit_price=limit,
+        )
+        assert "partially filled" in placed, placed
+        first = app.state.positions["BOLT"].qty
+        assert 0 < first < 1_000
+        # The rest stays set aside: the ledger can't spend it on another buy.
+        free = app.state.cash - (1_000 - first) * limit
+        refusal = _do(
+            environment,
+            "place_order",
+            symbol="ACME",
+            side="buy",
+            qty=int(free // broker.price("ACME")) + 2,
+        )
+        assert refusal.startswith("Refused: no margin"), refusal
+        events = _do(environment, "wait", minutes=1)
+        assert "partly filled" in events or "filled:" in events
+        order_id = placed.split()[2].rstrip(":")
+        filled = app.state.positions["BOLT"].qty
+        if filled < 1_000:
+            assert _do(environment, "cancel_order", order_id=order_id).startswith("Canceled.")
+        (order,) = (row for row in app._broker.history(app.state.ledger_id) if row.id == order_id)
+        assert order.filled_qty == filled == app.state.positions["BOLT"].qty
+        assert app.state.cash == pytest.approx(
+            200_000 - order.filled_qty * order.filled_avg_price, abs=0.01
+        )
+        # Nothing the other ledger did, and nothing still unfilled, counts.
+        assert _app(other).state.equity == 10_000.0
+        assert _app(other).state.positions == {}
+    finally:
+        other.close()
+        environment.close()
+
+
+def test_a_ledger_counts_partial_and_canceled_fills_and_only_its_own() -> None:
+    orders = [
+        brokers.Order("1", "ACME", "buy", 100, "limit", 10.0, "canceled", 40, 10.0, "t1", "pl-a-1"),
+        brokers.Order(
+            "2", "ACME", "sell", 30, "limit", 12.0, "partially_filled", 10, 12.0, "t2", "pl-a-2"
+        ),
+        brokers.Order("3", "BOLT", "buy", 5, "market", None, "rejected", 0, None, "t3", "pl-a-3"),
+    ]
+    ledger = brokers.ledger_account(orders, allocation=1_000.0, prices={"ACME": 11.0}, as_of="now")
+    # 40 bought at $10, 10 sold at $12: 30 left, at an average cost of $10.
+    assert ledger.cash == 1_000 - 400 + 120
+    (position,) = ledger.positions
+    assert (position.qty, position.avg_entry_price, position.market_value) == (30, 10.0, 330.0)
+    assert ledger.equity == 720 + 330
+    with pytest.raises(brokers.BrokerError, match="No price for ACME"):
+        brokers.ledger_account(orders, allocation=1_000.0, prices={}, as_of="now")
+
+
+_WORKER = """
+import sys
+from datetime import date
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import alpaca_broker as brokers
+book = brokers.SharedBook(Path(sys.argv[2]), cash=1_000_000.0)
+owner = sys.argv[3]
+broker = brokers.FakeBroker(book, seed=1, start=date(2026, 1, 5), owner=owner)
+for index in range(40):
+    broker.submit("INDX", "buy", 1, "market", None, f"{owner}-{index}")
+"""
+
+
+def test_a_shared_simulated_account_takes_every_order_from_several_processes(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "accounts" / "one.json"
+    folder = str(EXAMPLE / "environments" / "alpaca")
+    workers = [
+        subprocess.Popen([sys.executable, "-c", _WORKER, folder, str(path), f"pl-{name}"])
+        for name in ("a", "b", "c")
+    ]
+    assert [worker.wait(timeout=120) for worker in workers] == [0, 0, 0]
+    book = json.loads(path.read_text(encoding="utf-8"))
+    # No order was lost to a race: each process's 40 are there, and the books agree.
+    assert book["next_id"] == 121 and len(book["orders"]) == 120
+    assert book["holdings"]["INDX"]["qty"] == 120
+    for name in ("a", "b", "c"):
+        broker = brokers.FakeBroker(
+            brokers.SharedBook(path, cash=0.0), seed=1, start=date(2026, 1, 5)
+        )
+        mine = broker.history(f"pl-{name}")
+        assert len(mine) == 40 and all(order.status == "filled" for order in mine)
+    spent = sum(order["filled_avg_price"] for order in book["orders"])
+    assert book["cash"] == pytest.approx(1_000_000 - spent, abs=0.01)
+
+
+def test_a_finished_trial_leaves_no_open_orders_in_a_shared_account(
+    workspace: Workspace,
+) -> None:
+    environment = _start(workspace, "make-money-shared-sim")
+    _do(environment, "place_order", symbol="CRWN", side="buy", qty=1, type="limit", limit_price=1.0)
+    ledger = _app(environment).state.ledger_id
+    environment.close()
+    path = workspace.project.root / ".sim" / "plural-live-trading" / "arena-shared-sim.json"
+    book = json.loads(path.read_text(encoding="utf-8"))
+    (order,) = (row for row in book["orders"] if row["client_order_id"].startswith(ledger))
+    assert order["status"] == "expired"
+
+
 # The paper broker, against a stand-in for Alpaca's paper API.
 
 
@@ -257,6 +569,7 @@ class FakeAlpaca:
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.orders: list[dict[str, Any]] = []
+        self.refuse_as_wash_trade = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -277,8 +590,22 @@ class FakeAlpaca:
                 ],
             )
         if path == "/v2/orders" and request.method == "GET":
-            return httpx.Response(200, json=self.orders)
+            params = request.url.params
+            rows = sorted(self.orders, key=lambda row: str(row.get("submitted_at", "")))
+            if params.get("after"):
+                rows = [row for row in rows if str(row.get("submitted_at")) > params["after"]]
+            if params.get("direction") != "asc":
+                rows.reverse()
+            return httpx.Response(200, json=rows[: int(params.get("limit", 50))])
         if path == "/v2/orders" and request.method == "POST":
+            if self.refuse_as_wash_trade:
+                return httpx.Response(
+                    403,
+                    json={
+                        "code": 40310000,
+                        "message": "potential wash trade detected. use complex orders",
+                    },
+                )
             body = json.loads(request.content)
             order = {**body, "id": "a1b2", "status": "accepted", "filled_qty": "0"}
             self.orders.append(order)
@@ -313,18 +640,19 @@ def test_the_paper_broker_sends_the_key_in_headers_to_the_paper_endpoint_only(
         )
     finally:
         environment.close()
-    assert alpaca.orders == [
-        {
-            "symbol": "AAPL",
-            "qty": "10",
-            "side": "buy",
-            "type": "market",
-            "time_in_force": "day",
-            "id": "a1b2",
-            "status": "accepted",
-            "filled_qty": "0",
-        }
-    ]
+    (sent,) = alpaca.orders
+    tag = sent.pop("client_order_id")
+    assert tag.startswith(f"{state.ledger_id}-") and state.ledger_id.startswith("pl-")
+    assert sent == {
+        "symbol": "AAPL",
+        "qty": "10",
+        "side": "buy",
+        "type": "market",
+        "time_in_force": "day",
+        "id": "a1b2",
+        "status": "accepted",
+        "filled_qty": "0",
+    }
     hosts = {request.url.host for request in alpaca.requests}
     assert hosts == {"paper-api.alpaca.markets", "data.alpaca.markets"}
     for request in alpaca.requests:
@@ -405,6 +733,90 @@ def test_a_paper_account_is_never_restored(workspace: Workspace, alpaca: FakeAlp
         environment.close()
 
 
+def _alpaca_order(
+    tag: str, symbol: str, side: str, qty: int, filled: int, price: float, status: str, at: str
+) -> dict[str, Any]:
+    return {
+        "id": f"id-{tag}",
+        "client_order_id": tag,
+        "symbol": symbol,
+        "side": side,
+        "qty": str(qty),
+        "type": "limit",
+        "limit_price": str(price),
+        "status": status,
+        "filled_qty": str(filled),
+        "filled_avg_price": str(price) if filled else None,
+        "submitted_at": at,
+    }
+
+
+def test_a_shared_paper_ledger_is_valued_from_its_own_fills_only(
+    workspace: Workspace, alpaca: FakeAlpaca, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    environment = _start(workspace, "make-money-shared", transport=httpx.MockTransport(alpaca))
+    try:
+        app = _app(environment)
+        ledger = app.state.ledger_id
+        # The account's $25,000 and its 10 SPY belong to the whole account, not this ledger.
+        assert (app.state.equity, app.state.cash, app.state.positions) == (10_000.0, 10_000.0, {})
+        after = app.state.opened_at
+        alpaca.orders = [
+            _alpaca_order(f"{ledger}-1", "SPY", "buy", 4, 4, 480.0, "filled", f"{after}.1"),
+            _alpaca_order("pl-someoneelse-1", "SPY", "buy", 6, 6, 470.0, "filled", f"{after}.2"),
+            _alpaca_order(f"{ledger}-2", "AAPL", "buy", 10, 2, 99.0, "canceled", f"{after}.3"),
+            _alpaca_order(f"{ledger}-3", "SPY", "sell", 2, 0, 600.0, "new", f"{after}.4"),
+            _alpaca_order(f"{ledger}-0", "SPY", "buy", 9, 9, 1.0, "filled", "2000-01-01T00:00:00Z"),
+        ]
+        # Small pages, so the ledger has to read every one of them.
+        monkeypatch.setattr(brokers, "PAGE", 2)
+        _do(environment, "account")
+        # SPY at the account's $500 a share, AAPL (not held by the account) at its quote.
+        assert {name: item.qty for name, item in app.state.positions.items()} == {
+            "SPY": 4,
+            "AAPL": 2,
+        }
+        assert app.state.cash == 10_000 - 4 * 480 - 2 * 99
+        assert app.state.equity == pytest.approx(app.state.cash + 4 * 500 + 2 * 100.0)
+        assert app.state.fills == 2
+        listed = _do(environment, "list_orders", status="all")
+        assert "id-pl-someoneelse-1" not in listed and listed.count("Order ") == 3
+        assert _do(environment, "list_orders").startswith(f"Order id-{ledger}-3:")
+        refusal = _do(environment, "place_order", symbol="SPY", side="sell", qty=3)
+        assert refusal.startswith("Refused: no short selling. You hold 4 SPY, 2 of them")
+    finally:
+        environment.close()
+
+
+def test_the_own_arena_is_still_valued_by_the_accounts_equity(
+    workspace: Workspace, alpaca: FakeAlpaca
+) -> None:
+    alpaca.orders = [
+        _alpaca_order("pl-someoneelse-1", "SPY", "buy", 6, 6, 470.0, "filled", "2099-01-01"),
+    ]
+    environment = _start(workspace, "make-money", transport=httpx.MockTransport(alpaca))
+    try:
+        state = _app(environment).state
+        assert (state.equity, state.cash, state.allocation) == (25_000.0, 20_000.0, 0.0)
+        assert state.fills == 0
+    finally:
+        environment.close()
+
+
+def test_alpacas_wash_trade_refusal_is_a_plain_observation(
+    workspace: Workspace, alpaca: FakeAlpaca
+) -> None:
+    alpaca.refuse_as_wash_trade = True
+    for task, whose in (("make-money-shared", "another Agent's"), ("make-money", "Cancel it")):
+        environment = _start(workspace, task, transport=httpx.MockTransport(alpaca))
+        try:
+            refusal = _do(environment, "place_order", symbol="SPY", side="buy", qty=1)
+        finally:
+            environment.close()
+        assert refusal.startswith("Refused by the broker: potential wash trade."), refusal
+        assert "open sell order for SPY" in refusal and whose in refusal
+
+
 # The project.
 
 
@@ -417,17 +829,29 @@ def test_the_project_validates_and_the_arenas_are_live(workspace: Workspace) -> 
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    for name, task in (("arena", "make-money"), ("arena-bands", "bollinger-rsi")):
+    arenas = {
+        "arena": ["make-money"],
+        "arena-shared": ["make-money-shared", "bollinger-rsi-shared"],
+    }
+    for name, tasks in arenas.items():
         benchmark = workspace.load(ResourceRef("benchmark", name)).value
         live = benchmark.live
         assert live is not None and benchmark.primary_metric == "portfolio_usd"
-        assert [item.name for item in benchmark.tasks] == [task]
+        assert [item.name for item in benchmark.tasks] == tasks
         assert live.roster == ("claude-native", "gpt-native")
         assert live.schedule is not None and live.schedule.hours == "09:30-16:00"
         assert live.schedule.days == ("mon", "tue", "wed", "thu", "fri")
         assert live.segment == "day" and live.public_delay_minutes == 15
         assert live.budgets.daily_usd_per_agent == 5
-    assert workspace.load(ResourceRef("benchmark", "arena-sim")).value.live is None
+    offline = {"arena-sim": "own", "arena-shared-sim": "shared"}
+    for name, account in offline.items():
+        benchmark = workspace.load(ResourceRef("benchmark", name)).value
+        assert benchmark.live is None
+        for task in benchmark.tasks:
+            alpaca = task.initial_state["alpaca"]
+            assert (alpaca["broker"], alpaca.get("account", "own")) == ("fake", account)
+    environment = workspace.load(ResourceRef("environment", "alpaca")).value
+    assert environment.apps[0].allocation_usd == 10_000
 
 
 def test_no_project_file_holds_a_credential_value() -> None:
@@ -453,15 +877,23 @@ SCRIPT: list[tuple[str, dict[str, Any]]] = [
 ]
 
 
+SHARED_SCRIPT: list[tuple[str, dict[str, Any]]] = [
+    ("account", {}),
+    ("place_order", {"symbol": "INDX", "side": "buy", "qty": 5}),
+    *[("wait", {"minutes": 390})] * 5,
+]
+
+
 class _Trader(BaseHTTPRequestHandler):
     """An OpenAI-compatible model that plays SCRIPT, one action per reply."""
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         played = sum(message["role"] == "tool" for message in body["messages"])
+        script = SHARED_SCRIPT if "shared" in str(body.get("model")) else SCRIPT
         message: dict[str, Any] = {"role": "assistant", "content": "Done for the week."}
-        if played < len(SCRIPT):
-            name, arguments = SCRIPT[played]
+        if played < len(script):
+            name, arguments = script[played]
             message = {
                 "role": "assistant",
                 "content": "",
@@ -533,9 +965,88 @@ def test_an_offline_job_trades_the_simulated_market_end_to_end(
     state = json.loads((artifacts / "state.json").read_text(encoding="utf-8"))
     assert set(state["positions"]) == {"INDX"} and state["positions"]["INDX"]["qty"] == 50
     # The episode ended at the fifth day's close.
-    assert state["book"]["minute"] == 5 * 390 - 1 and state["as_of"] == "2026-01-09 15:59 ET"
+    assert state["minute"] == 5 * 390 - 1 and state["as_of"] == "2026-01-09 15:59 ET"
     assert [order["symbol"] for order in state["book"]["orders"]] == ["INDX"]
     steps = (artifacts / "episode.jsonl").read_text(encoding="utf-8")
     assert "Refused: no short selling" in steps
     assert trial["metrics"]["portfolio_usd"] == 100_000.0
-    assert trial["metrics"]["return_pct"] == round((state["equity"] - 100_000) / 1_000, 3)
+    (recorded,) = json.loads(
+        next((root / ".plural" / "jobs").glob("*/result.json")).read_text(encoding="utf-8")
+    )["trials"]
+    assert recorded["gates"] == {"traded": True} and recorded["passed"] is True
+
+
+@pytest.mark.slow
+def test_an_offline_job_shares_one_simulated_account_across_trials(
+    workspace: Workspace, trader_model: str, tmp_path: Path
+) -> None:
+    root = workspace.project.root
+    accounts = tmp_path / "accounts"
+    manifest = root / "environments" / "alpaca" / "environment.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(
+        text.replace("allocation_usd: 10000", f"allocation_usd: 10000\n      sim_dir: {accounts}"),
+        encoding="utf-8",
+    )
+    for name in ("shared-one", "shared-two"):
+        (root / "agents" / name).mkdir()
+        (root / "agents" / name / "agent.yaml").write_text(
+            f"name: {name}\nversion: 1.0.0\nmodel: test/{name}\ninstructions: Trade.\n"
+            f"endpoint: {trader_model}\nendpoint_key: TRADER_MODEL_KEY\n",
+            encoding="utf-8",
+        )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PLURAL_", "OPENAI_", "ANTHROPIC_", "ALPACA_"))
+    }
+    env.update(PLURAL_CONFIG_HOME=str(tmp_path / "config"), TRADER_MODEL_KEY="unused")
+    # One Job per Agent, at the same time: two processes, four Trials, one account. Each
+    # Job runs from its own copy of the project, as two operators' machines would.
+    other = tmp_path / "other" / "live-trading"
+    shutil.copytree(root, other)
+    roots = {"shared-one": root, "shared-two": other}
+    jobs = [
+        subprocess.Popen(
+            [str(CLI), "run", "-b", "arena-shared-sim", "-a", name, "-n", "2", "--yes", "--json"],
+            cwd=folder,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        for name, folder in roots.items()
+    ]
+    for job in jobs:
+        out, err = job.communicate(timeout=600)
+        assert job.returncode == 0, out + err
+        assert json.loads(out)["status"] == "succeeded"
+    trials = [
+        trial
+        for folder in roots.values()
+        for path in (folder / ".plural" / "jobs").glob("*/result.json")
+        for trial in json.loads(path.read_text(encoding="utf-8"))["trials"]
+    ]
+    # Two Agents on two Tasks: four ledgers in one account, each holding only its own 5 INDX.
+    assert len(trials) == 4
+    book = json.loads(
+        (accounts / "plural-live-trading" / "arena-shared-sim.json").read_text(encoding="utf-8")
+    )
+    assert book["holdings"]["INDX"]["qty"] == 20
+    ledgers = set()
+    for state_file in [
+        path
+        for folder in roots.values()
+        for path in (folder / ".plural" / "jobs").glob(
+            "*/trials/*/executions/0/artifacts/state.json"
+        )
+    ]:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        assert state["account"] == "shared" and state["fills"] == 1
+        assert {name: item["qty"] for name, item in state["positions"].items()} == {"INDX": 5}
+        assert state["cash"] < 10_000 < state["cash"] + 5 * 450
+        ledgers.add(state["ledger_id"])
+    assert len(ledgers) == 4
+    for trial in trials:
+        assert trial["gates"] == {"traded": True}
+        assert trial["metrics"]["portfolio_usd"] == 10_000.0

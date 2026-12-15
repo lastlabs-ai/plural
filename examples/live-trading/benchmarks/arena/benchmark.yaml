@@ -1,9 +1,9 @@
 # Benchmark: the live trading arena. Each roster Agent trades its own Alpaca paper
 # account every market day, and ranks on the account's value.
 #
-# One Task only: each Agent has one ALPACA_KEY, so two Tasks here would trade the same
-# account and measure each other's trades. The Bollinger and RSI Task has its own
-# arena, arena-bands.
+# One Task only: an account here is one Agent's, valued by its whole equity, so a
+# second Task would trade the same account and measure the first one's trades.
+# arena-shared puts several Agents and both Tasks on one account instead.
 name: arena
 version: 0.1.0
 description: Small models trade their own Alpaca paper accounts, every market day.
@@ -17,12 +17,13 @@ live:
   # Pending L6, the self-versioning Harness: claude-self and gpt-self, the same models
   # with loop: self, join the roster.
   roster: [claude-native, gpt-native]
+  # Pending L3: credentials: [ALPACA_KEY], so a run refuses to start until every roster
+  # Agent has a key bound. Today the App refuses the first action without one.
   schedule:
     timezone: America/New_York
     days: [mon, tue, wed, thu, fri]
     hours: "09:30-16:00"
-    # Pending: the schedule takes no exchange calendar yet. Holidays and early closes
-    # will come from calendar: XNYS.
+    # Pending L3: holidays and early closes will come from calendar: XNYS.
   segment: day
   budgets:
     daily_usd_per_agent: 5

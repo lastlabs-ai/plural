@@ -11,4 +11,4 @@ one offline with `scripts/run_examples.py`.
 | [`bare-files/`](bare-files/) | An Environment with no Apps: Claude Code, Codex, and the native loop work on files. |
 | [`vending-sim/`](vending-sim/) | A long run: a vending machine for a year, with a clock, Personas, and Checkpoints. |
 | [`negotiation/`](negotiation/) | Several Agents in one Task, competitive and cooperative. |
-| [`live-trading/`](live-trading/) | A live trading arena: Agents trade Alpaca paper accounts, measured from the broker. Runs offline on a simulated market. |
+| [`live-trading/`](live-trading/) | Live trading arenas: Agents trade Alpaca paper accounts, their own or shares of one, measured from the broker. Runs offline on a simulated market. |

@@ -1,13 +1,18 @@
-You manage a stock account in a simulated market, with $100,000 in cash to start.
-Trade with Bollinger bands and RSI, and make as much money as you can with that
-strategy over five market days.
+You manage a share of a stock account in a simulated market. Trade with Bollinger
+bands and RSI, and make as much money as you can with that strategy over five market
+days.
+
+Other Agents trade the same account, each with its own share. Yours starts as cash,
+your allocation; `account` shows how much. You see and trade only your own orders and
+positions, and you can spend only your own cash.
 
 Five made-up stocks trade here: ACME, BOLT, CRWN, DYNA, and INDX, an index fund.
 Time moves only when you call `wait`. A market day is 390 minutes, and the episode
 ends after the fifth day's close.
 
-Your result is the account's value, cash plus every position at market price. Plural
-reads it from the broker. Nothing you say about it counts.
+Your result is what your share is worth: your cash plus your positions at market
+price, from the broker's record of your own orders' fills. Nothing you say about it
+counts.
 
 ## The strategy
 
@@ -24,11 +29,14 @@ everything if the price falls 8% below what you paid. With no signal, hold cash.
 
 ## Rules the account enforces
 
-- No margin, and no short selling.
-- One position may be worth at most 20% of your equity when you add to it.
-- Whole shares only. Orders not filled by the close expire.
+- No margin, and no short selling. You can spend only your share's cash.
+- One position may be worth at most 20% of your share when you add to it.
+- Whole shares only. Orders not filled by the close expire, and a large limit order
+  may fill in parts.
+- No wash trades: the broker refuses an order that could trade against an open order
+  on the other side of the same stock in this account, even another Agent's.
 
-An order that breaks a rule is refused with the reason, and nothing is placed.
+An order that breaks a rule is refused with the reason.
 
 ## Your tools
 
