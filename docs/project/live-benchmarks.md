@@ -210,7 +210,7 @@ the segment ends.
 ### The journal
 
 At the end of each segment, the seed asks the model for a short journal entry and saves
-it as `/memory/journal/<time>.md`, named for when the segment started on the run's
+it as `/memory/journal/<time>.md`. The name is when the segment started on the run's
 clock, so a simulated market's entries carry its dates. It takes at most `reflection_turns` model calls of at
 most `reflection_max_tokens` tokens each, and they count against the budget. The seed
 keeps `reflection_seconds` of the segment for it. When the budget is used up, or the
