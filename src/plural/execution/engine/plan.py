@@ -526,6 +526,8 @@ def _environment_payload(
         )
     if binding is not None and binding.agent.volume and self.volume is not None:
         payload["memory"] = str(self.volume.root)
+        current = self.volume.current
+        payload["volume_version"] = current.version if current is not None else None
     if self.resume_from is not None:
         payload["limits"] = _carried_limits(payload.get("limits") or {}, self.resume_from.record)
     if self.budget_usd is not None:

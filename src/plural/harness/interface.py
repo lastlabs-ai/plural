@@ -29,6 +29,7 @@ from plural.usage import normalize_usage, price_own_hardware
 
 if TYPE_CHECKING:
     from plural.harness.protocol import HarnessResume
+    from plural.harness.segments import SegmentEnding
 
 
 class HarnessTask(FrozenModel):
@@ -386,6 +387,20 @@ class HarnessEnvironment:
                 info={"step": number},
             )
         return number
+
+    def segment_ending(self) -> SegmentEnding | None:
+        """Whether a live run's runner has asked this Harness to end its segment.
+
+        Check it between turns. When it returns a request, stop acting, save what
+        you learned within ``grace_seconds``, and return; the runner stops the
+        Harness after that. Outside a live run it is always ``None``.
+
+        Returns:
+            The request, or ``None``.
+        """
+        from plural.harness.segments import segment_ending
+
+        return segment_ending()
 
     @property
     def seated(self) -> bool:

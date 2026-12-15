@@ -955,6 +955,44 @@ EventEmitter = Callable[[str, dict[str, Any], str], None]
 """Emits one live event: ``(kind, payload, ingest_key)``."""
 
 
+HARNESS_FOLDER = "harness"
+"""Where an Agent with ``harness: self`` keeps its own loop, in its Volume."""
+SEED_REFERENCE = "harness/seed_reference.py"
+"""Plural's copy of the seed loop, rewritten each segment; never a change of the Agent's own."""
+
+
+def harness_path(path: str) -> bool:
+    """Whether a Volume path is part of the Agent's own loop.
+
+    Returns:
+        True under ``harness/``, except Plural's ``seed_reference.py``.
+    """
+    return path.startswith(HARNESS_FOLDER + "/") and path != SEED_REFERENCE
+
+
+def harness_fingerprint(root: Path) -> str:
+    """A cheap fingerprint of ``root/harness/``: each file's path, size, and change time.
+
+    Links and Plural's ``seed_reference.py`` are left out, so only the Agent's own
+    changes alter it.
+
+    Returns:
+        A hex digest; the same for a missing folder and an empty one.
+    """
+    folder = root / HARNESS_FOLDER
+    seen: list[tuple[str, int, int]] = []
+    for current, folders, files in os.walk(folder):
+        folders[:] = sorted(name for name in folders if name != "__pycache__")
+        for name in files:
+            path = Path(current) / name
+            relative = path.relative_to(root).as_posix()
+            with suppress(OSError):
+                status = path.lstat()
+                if stat.S_ISREG(status.st_mode) and harness_path(relative):
+                    seen.append((relative, status.st_size, status.st_mtime_ns))
+    return hashlib.sha256(json.dumps(sorted(seen)).encode()).hexdigest()
+
+
 def version_event(
     save: VolumeSave, *, agent_id: str, source: VolumeSource, at: str | None = None
 ) -> tuple[dict[str, Any], str] | None:
@@ -979,7 +1017,7 @@ def version_event(
         "version": save.version.version,
         "parent": save.parent,
         "source": source,
-        "harness_changed": any(path.startswith("harness/") for path in touched),
+        "harness_changed": any(harness_path(path) for path in touched),
         "diff_summary": diff,
         "at": at or _now(),
     }
@@ -1018,6 +1056,8 @@ __all__ = [
     "MAX_FILE_BYTES",
     "MEMORY_MOUNT",
     "VOLUME_PROVIDER",
+    "HARNESS_FOLDER",
+    "SEED_REFERENCE",
     "EventEmitter",
     "HostedVolumeStore",
     "LocalVolumeStore",
@@ -1030,6 +1070,8 @@ __all__ = [
     "check_path",
     "diff_manifests",
     "emit_version",
+    "harness_fingerprint",
+    "harness_path",
     "manifest_version",
     "version_event",
 ]

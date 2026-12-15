@@ -1456,6 +1456,12 @@ class TrialResult(FrozenModel):
     volume_out: VolumeVersion | None = None
     """The Volume version current when the execution ended: the one it saved, or the one
     it started from when nothing changed. ``None`` without a Volume."""
+    harness_source: str | None = Field(
+        default=None, pattern=r"^(seed|volume@[0-9a-f]{64})$", max_length=80
+    )
+    """For an Agent with ``harness: self``, the loop that ran last: ``seed``, or
+    ``volume@<version>`` for the Agent's own loop from that Volume version. The loop
+    reports it. ``None`` for every other Harness."""
 
     @model_validator(mode="after")
     def _shape(self) -> TrialResult:

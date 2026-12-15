@@ -366,7 +366,9 @@ class Agent(FrozenModel):
             return self
         if self.endpoint is not None or self.endpoint_key is not None:
             self._validate_endpoint_agent()
-            if self.harness is not None:
+            if self.harness == "self":
+                self._check_self_endpoint_harness()
+            elif self.harness is not None:
                 self._check_custom_harness()
             else:
                 self._check_native_harness()
@@ -396,12 +398,18 @@ class Agent(FrozenModel):
         root_path = root if isinstance(root, Path) else Path.cwd()
         if isinstance(self.harness, str):
             from plural.harness.builtins import (
+                SELF_LOOP,
                 get_builtin,
                 model_supported,
                 normalize_kwargs,
             )
 
             spec = get_builtin(self.harness)
+            if self.harness == SELF_LOOP and not self.volume:
+                raise ValueError(
+                    f"Cannot create Agent {self.name!r}.\n"
+                    "harness: self keeps the Agent's own loop in its Volume. Add volume: true."
+                )
             self._check_context(spec.context_strategies, self.harness)
             if not model_supported(self.model, spec.supported_models):
                 allowed = ", ".join(spec.supported_models)
@@ -504,11 +512,12 @@ class Agent(FrozenModel):
                 "endpoint must be the http(s) base URL of an OpenAI-compatible API, "
                 "such as https://agent.example.com/v1."
             )
-        if isinstance(self.harness, str):
+        if isinstance(self.harness, str) and self.harness != "self":
             raise ValueError(
                 f"Cannot create Agent {name!r}.\n"
                 f"Built-in Harness {self.harness!r} calls models through the Plural gateway, "
-                "so it cannot use an endpoint. Use Plural's native Harness or a custom one."
+                "so it cannot use an endpoint. Use Plural's native Harness, harness: self, "
+                "or a custom one."
             )
         unsupported = [
             label
@@ -532,6 +541,18 @@ class Agent(FrozenModel):
         semantic_version(self.version)
         if not self.name:
             object.__setattr__(self, "name", self.model.rsplit("/", 1)[-1])
+
+    def _check_self_endpoint_harness(self) -> None:
+        from plural.harness.builtins import SELF_LOOP, normalize_kwargs
+
+        if not self.volume:
+            raise ValueError(
+                f"Cannot create Agent {self.name or self.model!r}.\n"
+                "harness: self keeps the Agent's own loop in its Volume. Add volume: true."
+            )
+        options, context = without_context(self.harness_config)
+        normalized = normalize_kwargs(SELF_LOOP, options, root=Path.cwd())
+        object.__setattr__(self, "harness_config", with_context(normalized, context))
 
     @classmethod
     def from_catalog(cls, catalog: ModelCatalog, **fields: Any) -> Agent:

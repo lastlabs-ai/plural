@@ -51,8 +51,12 @@ _ACTION_PROFILES = {"actions", "native.actions.v1"}
 # An Environment with no Apps: the loop brings its own tools for the workspace.
 _WORKSPACE_PROFILES = {"workspace", "native.workspace.v1"}
 
-# Budgets cut an episode short without the Environment declaring completion.
-_BUDGET_STOPS = {"max_turns", "max_seconds", "max_cost"}
+# Budgets cut an episode short without the Environment declaring completion, and so
+# does a live run's runner when it ends the segment.
+_BUDGET_STOPS = {"max_turns", "max_seconds", "max_cost", "segment_ended"}
+
+# Keep in sync with plural.harness.segments.SEGMENT_END_VARIABLE.
+SEGMENT_END_VARIABLE = "PLURAL_SEGMENT_END_FILE"
 
 # Keep in sync with plural.apps.daemon.SEAT_TOKEN.
 SEAT_TOKEN = "PLURAL_SEAT_TOKEN"
@@ -571,6 +575,9 @@ def _run(
         if max_turns is not None and turn > max_turns:
             stop_reason = "max_turns"
             break
+        if _segment_end_requested():
+            stop_reason = "segment_ended"
+            break
         if environment.get("turn_command"):
             seat = _await_turn(environment, deadline)
             if seat is None:
@@ -760,6 +767,18 @@ def _run(
         episode,
         trace_id,
     )
+
+
+def _segment_end_requested() -> bool:
+    """Whether a live run's runner has asked the loop to end its segment."""
+    named = os.environ.get(SEGMENT_END_VARIABLE)
+    if not named:
+        return False
+    try:
+        document = json.loads(Path(named).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(document, dict) and bool(str(document.get("reason") or "").strip())
 
 
 def _record_outcome(
