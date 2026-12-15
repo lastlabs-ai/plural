@@ -213,7 +213,7 @@ def test_the_offline_control_applies_owner_actions_and_daily_budgets() -> None:
     values = asyncio.run(control.credentials("alpha"))
     assert values["BROKER_KEY"].value == "new-value-456"
     day = start.date()
-    assert control.environ("beta", day) == {
+    assert asyncio.run(control.environ("beta", day)) == {
         "PLURAL_BUDGET_LIMIT_USD": "5",
         "PLURAL_BUDGET_SPENT_USD": "0.000000",
     }

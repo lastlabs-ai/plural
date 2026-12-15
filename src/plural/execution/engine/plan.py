@@ -240,7 +240,9 @@ class LiveSegment:
     """The wall time the segment starts at, in seconds since the epoch; the real time if None."""
     measure_every_seconds: float | None = None
     """One wall period for every measurement, such as 1800 while paused for credits."""
-    message: str = "This trading session is over. Stop now; you will continue next session."
+    message: str = "This session is over. Stop now; you will continue next session."
+    reason: str = "market_closed"
+    """Why it ends, as a live status reason; the runner sets it before an early end."""
     grace_seconds: float = LIVE_STOP_GRACE_SECONDS
     end: asyncio.Event = field(default_factory=asyncio.Event)
     ended: bool = False

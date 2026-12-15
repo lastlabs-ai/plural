@@ -251,6 +251,49 @@ def read_recording(root: Path) -> tuple[str, dict[str, tuple[str, str]]]:
     return str(value["hosted_job_id"]), agents
 
 
+LIVE_START = "start.sh"
+"""In a live run's bundle: the script each of its sandboxes runs, once unpacked in ``REMOTE``."""
+_LIVE_START = (
+    'project="$HOME/{folder}"; '
+    + _SETUP.format(remote=REMOTE, project='"$project"', wheel="{wheel}", venv=_VENV)
+    + '; export PATH={venv}/bin:"$PATH"; cd "$project" && '
+    'setsid nohup plural run --live-run "$PLURAL_LIVE_RUN_ID" > {remote}/run.log 2>&1 '
+    "< /dev/null & echo $!\n"
+)
+
+
+def live_bundle(workspace: Workspace, extra: Mapping[str, bytes]) -> bytes:
+    """What every sandbox of a live run starts from, kept by the hosted project.
+
+    A gzipped tar of the project archive, this Plural's wheel when it runs from
+    a source checkout, and :data:`LIVE_START`. Unpacked in :data:`REMOTE` and
+    run with the run's runner key, ``PLURAL_API_URL``, ``PLURAL_GATEWAY_URL``,
+    and ``PLURAL_LIVE_RUN_ID`` in its environment, the script installs Plural
+    and starts the run's runner in the background, printing its pid. Neither a
+    key nor a credential is in it.
+
+    Returns:
+        The bundle.
+    """
+    files: dict[str, bytes] = {"project.tgz": project_archive(_root(workspace), extra)}
+    with tempfile.TemporaryDirectory() as scratch:
+        wheel = sdk_wheel(Path(scratch))
+        if wheel is not None:
+            files[wheel.name] = wheel.read_bytes()
+    package = shlex.quote(f"{REMOTE}/{wheel.name}") if wheel else f"plural=={plural.__version__}"
+    files[LIVE_START] = _LIVE_START.format(
+        folder=PROJECT_FOLDER, wheel=package, venv=_VENV, remote=REMOTE
+    ).encode()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o600
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
 def sdk_wheel(directory: Path) -> Path | None:
     """Build a wheel of this Plural when it runs from a source checkout.
 

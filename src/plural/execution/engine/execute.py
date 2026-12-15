@@ -325,6 +325,13 @@ async def _watch_segment(
         except Exception as exc:  # noqa: BLE001 - a host that can't answer still lets the Harness stop
             logger.warning("Trial %s end of segment: %s", self.spec.trial_id, exc)
     live.ended = True
+    request = getattr(self, "request_segment_end", None)
+    if callable(request):
+        # A Harness that reflects at a segment's end is told why, and given the grace.
+        try:
+            await request(live.reason, grace_seconds=live.grace_seconds)
+        except Exception as exc:  # noqa: BLE001 - the grace and the stop below still apply
+            logger.warning("Trial %s segment-end request: %s", self.spec.trial_id, exc)
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(asyncio.shield(harness), timeout=live.grace_seconds)
     if not harness.done():

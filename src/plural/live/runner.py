@@ -63,6 +63,8 @@ RETRY_SECONDS = 300.0
 """How long, in run time, a Trial waits after a failed segment; doubled each time in a row."""
 RETRY_MAX_SECONDS = 3600.0
 BUDGET_EXHAUSTED = "budget_exhausted"
+HARNESS_RELOAD = "harness_reload"
+"""A self-versioning Harness reloaded its code (L6): its next segment starts at once."""
 """The stop reason of an episode cut short by the Agent's budget key (L4)."""
 
 SegmentKind = Literal["agent", "measure"]
@@ -79,7 +81,7 @@ class LiveControl(Protocol):
         """The values bound to ``agent``'s credentials, for the App host only."""
         ...
 
-    def environ(self, agent: str, day: date) -> dict[str, str]:
+    async def environ(self, agent: str, day: date) -> dict[str, str]:
         """Extra environment for ``agent``'s segment on market day ``day``, such as its budget."""
         ...
 
@@ -572,6 +574,13 @@ class LiveRunner(JobRunner):
     async def _end_when_wanted(self, lane: _Lane, kind: SegmentKind, segment: LiveSegment) -> None:
         while not segment.end.is_set():
             if self._ends(lane, kind):
+                desired = self.desired
+                mine = desired.agent(lane.agent)
+                segment.reason = (
+                    "stopped"
+                    if "stopped" in (desired.state, mine.state)
+                    else mine.reason or desired.reason or "by_owner"
+                )
                 segment.end.set()
                 return
             await self._changed.wait()
@@ -611,7 +620,7 @@ class LiveRunner(JobRunner):
             await self._bind_credentials(lane)
         environ = {
             **self.environ,
-            **(self.control.environ(lane.agent, day) if kind == "agent" else {}),
+            **(await self.control.environ(lane.agent, day) if kind == "agent" else {}),
         }
         snapshotter = self.volumes.get(lane.agent) if kind == "agent" else None
         if snapshotter is not None:
@@ -676,6 +685,8 @@ class LiveRunner(JobRunner):
                 self._budget_reached.add(lane.agent)
             elif result.stop_reason == "environment_terminated":
                 lane.finished = True
+            elif result.stop_reason == HARNESS_RELOAD:
+                pass
             elif not segment.ended and closed < end_at and result.status != "failed":
                 # The Agent stopped on its own: measured, it rests until the segment's end.
                 lane.rest_until = end_at

@@ -193,7 +193,7 @@ class OfflineControl:
             for name, value in self._credentials.get(agent, {}).items()
         }
 
-    def environ(self, agent: str, day: date) -> dict[str, str]:
+    async def environ(self, agent: str, day: date) -> dict[str, str]:
         """The Agent's offline budget for market day ``day``.
 
         Returns:

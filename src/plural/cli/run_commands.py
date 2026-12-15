@@ -75,6 +75,7 @@ from plural.project.layout import (
     ResourceRef,
     split_version,
 )
+from plural.project.live import live_benchmark
 from plural.project.runs import (
     DEFAULT_HARNESS,
     ClientJob,
@@ -253,8 +254,18 @@ def run(
         help="With --detach: the project's Daytona Runtime to start the sandbox for, on "
         "Plural's account or its own stored credentials. Needed when it has several.",
     ),
+    credentials: list[str] | None = typer.Option(
+        None,
+        "--credential",
+        help=(
+            "For a live Benchmark: AGENT:NAME=HOSTED_NAME binds a roster Agent's credential "
+            "to one saved with `plural secret set HOSTED_NAME --for agent`. Repeat it; names "
+            "only, never a value."
+        ),
+    ),
     run_id: str | None = typer.Option(None, "--run-id", hidden=True),
     recorded_as: str | None = typer.Option(None, "--recorded-as", hidden=True),
+    live_run: str | None = typer.Option(None, "--live-run", hidden=True),
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Run one Task or Benchmark with a model or a saved Agent. Every run is a new Job.
@@ -296,8 +307,41 @@ def run(
     environ = _run_environ(current, space)
     if plural_version:
         environ[RUNTIME_VERSION_VARIABLE] = plural_version
+    if live_run:
+        _run_live_sandbox(space, current, live_run, environ)
+        return
     task, task_version = _split(task, TASK.label)
     benchmark, benchmark_version = _split(benchmark, BENCHMARK.label)
+    if benchmark and not benchmark_version and live_benchmark(space, benchmark) is not None:
+        others = {
+            "--task": task,
+            "--agent": agent,
+            "--model": models,
+            "--harness": harnesses,
+            "--attempts": attempts,
+            "--heldout": heldout,
+            "--evaluation-track": evaluation_track,
+            "--detach": detach,
+            "--budget-usd": budget_usd,
+        }
+        named = [flag for flag, value in others.items() if value]
+        if named:
+            raise ProjectError(
+                f"Benchmark {benchmark} is live: it runs its roster, with the budgets in its "
+                f"live: section, in the hosted project. Drop {', '.join(named)}."
+            )
+        _start_live(
+            space,
+            current,
+            benchmark,
+            credentials or [],
+            environ,
+            dry_run=dry_run,
+            as_json=as_json,
+        )
+        return
+    if credentials:
+        raise ProjectError("--credential binds a live Benchmark's credentials; add --benchmark.")
     agent, agent_version = _split(agent, AGENT.label)
     request = RunRequest(
         task=task,
@@ -549,6 +593,84 @@ def _detach(
             f"Follow it: plural job show {job_id}"
         ),
     )
+
+
+def _start_live(
+    space: Workspace,
+    current: Session,
+    benchmark: str,
+    credentials: Sequence[str],
+    environ: Mapping[str, str],
+    *,
+    dry_run: bool,
+    as_json: bool,
+) -> None:
+    """Start a live Benchmark in the hosted project, which keeps it running from then on."""
+    from plural.credentials import CredentialBinding, CredentialError
+    from plural.project.live import plan_live, refuse_unbound, start_live
+
+    try:
+        bindings = [CredentialBinding.parse(item) for item in credentials]
+    except CredentialError as exc:
+        raise ProjectError(str(exc)) from None
+    loaded = live_benchmark(space, benchmark)
+    assert loaded is not None and loaded.live is not None
+    refuse_unbound(loaded, bindings)
+    plan = plan_live(space, benchmark)
+    if dry_run:
+        payload = {
+            **_plan_payload(plan),
+            "live": True,
+            "credentials": [
+                {"agent": item.agent, "name": item.name, "hosted": item.hosted} for item in bindings
+            ],
+        }
+        emit(payload, as_json=as_json, text=lambda: _print_plan(payload))
+        return
+    if space.unfinished(run_roots(plan)):
+        raise ProjectError(
+            "A live run is recorded in the hosted project, and these files are unfinished. "
+            "Finish them and delete each PLURAL-TODO line.",
+            space.unfinished(run_roots(plan)),
+        )
+    client, binding = project_client(space, current)
+    pushed = push_run_inputs(space, client, binding, plan)
+    if pushed:
+        _print_pushed(pushed, err=as_json)
+        space = Workspace(Project.at(space.project.root))
+    started = start_live(space, client, benchmark, bindings, environ=environ)
+    payload = {
+        "job_id": started.job_id,
+        "hosted_job_id": started.hosted_job_id,
+        "live_run_id": started.live_run_id,
+        "state": started.state,
+        "next_open": started.next_open,
+    }
+    opens = f" It opens {started.next_open}." if started.next_open else ""
+    emit(
+        payload,
+        as_json=as_json,
+        text=lambda: typer.echo(
+            f"Live run of {benchmark} started as hosted Job {started.hosted_job_id}, with "
+            f"{', '.join(loaded.live.roster) if loaded.live else ''}. The hosted project runs "
+            f"each session and stops between them.{opens}\n"
+            f"Pause or stop it: plural job pause|resume|stop {started.hosted_job_id}"
+        ),
+    )
+
+
+def _run_live_sandbox(
+    space: Workspace, current: Session, live_run: str, environ: Mapping[str, str]
+) -> None:
+    """Run a hosted live run's session in the sandbox the hosted project started for it."""
+    from plural.execution.engine import ExecutionFailure
+    from plural.project.live import run_hosted_live
+
+    client, _ = project_client(space, current)
+    try:
+        run_hosted_live(space, client, live_run, environ=environ)
+    except ExecutionFailure as exc:
+        raise ProjectError(str(exc)) from None
 
 
 def _detach_runtime(client: Client, ref: str | None) -> str:
@@ -923,6 +1045,105 @@ def job_record(
 
 
 removed_command(job_app, "push", "plural job push", "use `plural job record`")
+
+
+LIVE_AGENT_OPTION = typer.Option(
+    None, "--agent", "-a", help="One roster Agent; by default the whole live run."
+)
+
+
+def _live_job(space: Workspace, job_id: str) -> tuple[Client, str]:
+    """The hosted live Job ``job_id`` names: a hosted id, or a local Job that recorded one.
+
+    Returns:
+        A client for the project and the hosted Job id.
+    """
+    client, _ = project_client(space, session())
+    if (space.project.jobs_dir / job_id).is_dir():
+        hosted = local_job(space, job_id).get("hosted_job_id")
+        if not hosted:
+            raise ProjectError(f"Local Job {job_id} is not a hosted live run.")
+        return client, str(hosted)
+    return client, job_id
+
+
+def _live_action(job_id: str, action: str, agent: str | None, as_json: bool) -> None:
+    space = workspace()
+    client, hosted = _live_job(space, job_id)
+    answer = client.jobs.live_control(hosted, action, agent=agent)
+    who = f"Agent {agent} of live Job {hosted}" if agent else f"Live Job {hosted}"
+    done = {"pause": "is paused", "resume": "resumes", "stop": "is stopping"}[action]
+    note = {
+        "pause": " Its Apps are still measured each session.",
+        "resume": " It acts again from its next segment in an open session.",
+        "stop": " Each Agent's Trial ends after the close measurement.",
+    }[action]
+    emit(answer, as_json=as_json, text=lambda: typer.echo(f"{who} {done}.{note}"))
+
+
+@job_app.command("pause")
+@handled
+def job_pause(
+    job_id: str = typer.Argument(help="Live Job id."),
+    agent: str | None = LIVE_AGENT_OPTION,
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Pause a live run, or one roster Agent, until you resume it. Measuring goes on."""
+    _live_action(job_id, "pause", agent, as_json)
+
+
+@job_app.command("resume")
+@handled
+def job_resume(
+    job_id: str = typer.Argument(help="Live Job id."),
+    agent: str | None = LIVE_AGENT_OPTION,
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Resume a live run, or one roster Agent, you paused."""
+    _live_action(job_id, "resume", agent, as_json)
+
+
+@job_app.command("stop")
+@handled
+def job_stop(
+    job_id: str = typer.Argument(help="Live Job id."),
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Stop a live run for good: each Trial finishes with a last measurement."""
+    _live_action(job_id, "stop", None, as_json)
+
+
+@job_app.command("credentials")
+@handled
+def job_credentials(
+    job_id: str = typer.Argument(help="Live Job id."),
+    credentials: list[str] = typer.Option(
+        ...,
+        "--credential",
+        help="AGENT:NAME=HOSTED_NAME, as for plural run. Repeat it; names only.",
+    ),
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Rebind a live run's credentials. Each applies at that Agent's next segment."""
+    from plural.credentials import CredentialBinding, CredentialError
+    from plural.project.live import binding_payload, refuse_unsaved
+
+    try:
+        bindings = [CredentialBinding.parse(item) for item in credentials]
+    except CredentialError as exc:
+        raise ProjectError(str(exc)) from None
+    space = workspace()
+    client, hosted = _live_job(space, job_id)
+    refuse_unsaved(client, bindings)
+    answer = client.jobs.live_credentials(hosted, binding_payload(bindings))
+    emit(
+        answer,
+        as_json=as_json,
+        text=lambda: typer.echo(
+            f"Rebound {counted(len(bindings), 'credential')} of live Job {hosted}; each applies "
+            "at its Agent's next segment."
+        ),
+    )
 
 
 @job_app.command("rerun")
