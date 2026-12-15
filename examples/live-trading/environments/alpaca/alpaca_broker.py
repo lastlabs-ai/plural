@@ -157,7 +157,7 @@ class Broker(Protocol):
     def news(self, symbol: str, limit: int) -> list[NewsItem]: ...
     def account(self) -> Account: ...
     def orders(self, status: OrderStatus) -> list[Order]: ...
-    def history(self, prefix: str, since: str | None) -> list[Order]: ...
+    def history(self, prefix: str) -> list[Order]: ...
     def submit(
         self,
         symbol: str,
@@ -522,12 +522,11 @@ class FakeBroker:
             ]
         return [_order(item) for item in reversed(chosen)]
 
-    def history(self, prefix: str, since: str | None = None) -> list[Order]:
+    def history(self, prefix: str) -> list[Order]:
         """Every order whose ``client_order_id`` starts with ``prefix``, oldest first.
 
         Returns:
-            The orders. ``since`` is for Alpaca; a simulated account keeps no
-            orders older than the ledgers that placed them would care about.
+            The orders.
         """
         with self.store.open() as book:
             return [
@@ -784,6 +783,8 @@ class PaperBroker:
             "transport": transport,
         }
         self._trading = httpx.Client(base_url=base_url.rstrip("/"), **options)
+        self._starts: dict[str, str] = {}
+        """Per ``client_order_id`` prefix, where its history starts: no order of it is older."""
         self._data = httpx.Client(base_url=data_url.rstrip("/"), **options)
 
     def __repr__(self) -> str:
@@ -922,17 +923,20 @@ class PaperBroker:
         )
         return [_alpaca_order(row) for row in rows or []]
 
-    def history(self, prefix: str, since: str | None = None) -> list[Order]:
+    def history(self, prefix: str) -> list[Order]:
         """Every order whose ``client_order_id`` starts with ``prefix``, oldest first.
 
-        Pages through the account's orders submitted after ``since``, an
-        RFC 3339 time, so a shared account's other orders cost pages, not misses.
+        Pages through the account's orders, so a shared account's other orders
+        cost pages, not misses. The first call reads the whole history; after
+        that each call starts just before the first order with ``prefix``, or,
+        while there is none, just before the newest order already read.
 
         Returns:
             The orders.
         """
         found: list[Order] = []
-        after = since
+        after = self._starts.get(prefix)
+        newest = after
         while True:
             params: dict[str, Any] = {"status": "all", "limit": PAGE, "direction": "asc"}
             if after:
@@ -943,9 +947,16 @@ class PaperBroker:
                 for row in rows
                 if str(row.get("client_order_id") or "").startswith(prefix)
             ]
+            if rows and rows[-1].get("submitted_at"):
+                newest = str(rows[-1]["submitted_at"])
+            if len(rows) == PAGE and newest == after:
+                raise BrokerError("Alpaca's order history gave no time to page by.")
             if len(rows) < PAGE:
+                start = _second_before(found[0].submitted_at if found else newest)
+                if start:
+                    self._starts[prefix] = start
                 return found
-            after = str(rows[-1]["submitted_at"])
+            after = newest
 
     def submit(
         self,
@@ -974,6 +985,24 @@ class PaperBroker:
             raise BrokerError(f"{order_id!r} is not an order id.")
         self._call(self._trading, "DELETE", f"/v2/orders/{order_id}")
         return _alpaca_order(self._call(self._trading, "GET", f"/v2/orders/{order_id}"))
+
+
+def _second_before(stamp: str | None) -> str | None:
+    """A second before an RFC 3339 time, to the second, in UTC.
+
+    Alpaca gives ``submitted_at`` with up to nine fractional digits, which
+    ``datetime`` can't parse, and its ``after`` filter is exclusive, so a
+    second's slack keeps every order of that moment.
+
+    Returns:
+        The earlier time, such as ``2026-12-15T14:29:59Z``, or ``None`` when
+        ``stamp`` isn't one.
+    """
+    try:
+        moment = datetime.strptime(str(stamp)[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    return (moment - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _alpaca_order(row: dict[str, Any]) -> Order:

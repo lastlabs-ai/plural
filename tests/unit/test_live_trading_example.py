@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,7 @@ def _start(
     transport: Any = None,
     allocation: float | None = None,
     state: dict[str, Any] | None = None,
+    trial_key: str | None = None,
 ) -> Environment:
     task = workspace.load(ResourceRef("task", task_name)).value
     # A workspace keeps what it loaded; each Trial needs an Environment of its own.
@@ -62,6 +64,8 @@ def _start(
         # Shared simulated accounts live in the test's own folder, never the system's.
         app.sim_dir = str(workspace.project.root / ".sim")
         app._transport = transport
+        if trial_key is not None:
+            app.trial_key = trial_key
         if allocation is not None:
             app.allocation_usd = allocation
     initial = {"alpaca": {**task.initial_state["alpaca"], **(state or {})}}
@@ -751,6 +755,17 @@ def _alpaca_order(
     }
 
 
+def _ledger_orders(ledger: str) -> list[dict[str, Any]]:
+    at = "2026-12-15T14:3{}:00.123456789Z"
+    return [
+        _alpaca_order("pl-someoneelse-0", "SPY", "buy", 3, 3, 460.0, "filled", at.format(0)),
+        _alpaca_order(f"{ledger}-1", "SPY", "buy", 4, 4, 480.0, "filled", at.format(1)),
+        _alpaca_order("pl-someoneelse-1", "SPY", "buy", 6, 6, 470.0, "filled", at.format(2)),
+        _alpaca_order(f"{ledger}-2", "AAPL", "buy", 10, 2, 99.0, "canceled", at.format(3)),
+        _alpaca_order(f"{ledger}-3", "SPY", "sell", 2, 0, 600.0, "new", at.format(4)),
+    ]
+
+
 def test_a_shared_paper_ledger_is_valued_from_its_own_fills_only(
     workspace: Workspace, alpaca: FakeAlpaca, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -760,14 +775,7 @@ def test_a_shared_paper_ledger_is_valued_from_its_own_fills_only(
         ledger = app.state.ledger_id
         # The account's $25,000 and its 10 SPY belong to the whole account, not this ledger.
         assert (app.state.equity, app.state.cash, app.state.positions) == (10_000.0, 10_000.0, {})
-        after = app.state.opened_at
-        alpaca.orders = [
-            _alpaca_order(f"{ledger}-1", "SPY", "buy", 4, 4, 480.0, "filled", f"{after}.1"),
-            _alpaca_order("pl-someoneelse-1", "SPY", "buy", 6, 6, 470.0, "filled", f"{after}.2"),
-            _alpaca_order(f"{ledger}-2", "AAPL", "buy", 10, 2, 99.0, "canceled", f"{after}.3"),
-            _alpaca_order(f"{ledger}-3", "SPY", "sell", 2, 0, 600.0, "new", f"{after}.4"),
-            _alpaca_order(f"{ledger}-0", "SPY", "buy", 9, 9, 1.0, "filled", "2000-01-01T00:00:00Z"),
-        ]
+        alpaca.orders = _ledger_orders(ledger)
         # Small pages, so the ledger has to read every one of them.
         monkeypatch.setattr(brokers, "PAGE", 2)
         _do(environment, "account")
@@ -780,7 +788,7 @@ def test_a_shared_paper_ledger_is_valued_from_its_own_fills_only(
         assert app.state.equity == pytest.approx(app.state.cash + 4 * 500 + 2 * 100.0)
         assert app.state.fills == 2
         listed = _do(environment, "list_orders", status="all")
-        assert "id-pl-someoneelse-1" not in listed and listed.count("Order ") == 3
+        assert "pl-someoneelse" not in listed and listed.count("Order ") == 3
         assert _do(environment, "list_orders").startswith(f"Order id-{ledger}-3:")
         refusal = _do(environment, "place_order", symbol="SPY", side="sell", qty=3)
         assert refusal.startswith("Refused: no short selling. You hold 4 SPY, 2 of them")
@@ -788,11 +796,69 @@ def test_a_shared_paper_ledger_is_valued_from_its_own_fills_only(
         environment.close()
 
 
+TRIAL_KEY = "tk_" + "0123456789abcdef" * 2
+
+
+def test_a_rebuilt_app_with_the_same_trial_key_finds_the_same_ledger(
+    workspace: Workspace, alpaca: FakeAlpaca
+) -> None:
+    # A resumed segment of a live run: a new App, fresh State, the same Trial key,
+    # and refresh() in place of reset() or restore().
+    environment = _start(
+        workspace, "make-money-shared", transport=httpx.MockTransport(alpaca), trial_key=TRIAL_KEY
+    )
+    try:
+        app = _app(environment)
+        assert app.state.ledger_id == "pl-" + "0123456789abcdef" * 2
+        placed = _do(environment, "place_order", symbol="SPY", side="buy", qty=1)
+        assert placed.startswith("Placed.")
+        tag = alpaca.orders[-1]["client_order_id"]
+        assert tag.startswith(app.state.ledger_id + "-") and len(tag) == 44 <= 128
+        alpaca.orders = _ledger_orders(app.state.ledger_id)
+        _do(environment, "account")
+        before = app.state.model_dump(include={"ledger_id", "cash", "equity", "positions", "fills"})
+    finally:
+        environment.close()
+    assert before["fills"] == 2 and before["cash"] == 10_000 - 4 * 480 - 2 * 99
+
+    fresh = Workspace(Project.at(workspace.project.root))
+    (rebuilt,) = fresh.load(ResourceRef("environment", "alpaca")).value.apps
+    rebuilt.trial_key = TRIAL_KEY
+    rebuilt._transport = httpx.MockTransport(alpaca)
+    rebuilt.state.broker, rebuilt.state.account = "paper", "shared"
+    alpaca.requests.clear()
+    try:
+        rebuilt.refresh()
+        after = rebuilt.state.model_dump(include=set(before))
+        assert after == before
+        # The first read scans the whole history; later ones start at the ledger's
+        # first order, a second early.
+        rebuilt.refresh()
+        reads = [
+            request.url.params.get("after")
+            for request in alpaca.requests
+            if request.url.path == "/v2/orders"
+        ]
+        assert reads == [None, "2026-12-15T14:30:59Z"]
+    finally:
+        rebuilt.close()
+
+    # Without a Trial key, outside a Job, each App gets a random ledger of its own.
+    other = _start(workspace, "make-money-shared", transport=httpx.MockTransport(alpaca))
+    try:
+        ledger = _app(other).state.ledger_id
+        assert ledger != before["ledger_id"] and re.fullmatch(r"pl-[0-9a-f]{32}", ledger)
+    finally:
+        other.close()
+
+
 def test_the_own_arena_is_still_valued_by_the_accounts_equity(
     workspace: Workspace, alpaca: FakeAlpaca
 ) -> None:
     alpaca.orders = [
-        _alpaca_order("pl-someoneelse-1", "SPY", "buy", 6, 6, 470.0, "filled", "2099-01-01"),
+        _alpaca_order(
+            "pl-someoneelse-1", "SPY", "buy", 6, 6, 470.0, "filled", "2099-01-01T00:00:00Z"
+        ),
     ]
     environment = _start(workspace, "make-money", transport=httpx.MockTransport(alpaca))
     try:

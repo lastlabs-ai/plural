@@ -36,8 +36,9 @@ each Agent and Task keeps its own ledger.
 
 In `arena-shared`, the App keeps every Trial apart in one account:
 
-- Each Trial gets a ledger id, and every order it places has a `client_order_id` that
-  starts with it.
+- Each Trial gets a ledger id from Plural's Trial key, the same in every segment of a
+  live run, and every order it places has a `client_order_id` that starts with it. A
+  resumed segment finds the same ledger in the broker's record.
 - `refresh()` rebuilds the ledger from the broker's record of those orders: the
   allocation, less what its fills bought, plus what they sold, with its shares at current
   prices. Partial fills and fills before a cancel count; nothing else does.

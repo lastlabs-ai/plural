@@ -28,7 +28,7 @@ import uuid
 import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -120,9 +120,8 @@ class Brokerage(State):
     as_of: str | None = None
     """When the broker reported these numbers. ``None`` until the first read."""
     ledger_id: str = ""
-    """This Trial's tag: every order it places has a ``client_order_id`` starting with it."""
-    opened_at: str | None = None
-    """When the ledger opened; its orders are all newer."""
+    """This Trial's tag: every order it places has a ``client_order_id`` starting with it.
+    Derived from the Trial key, so a resumed segment finds the same ledger."""
     allocation: float = 0.0
     """shared only: the cash the ledger started with."""
     fills: int = 0
@@ -132,6 +131,24 @@ class Brokerage(State):
     book: dict[str, Any] | None = None
     """fake with an own account only: the simulated account, which the fake broker changes."""
     market_seed: int = 0
+
+
+def ledger_prefix(trial_key: str | None) -> str:
+    """The ``client_order_id`` prefix of a Trial's orders: ``pl-`` and 32 hex digits.
+
+    It comes from Plural's Trial key, ``tk_`` and 32 hex digits, the same in
+    every segment of a Trial. Without one, outside a Job or before Plural has
+    them, it is random, and lasts as long as the App's State. With the ``-``
+    and 8 hex digits each order adds, an id is 44 characters, well inside
+    Alpaca's 128.
+
+    Returns:
+        The prefix.
+    """
+    digits = (trial_key or "").removeprefix("tk_")
+    if not re.fullmatch(r"[0-9a-f]{32}", digits):
+        digits = uuid.uuid4().hex
+    return f"pl-{digits}"
 
 
 def check_order(
@@ -262,11 +279,7 @@ class Alpaca(App[Brokerage]):
         state.market_seed = (
             zlib.crc32(state.sim_account.encode()) if shared_sim else int(self.seed or 0)
         )
-        state.ledger_id = f"pl-{uuid.uuid4().hex[:12]}"
-        # Alpaca's clock and this one may differ a little; a minute's slack is plenty.
-        opened = datetime.now(timezone.utc) - timedelta(minutes=1)
-        state.opened_at = opened.strftime("%Y-%m-%dT%H:%M:%SZ")
-        state.allocation = self.allocation_usd if self._shared else 0.0
+        state.ledger_id = ""
         state.minute = 0
         if self._shared:
             state.allow_short = False
@@ -292,9 +305,10 @@ class Alpaca(App[Brokerage]):
     def refresh(self) -> None:
         """Read cash, equity, and positions from the broker into State: the account's,
         or in a shared account, this Trial's ledger valued at current prices."""
+        self._open_ledger()
         broker = self._connect()
         account = broker.account()
-        mine = broker.history(self.state.ledger_id, self.state.opened_at)
+        mine = broker.history(self.state.ledger_id)
         self.state.fills = sum(1 for item in mine if item.filled_qty > 0)
         if self._shared:
             account = self._ledger(broker, account, mine)
@@ -420,7 +434,7 @@ class Alpaca(App[Brokerage]):
         if price <= 0:
             return f"Refused: there is no {'ask' if side == 'buy' else 'bid'} for {name} now."
         if self._shared:
-            mine = broker.history(self.state.ledger_id, self.state.opened_at)
+            mine = broker.history(self.state.ledger_id)
             account = self._ledger(broker, broker.account(), mine)
             pending = [item for item in mine if item.is_open]
         else:
@@ -507,6 +521,19 @@ class Alpaca(App[Brokerage]):
         """Whether the account lives outside this App's State."""
         return self.state.broker == "paper" or self._shared
 
+    def _open_ledger(self) -> None:
+        """Name this Trial's ledger, and set its allocation, unless State has them.
+
+        A resumed segment of a live run gets fresh State and a ``refresh()``, so
+        both come from what lasts across segments: the Trial key and the
+        Environment's settings. The ledger's orders, and so where it starts, come
+        from the broker.
+        """
+        state = self.state
+        if not state.ledger_id:
+            state.ledger_id = ledger_prefix(getattr(self, "trial_key", None))
+        state.allocation = self.allocation_usd if self._shared else 0.0
+
     def _last_minute(self) -> int:
         """fake only: the episode's last minute, the close of its last market day."""
         return self.state.days * SESSION_MINUTES - 1
@@ -558,7 +585,7 @@ class Alpaca(App[Brokerage]):
         """The Agent's orders, newest first. In a shared account, only its own."""
         if not self._shared:
             return broker.orders(status)
-        mine = broker.history(self.state.ledger_id, self.state.opened_at)
+        mine = broker.history(self.state.ledger_id)
         return [
             item for item in reversed(mine) if status == "all" or item.is_open == (status == "open")
         ]
@@ -624,4 +651,4 @@ def _order_line(order: Order) -> str:
     return f"Order {order.id}: {order.side} {order.qty:g} {order.symbol} {how}; {status}."
 
 
-__all__ = ["Alpaca", "Brokerage", "Holding", "check_order"]
+__all__ = ["Alpaca", "Brokerage", "Holding", "check_order", "ledger_prefix"]
