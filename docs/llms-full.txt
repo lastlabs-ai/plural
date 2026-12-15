@@ -5471,6 +5471,7 @@ volume: true
 
 `harness: self` needs `volume: true`. The Agent's identity is its model, the seed loop
 and its options, and its starting Volume. Its later loops are versions of the Volume.
+It may call its own model with `endpoint:` and `endpoint_key:` instead of the gateway.
 
 ### The seed loop
 
@@ -5480,6 +5481,8 @@ Until the Agent writes its own, it runs Plural's seed loop. In each segment, the
   memory, and its limits;
 - reads `/memory/README.md` and `/memory/notes.md` when they exist, and the two latest
   entries in `/memory/journal/`;
+- in a resumed live segment, starts by telling the model how long it was paused, and
+  why;
 - offers the Environment's actions, plus `read_file`, `write_file`, `edit_file`,
   `list_files`, `run`, `reload_harness`, and `finish` when the Environment allows it;
 - reaches the workspace and `/memory` with its file tools, and nothing else;
@@ -5496,7 +5499,8 @@ the segment ends.
 ### The journal
 
 At the end of each segment, the seed asks the model for a short journal entry and saves
-it as `/memory/journal/<time>.md`. It takes at most `reflection_turns` model calls of at
+it as `/memory/journal/<time>.md`, named for when the segment started on the run's
+clock, so a simulated market's entries carry its dates. It takes at most `reflection_turns` model calls of at
 most `reflection_max_tokens` tokens each, and they count against the budget. The seed
 keeps `reflection_seconds` of the segment for it. When the budget is used up, or the
 time is, the entry is a note saying it was skipped.

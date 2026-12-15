@@ -7,6 +7,7 @@ import contextlib
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from plural.common import ErrorCode, HarnessProtocol
@@ -35,6 +36,7 @@ from plural.harness.runner import (
 from plural.harness.segments import (
     DEFAULT_GRACE_SECONDS,
     SEGMENT_END_VARIABLE,
+    SEGMENT_STARTED_VARIABLE,
     segment_end_request,
 )
 from plural.sandbox import (
@@ -81,6 +83,9 @@ async def _run_player(
         env = _stop_env(task, player.package.definition, player.env, self._segment_seconds())
         if self._segment is not None:
             env[SEGMENT_END_VARIABLE] = self._segment.file
+        if self.live is not None and self.live.origin is not None:
+            started = datetime.fromtimestamp(self.live.origin, timezone.utc)
+            env[SEGMENT_STARTED_VARIABLE] = started.isoformat()
         return await HarnessRunner(provider).run(
             handle,
             player.package.definition,

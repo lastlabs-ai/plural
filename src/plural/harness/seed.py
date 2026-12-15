@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ClassVar
 
+from plural.budget import BUDGET_EXHAUSTED, BudgetExhausted
 from plural.common import ContextStrategy, HarnessTool
 from plural.harness.deadline import episode_deadline
 from plural.harness.interface import (
@@ -46,8 +47,7 @@ from plural.harness.interface import (
     HarnessTask,
 )
 from plural.harness.models import Harness
-from plural.harness.segments import segment_ending
-from plural.verifiers import STOP_REASONS
+from plural.harness.segments import segment_ending, segment_started_at
 
 MEMORY_MOUNT = "/memory"
 HARNESS_FILE = "harness/harness.py"
@@ -161,9 +161,10 @@ def budget_exhausted(error: BaseException) -> bool:
     """Whether a model call failed because the Agent's budget is used up.
 
     Returns:
-        True for ``BudgetExhausted`` or a gateway refusal that names ``budget_exhausted``.
+        True for ``BudgetExhausted``, which ``agent.complete`` raises for a gateway
+        refusal and for a spent local budget alike.
     """
-    return type(error).__name__ == "BudgetExhausted" or "budget_exhausted" in str(error)
+    return isinstance(error, BudgetExhausted)
 
 
 def _transient(error: BaseException) -> bool:
@@ -231,7 +232,10 @@ class _Session:
     stop_reason: str | None = None
     summary: str | None = None
     reload_reason: str | None = None
-    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    started_at: datetime = field(
+        default_factory=lambda: segment_started_at() or datetime.now(timezone.utc)
+    )
+    """When the segment started, on the run's clock in a live run."""
 
     def __post_init__(self) -> None:
         config = self.harness.config
@@ -331,9 +335,7 @@ class _Session:
         if why == "budget":
             self.budget_spent = True
             self.logs.append("The model budget is used up.")
-            self.stop_reason = (
-                "budget_exhausted" if "budget_exhausted" in STOP_REASONS else "max_cost"
-            )
+            self.stop_reason = BUDGET_EXHAUSTED
         elif why == "environment":
             self.stop_reason = (
                 "environment_terminated" if self.environment.terminated else "environment_truncated"
@@ -474,6 +476,8 @@ class _Session:
         resume = self.environment.resume
         if resume is not None and resume.history == "transcript" and resume.transcript:
             parts.append(f"## What happened so far\n{_clip(resume.transcript, 30_000)}")
+        if resume is not None and resume.gap:
+            parts.append(resume.gap)
         parts.append(f"## What you see now\n{_clip(_text(observation)) or '(nothing yet)'}")
         if self.memory is not None:
             parts.append(self._memory_digest())
@@ -841,6 +845,9 @@ class _Session:
 
     # The journal
 
+    def _started_utc(self) -> datetime:
+        return self.started_at.astimezone(timezone.utc)
+
     def journal_path(self) -> Path:
         """This segment's journal entry, named for when the segment started.
 
@@ -848,7 +855,7 @@ class _Session:
             The path under ``/memory/journal/``.
         """
         assert self.memory is not None
-        stamp = self.started_at.strftime("%Y-%m-%dT%H%M%SZ")
+        stamp = self._started_utc().strftime("%Y-%m-%dT%H%M%SZ")
         return self.memory / JOURNAL_FOLDER / f"{stamp}.md"
 
     def reflect(self) -> None:
@@ -860,7 +867,7 @@ class _Session:
             return
         reason = self.stop_reason or "agent_response"
         header = (
-            f"# Session {self.started_at.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
+            f"# Session {self._started_utc():%Y-%m-%d %H:%M UTC}\n\n"
             f"Ended: {reason}. Turns: {self.turns}.\n\n"
         )
         if reason == "harness_reload":

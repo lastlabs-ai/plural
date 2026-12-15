@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,6 +14,9 @@ from urllib.parse import unquote
 import pytest
 
 from plural import Agent
+from plural.budget import BUDGET_EXHAUSTED, BudgetExhausted
+from plural.execution.engine import execute
+from plural.execution.engine.plan import LiveSegment
 from plural.execution.engine.trial import TrialRunner
 from plural.harness import native_runner
 from plural.harness.builtins import BUILTIN_HARNESSES, SELF_LOOP_TOOLS, LoopHarness
@@ -20,6 +24,7 @@ from plural.harness.interface import HarnessCompletion, HarnessEnvironment, Harn
 from plural.harness.seed import SeedHarness
 from plural.harness.segments import (
     SEGMENT_END_VARIABLE,
+    SEGMENT_STARTED_VARIABLE,
     request_segment_end,
     segment_ending,
 )
@@ -161,7 +166,12 @@ def _task() -> Any:
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("PLURAL_SANDBOX_ROOT", "PLURAL_STOP_SECONDS", SEGMENT_END_VARIABLE):
+    for name in (
+        "PLURAL_SANDBOX_ROOT",
+        "PLURAL_STOP_SECONDS",
+        SEGMENT_END_VARIABLE,
+        SEGMENT_STARTED_VARIABLE,
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -218,18 +228,71 @@ def test_the_next_session_reads_its_latest_journal_entries(tmp_path: Path) -> No
     assert "Buy less on Mondays." in model.calls[0]["messages"][1]["content"]
 
 
+def test_a_resumed_segment_tells_the_agent_how_long_it_was_paused(tmp_path: Path) -> None:
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    gap = "You were paused from 16:00 Mon to 09:30 Tue (market closed)."
+    env = _Env(memory, tmp_path / "ws")
+    env._resume = {"history": "none", "step": 3, "gap": gap}
+    model = _Model(_call("finish", summary="ok"), _say("entry"))
+    SelfLoop().run(_task(), model, env)  # type: ignore[arg-type]
+    assert gap in model.calls[0]["messages"][1]["content"]
+
+
+def test_the_journal_is_named_for_the_segment_start_on_the_runs_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    monkeypatch.setenv(SEGMENT_STARTED_VARIABLE, "2027-01-05T14:30:00+00:00")
+    model = _Model(_call("finish", summary="ok"), _say("entry"))
+    SelfLoop().run(_task(), model, _Env(memory, tmp_path / "ws"))  # type: ignore[arg-type]
+    entry = memory / "journal" / "2027-01-05T143000Z.md"
+    assert entry.is_file()
+    assert entry.read_text().startswith("# Session 2027-01-05 14:30 UTC")
+
+
+def test_a_live_segment_hands_the_harness_its_start_on_the_runs_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, str] = {}
+
+    class _Harnesses:
+        def __init__(self, provider: Any) -> None:
+            del provider
+
+        async def run(self, *args: Any, env: dict[str, str], **kwargs: Any) -> Any:
+            seen.update(env)
+
+    monkeypatch.setattr(execute, "HarnessRunner", _Harnesses)
+    monkeypatch.setattr(execute, "_harness_timeout", lambda *args: 60.0)
+    origin = datetime(2027, 1, 5, 14, 30, tzinfo=timezone.utc).timestamp()
+    runner = SimpleNamespace(
+        _run_request=lambda task, player: {},
+        _segment_seconds=lambda: 60.0,
+        _segment=None,
+        live=LiveSegment(seconds=60, speed=600, origin=origin),
+        _seats_isolated=lambda task: False,
+    )
+    player = SimpleNamespace(
+        binding=SimpleNamespace(external=None),
+        package=SimpleNamespace(definition=None),
+        env={},
+        user=None,
+        seat=None,
+    )
+    asyncio.run(execute._run_player(runner, None, None, None, player, {}))  # type: ignore[arg-type]
+    assert seen[SEGMENT_STARTED_VARIABLE] == "2027-01-05T14:30:00+00:00"
+
+
 def test_a_used_up_budget_skips_the_journal_with_a_note(tmp_path: Path) -> None:
     memory = tmp_path / "memory"
     memory.mkdir()
-    refused = RuntimeError(
-        'model gateway rejected Harness request: {"error": {"type": "budget_exhausted", '
-        '"code": "402", "message": "This key reached its spending limit."}}'
-    )
+    refused = BudgetExhausted("This key reached its spending limit.")
     model = _Model(_call("observe"), refused)
     result = SelfLoop().run(_task(), model, _Env(memory, tmp_path / "ws"))  # type: ignore[arg-type]
     assert len(model.calls) == 2, "no reflection call after the budget ran out"
-    assert result.metadata["stop_reason"] in STOP_REASONS
-    assert result.metadata["stop_reason"] in {"budget_exhausted", "max_cost"}
+    assert result.metadata["stop_reason"] == BUDGET_EXHAUSTED
     assert result.metadata["truncated"] is True
     assert "Reflection skipped: the model budget was used up." in _journal(memory)
     assert any("budget" in line for line in result.logs)

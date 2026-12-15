@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +25,25 @@ SEGMENT_END_FILE = ".plural/segment-end.json"
 """Where the engine puts that file, in each player's workspace."""
 
 DEFAULT_GRACE_SECONDS = 120.0
+
+SEGMENT_STARTED_VARIABLE = "PLURAL_SEGMENT_STARTED_AT"
+"""When a live segment started on the run's clock, as ISO 8601 UTC; a simulated
+market's clock runs ahead of the real one."""
+
+
+def segment_started_at(environ: Mapping[str, str] | None = None) -> datetime | None:
+    """When this live segment started on the run's clock.
+
+    Returns:
+        The time, with a time zone, or ``None`` outside a live segment.
+    """
+    value = (os.environ if environ is None else environ).get(SEGMENT_STARTED_VARIABLE)
+    if not value:
+        return None
+    with contextlib.suppress(ValueError):
+        started = datetime.fromisoformat(value)
+        return started if started.tzinfo else started.replace(tzinfo=timezone.utc)
+    return None
 
 
 @dataclass(frozen=True)
