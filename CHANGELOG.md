@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Two `plural run`s started at once in one project no longer fail with "Directory not
+  empty" while staging the same Environment or Harness package. Each stages into its own
+  folder and renames it into place, and a copy already there with the same content wins.
+  The cache of archived packages works the same way, and no longer repairs or removes a
+  cached package another process may be reading.
+
 ## [0.41.0] - 2026-12-14
 
 ### Added
