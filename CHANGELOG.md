@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Volumes, version 1: an Agent's persistent `/memory` folder, stored as content-addressed blobs plus one manifest per version. A version's id is the SHA-256 of its manifest, and each version names its parent. Read *Live Benchmarks*.
+- `volume: true` on an Agent gives it a Volume. An Agent without it keeps its version hash. An External Agent refuses it.
+- `plural.volumes.VolumeSnapshotter`, run on Plural's side and never as the Agent's OS user. `start(version)` downloads a version into the folder, caching blobs by hash, and gives the files to the Agent's OS user. `end(execution_id=..., source=...)` saves the folder as the next version and returns a `VolumeSave` with a diff summary. It never follows a symbolic link. A save over the size cap (1 GiB by default) is refused, and the previous version stays current.
+- Before a version is saved, each new or changed file is checked for secrets: the run's credential and secret values, and common key formats. A file that holds one is left out, listed in `VolumeSave.skipped` with the kind of secret, never the value. The check is `plural.secret_scan.find_secrets`.
+- `LocalVolumeStore` keeps versions in a folder, for offline runs and tests. `HostedVolumeStore` keeps them in the hosted project.
+- `plural.volumes.version_event` and `emit_version` build the live stream's `version` event from a `VolumeSave`.
+- With a Volume mounted, the native Harness's file tools reach `/memory` beside the workspace. In an Environment with Apps, `read_file`, `write_file` and `list_files` are offered for `/memory` only.
+- A Trial execution whose Agent has a Volume records `volume_in` and `volume_out`.
 - `plural.budget`: `Budget`, with `line()` (`Budget: $1.82 of $5.00 used today.`), and `BudgetExhausted`, raised when the gateway refuses a call with HTTP 402 `budget_exhausted`. Read *Know what you spend* in *Live Benchmarks*.
 - `HarnessAgent.complete()` returns the call's `cost_usd` and the Agent's `budget`. `HarnessAgent.budget()` reads it from `GET /v1/budget`. `HarnessAgent.child(name)` makes a sub-agent whose key, from `POST /v1/budget/child-keys`, draws on the Agent's budget.
 - The built-in Harness starts each observation with the budget line when a limit applies, and ends the episode with the new stop reason `budget_exhausted` when the budget runs out. A Trial that ends that way without a score counts as an infrastructure error, never the Agent's failure. A class Harness that lets `BudgetExhausted` through ends the same way.

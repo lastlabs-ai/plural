@@ -48,6 +48,9 @@ picture, read [Core concepts](../getting-started/concepts.md).
   [Verifiers](../project/verifiers.md#checks).
 - **Agent:** the contestant: instructions, a model configuration, and an optional
   Harness. With no Harness, it uses `native`, Plural's built-in tool loop.
+- **Volume:** an Agent's persistent `/memory` folder, saved as versions with diffs.
+  An Agent with `volume: true` has one. Read
+  [Live Benchmarks](../project/live-benchmarks.md#give-an-agent-a-volume).
 - **External Agent:** an Agent that runs as its own service, called once per episode
   and identified by its `url` and `version` label. Read
   [External Agents](../project/external-agents.md).

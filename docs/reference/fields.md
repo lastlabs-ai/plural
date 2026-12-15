@@ -190,6 +190,7 @@ A catalog-backed model and its optional execution harness.
 - **`external`** — `ExternalAgent | null`; optional. Default: `null`.
 - **`credentials`** — `object`; optional.
 - **`tool_overrides`** — `object`; optional. How the Environment's tools are described to the model, by tool name: a new description, or hidden: true. The Environment itself is unchanged.
+- **`volume`** — `boolean`; optional. Default: `false`. Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.
 - **`metadata`** — `object`; optional.
 
 ## Benchmark

@@ -301,6 +301,13 @@ class Agent(FrozenModel):
             "description, or hidden: true. The Environment itself is unchanged."
         ),
     )
+    volume: bool = Field(
+        default=False,
+        description=(
+            "Give the Agent a Volume: a persistent /memory folder, saved as a new version "
+            "at the end of each segment of a live run."
+        ),
+    )
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     _credential_map = field_validator("credentials", mode="before")(_credential_map)
@@ -316,6 +323,8 @@ class Agent(FrozenModel):
         data = without_unset_title(handler(self))
         if isinstance(data, dict) and not self.tool_overrides:
             data.pop("tool_overrides", None)
+        if isinstance(data, dict) and not self.volume:
+            data.pop("volume", None)
         return data
 
     @model_validator(mode="before")
@@ -473,6 +482,7 @@ class Agent(FrozenModel):
                 ("max_tokens", self.max_tokens is not None),
                 ("secrets", bool(self.secrets)),
                 ("tool_overrides", bool(self.tool_overrides)),
+                ("volume", self.volume),
             )
             if given
         ]
@@ -590,6 +600,7 @@ class Agent(FrozenModel):
             credentials=self.credentials,
             tool_overrides=self.tool_overrides,
             context=self.context,
+            volume=self.volume,
             metadata=self.metadata,
         )
 
@@ -622,6 +633,8 @@ class AgentDefinition(FrozenModel):
     """How the Environment's tools are described to the model, by tool name."""
     context: ContextPolicy | None = None
     """How the Harness keeps a long episode's context within bounds."""
+    volume: bool = False
+    """Whether the Agent has a Volume mounted at ``/memory``."""
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     _credential_map = field_validator("credentials", mode="before")(_credential_map)
@@ -636,6 +649,9 @@ class AgentDefinition(FrozenModel):
             data.pop("tool_overrides", None)
         if isinstance(data, dict) and self.context is None:
             data.pop("context", None)
+        # Agents without a Volume keep the identity and wire form they had before Volumes.
+        if isinstance(data, dict) and not self.volume:
+            data.pop("volume", None)
         return data
 
     @model_validator(mode="before")
@@ -668,6 +684,8 @@ class AgentDefinition(FrozenModel):
             raise ValueError("an external Agent has no harness or endpoint")
         if self.external is not None and self.tool_overrides:
             raise ValueError("an external Agent describes its own tools; it has no tool_overrides")
+        if self.external is not None and self.volume:
+            raise ValueError("an external Agent keeps its own files; it has no volume")
         if (
             self.harness is not None
             and self.harness_package is not None

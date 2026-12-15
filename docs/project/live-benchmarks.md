@@ -105,6 +105,66 @@ so read each App through `step.apps`. Before each point, it calls
 defines it. Each point records its wall time as `at`, in seconds since the epoch. A
 point comes from the App host only, never from the Agent.
 
+## Give an Agent a Volume
+
+A **Volume** is an Agent's own folder, `/memory`, that it keeps from one segment to the
+next. Each save is a new version with its parent and a diff, so you can see what the
+Agent changed and pin an older version. Give an Agent a Volume with `volume: true`:
+
+```yaml
+# agents/careful/agent.yaml
+name: careful
+model: openai/gpt-5.6
+instructions: Keep notes on what worked in /memory/notes.md.
+volume: true
+```
+
+An Agent without `volume` keeps the version hash it had before Volumes existed.
+
+With a Volume mounted, the native Harness's file tools, `read_file`, `write_file`,
+`list_files`, and `run`, reach `/memory` as well as the workspace. In an Environment with
+Apps, `read_file`, `write_file`, and `list_files` are offered for `/memory` only.
+
+### How a version is saved
+
+Plural's own side of the run saves the folder, never the Agent's OS user:
+
+- At the start of a segment, it downloads the pinned version, or the latest, into
+  `/memory` and gives the files to the Agent's OS user.
+- At the end, it hashes every file and checks each new or changed file for secrets. It
+  looks for the run's credential and secret values, and for common key formats such as
+  private keys. A file that holds a secret is left out of the version. The warning names
+  the file and the kind of secret, never the value.
+- A Volume holds at most 1 GiB, and one file at most 16 MiB. A save over the cap is
+  refused, and the previous version stays current. A larger file is left out.
+- Symbolic links are never followed, and are left out.
+
+Files are stored once per organization, by their SHA-256. A version's id is the SHA-256
+of its file list, so the same files always make the same version.
+
+In this version, `plural run` doesn't mount a Volume yet; the live runner that does
+comes next. You can save versions yourself with `plural.volumes`:
+
+```python
+import tempfile
+from pathlib import Path
+
+from plural.volumes import LocalVolumeStore, VolumeSnapshotter
+
+folder = Path(tempfile.mkdtemp())
+store = LocalVolumeStore(folder / "volumes")
+volume = store.create_volume("careful")
+
+memory = VolumeSnapshotter(store, volume_id=volume, root=folder / "memory")
+memory.start(None)
+(folder / "memory" / "notes.md").write_text("Momentum worked on Monday.\n")
+saved = memory.end(execution_id=None, source="segment_end")
+print(saved.version, saved.diff_summary)
+```
+
+`HostedVolumeStore` keeps the versions in your hosted project instead. There, the
+project's members can list versions, browse files, compare two versions, and download
+one as a tar archive.
 ## Follow the run as it happens
 
 When a run records to the hosted platform, Plural sends its events while the episode

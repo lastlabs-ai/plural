@@ -44,6 +44,7 @@ from plural.harness.builtins import (
 )
 from plural.harness.packages import (
     BUILTIN_PROFILES,
+    WORKSPACE_TOOLS,
     external_v1,
     native_actions_v1,
     native_chat_v1,
@@ -396,6 +397,8 @@ def _tools_offered(self: TrialRunner, player: _Player) -> tuple[str, ...]:
     name = player.package.definition.name
     built_in = name.startswith("native.") or name in BUILTIN_HARNESS_NAMES
     kits = file_options(player.binding.harness_config).toolkits if built_in else ()
+    if name.startswith("native.") and player.binding.agent.volume and self.volume is not None:
+        own = (*own, *(tool.name for tool in WORKSPACE_TOOLS if tool.name not in actions))
     return tuple(sorted({*actions, *own, *(tool.name for tool in toolkit_tools(kits))}))
 
 
@@ -521,6 +524,8 @@ def _environment_payload(
         payload["actions"] = apply_tool_overrides(
             payload.get("actions") or [], binding.agent.tool_overrides
         )
+    if binding is not None and binding.agent.volume and self.volume is not None:
+        payload["memory"] = str(self.volume.root)
     if self.resume_from is not None:
         payload["limits"] = _carried_limits(payload.get("limits") or {}, self.resume_from.record)
     if self.budget_usd is not None:
