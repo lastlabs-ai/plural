@@ -275,12 +275,10 @@ def run_hosted_live(
         return await runner.run_live()
 
     try:
-        result = asyncio.run(main())
-    except BaseException:
-        tracker.close(cancelled=True)
-        raise
-    tracker.close()
-    return result
+        return asyncio.run(main())
+    finally:
+        # Never cancelled: the hosted Job goes on in the next sandbox.
+        tracker.close()
 
 
 __all__ = [
