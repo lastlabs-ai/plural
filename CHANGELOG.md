@@ -13,9 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each wall-clock point is sent as a `measurement` event: the metric, value, unit and time, or `ok: false` and the error when the point failed. A failed point now records its wall time as `at`.
 - `status`, `version` and `harness_fallback` are new event kinds for live runs. `plural.execution.report.live_event()` builds any of the four, and `HostedTracker.emit()` sends one from any thread.
 - `HostedTracker(events_per_second=...)` caps how many live events one run sends each second. The default is 20; the rest wait for the next second, and whatever is left goes up with the final upload.
+- Live runs. `plural run --benchmark NAME --credential AGENT:NAME=HOSTED_NAME` starts a live Benchmark in the hosted project, which runs each session and stops between them. It refuses to start, naming each one, until every roster Agent has every credential bound. Read *Live Benchmarks*.
+- `plural job pause|resume|stop JOB [--agent NAME]` steer a live run, and `plural job credentials JOB --credential ...` rebinds a credential from the Agent's next segment.
+- `plural.live.run_offline()` plays a live Benchmark on this machine with a simulated clock (`SimClock`), on the loop the hosted run uses, including credits (`Wallet`) and owner actions (`OwnerAction`).
+- `external_state = True` on an App: its state lives outside, so Plural refreshes it and never resets or restores it. Only a live Benchmark takes one.
+- `schedule.calendar: XNYS` skips the exchange's holidays and honors its early closes; `live.credentials` names credentials every roster Agent must have bound.
+- `plural validate` refuses a credential's value or a live binding written in any project file.
+- `HostedTracker.emit_live()` sends a live event about a local execution, addressed to its hosted execution.
+- `App.trial_key`: a stable, opaque key an App can tag its outside records with. In a live run it is the same for the run, roster entry and Task across every segment, restart and lost checkpoint; in any other Job it is drawn from the Job and Trial. It is set before `reset()` and `refresh()`, and the Agent sees it only if the App shows it. `run_offline` keeps its run's id in `run.json` in its state folder.
+- `SimClock(hold_segments=True)` stands still while each segment starts and winds down, so the time a machine takes to start a sandbox never counts as market time.
 
 ### Changed
 
+- The native Harness treats a Task without `max_seconds` as open-ended, as a live Benchmark's Tasks are.
+- A detached or live run's sandbox closes `/workspace/detached` (the run's log, the project and the Job's records) and its config folder to every user but the runner's, mode 0700, before it unpacks anything.
+- One hosted credential may be bound to several roster Agents, as for a shared account; each Agent's binding serves all its Tasks.
+- A live segment ended for a pause records that pause as why it ended, even when the pause is over by the time the segment has wound down.
 - CI splits the tests into four shards and the examples into three, balanced by `.test_durations`. The weekly *Test durations* workflow times them on CI's runners and uploads a fresh file, `scripts/update_test_durations.py` does the same locally, and `scripts/run_examples.py` takes `--shard i/n`. A PR that changes only docs or Markdown skips the tests, the examples and the re-score image, and runs just the tests that read the docs.
 
 ### Fixed

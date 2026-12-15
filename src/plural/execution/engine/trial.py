@@ -16,6 +16,7 @@ from plural.execution.engine import collect, execute, plan, policy, score, setup
 from plural.execution.engine.plan import (
     GatewayKeys,
     GatewayUsageReader,
+    LiveSegment,
     ResumePoint,
     _Player,
 )
@@ -76,6 +77,8 @@ class TrialRunner:
 
     _begin = execute._begin
     _execute = execute._execute
+    _segment_seconds = execute._segment_seconds
+    _watch_segment = execute._watch_segment
     _run_player = execute._run_player
     _start_journal = execute._start_journal
     _write_journal = execute._write_journal
@@ -134,9 +137,12 @@ class TrialRunner:
         resume_from: ResumePoint | None = None,
         budget_usd: float | None = None,
         stream_records: bool = False,
+        live: LiveSegment | None = None,
     ) -> None:
         self.spec = spec
         self.job_spec = job_spec
+        self.live = live
+        """The live segment this execution runs, for a live Benchmark's runner."""
         self.stream_records = stream_records
         """Whether to mirror each execution's records as they happen, for a tracker."""
         self._stream: (

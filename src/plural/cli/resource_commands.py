@@ -1539,6 +1539,7 @@ def validate_project(
     the Task changes. Problems exit 1.
     """
     from plural.project.checks import check_report, refused_task_files
+    from plural.project.credential_scan import credential_problems
 
     space = workspace()
     results: list[dict[str, Any]] = []
@@ -1570,6 +1571,17 @@ def validate_project(
     if not results:
         raise ProjectError(
             "This project has no resources yet. Add one with `plural <kind> init NAME`."
+        )
+    leaks = credential_problems(space)
+    if leaks:
+        results.append(
+            {
+                "resource": "project files",
+                "valid": False,
+                "content_hash": None,
+                "problems": leaks,
+                "unfinished": [],
+            }
         )
     ready = [
         item["resource"].partition("/")[2]

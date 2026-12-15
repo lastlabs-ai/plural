@@ -227,7 +227,7 @@ async def _execution_requirements(
                 environ=self._job_environ,
             ),
         },
-        "lifetime_seconds": sandbox_lifetime(task),
+        "lifetime_seconds": sandbox_lifetime(task, self._segment_seconds()),
     }
     if runtime.network is None and self._gateway_key is not None:
         capabilities = await provider.capabilities()
@@ -254,7 +254,7 @@ async def _execution_environ(
     if self.gateway_keys is None or not needed:
         return self._job_environ
     cap = GATEWAY_KEY_MAX_SECONDS if self.agent.external is None else EXTERNAL_KEY_MAX_SECONDS
-    ttl = min(max(math.ceil(sandbox_lifetime(task)), 600), cap)
+    ttl = min(max(math.ceil(sandbox_lifetime(task, self._segment_seconds())), 600), cap)
     key = await asyncio.to_thread(self.gateway_keys, self.spec.trial_id, execution_id, ttl)
     if not key:
         return self._job_environ

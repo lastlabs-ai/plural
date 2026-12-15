@@ -1121,6 +1121,18 @@ class _Emit:
     event: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class _LiveEmit:
+    """A live event about a local execution, posted once its hosted twin is known."""
+
+    kind: str
+    payload: dict[str, Any]
+    trial_id: str
+    execution_id: int
+    ingest_key: str | None
+    timestamp: str
+
+
 _IDLE = object()
 """What the tracker's thread acts on when nothing was queued in time."""
 
@@ -1184,9 +1196,10 @@ class HostedTracker:
         self._heartbeat_seconds = heartbeat_seconds
         self._tail_seconds = tail_seconds
         self._events_per_second = events_per_second
-        self._queue: queue.Queue[ProgressEvent | _KeyRequest | _UsageRequest | _Emit | None] = (
-            queue.Queue()
-        )
+        self._queue: queue.Queue[
+            ProgressEvent | _KeyRequest | _UsageRequest | _Emit | _LiveEmit | None
+        ] = queue.Queue()
+        self._live_numbers: dict[tuple[str, str], int] = {}
         self._hosted: dict[_HostedKey, str] | None = None
         self._executions: dict[tuple[str, int], str] = {}
         self._active: set[str] = set()
@@ -1218,6 +1231,33 @@ class HostedTracker:
         with any streamed records; a failure lands in ``errors``.
         """
         self._queue.put(_Emit(dict(event)))
+
+    def emit_live(
+        self,
+        kind: str,
+        payload: dict[str, Any],
+        *,
+        trial_id: str,
+        execution_id: int,
+        ingest_key: str | None = None,
+        timestamp: str | None = None,
+    ) -> None:
+        """Queue a :func:`live_event` about a local execution, such as a live run's ``status``.
+
+        The tracker addresses it to the execution's hosted Trial and execution.
+        Without ``ingest_key`` it is numbered in its hosted execution, as
+        ``{execution}:{kind}:{n}``. Safe to call from any thread.
+        """
+        self._queue.put(
+            _LiveEmit(
+                kind,
+                dict(payload),
+                trial_id,
+                execution_id,
+                ingest_key,
+                timestamp or datetime.now(timezone.utc).isoformat(),
+            )
+        )
 
     def close(self, *, cancelled: bool = False) -> list[str]:
         """Report everything queued, then stop.
@@ -1306,6 +1346,11 @@ class HostedTracker:
                 event.reply.set_result(self._metered(event))
             elif isinstance(event, _Emit):
                 self._outbox.append(event.event)
+            elif isinstance(event, _LiveEmit):
+                try:
+                    self._live(event)
+                except Exception as exc:  # noqa: BLE001
+                    self._fail(exc)
             elif isinstance(event, ProgressEvent):
                 try:
                     self._handle(event)
@@ -1357,6 +1402,38 @@ class HostedTracker:
             self._fail(exc)
             return False
         return True
+
+    def _live(self, event: _LiveEmit) -> None:
+        target = self._target(event.trial_id)
+        if target is None:
+            raise PublishError(f"No hosted Trial for local Trial {event.trial_id}")
+        execution = self._executions.get((event.trial_id, event.execution_id))
+        key = event.ingest_key
+        if execution is None:
+            # An event about an execution that has not started yet, such as a
+            # rebinding announced before a segment, goes on the latest one, keyed
+            # by its time so a restarted runner never reuses the key.
+            known = [
+                hosted
+                for (trial, number), hosted in self._executions.items()
+                if trial == event.trial_id and number <= event.execution_id
+            ]
+            execution = known[-1] if known else f"{target}:{event.execution_id}"
+            key = key or f"{execution}:{event.kind}:at:{event.timestamp}"
+        if key is None:
+            number = self._live_numbers.get((execution, event.kind), 0) + 1
+            self._live_numbers[(execution, event.kind)] = number
+            key = f"{execution}:{event.kind}:{number}"
+        self._outbox.append(
+            live_event(
+                event.kind,
+                event.payload,
+                stream_id=target,
+                execution_id=execution,
+                ingest_key=key,
+                timestamp=event.timestamp,
+            )
+        )
 
     def _target(self, trial_id: str) -> str | None:
         trial = self._local.get(trial_id)

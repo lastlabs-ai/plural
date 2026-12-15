@@ -65,6 +65,7 @@ CREDIT_PAUSE_VARIABLE = "PLURAL_CREDIT_PAUSE_SECONDS"
 # plural.harness.deadline.STOP_VARIABLE; this runner imports nothing from plural.
 STOP_VARIABLE = "PLURAL_STOP_SECONDS"
 DEFAULT_CREDIT_PAUSE_SECONDS = 3600.0
+_OPEN_SECONDS = 366 * 86400.0
 _CREDIT_POLL_SECONDS = 30.0
 _TURN_POLL_SECONDS = (0.1, 0.25, 0.5, 1.0)
 _ACTION_GRACE_SECONDS = 10.0
@@ -355,7 +356,9 @@ def _run(
     raw_turns = limits.get("max_turns")
     # A missing or null turn cap means no limit. Time still stops the run.
     max_turns = None if raw_turns is None else int(raw_turns)
-    max_seconds = float(limits.get("max_seconds", 600))
+    raw_seconds = limits.get("max_seconds", 600)
+    # A live run leaves the episode's time open; each segment's runner stops it.
+    max_seconds = _OPEN_SECONDS if raw_seconds is None else float(raw_seconds)
     max_cost = limits.get("max_cost_usd")
     stop = float(os.environ.get(STOP_VARIABLE) or max_seconds)
     deadline = time.monotonic() + min(max_seconds, stop)
@@ -394,12 +397,16 @@ def _run(
             if isinstance(item, dict) and item.get("role") != "system"
         ]
         episode.messages.extend([{"role": "system", "content": system}, *history])
-        after = _after_history(resume, reset)
+        after = "\n\n".join(
+            part for part in (str(resume.get("gap") or ""), _after_history(resume, reset)) if part
+        )
         if after:
             episode.messages.append({"role": "user", "content": after})
     else:
         if resume is not None:
             prompt = _resumed_prompt(prompt, resume, reset)
+            if resume.get("gap"):
+                prompt = f"{resume['gap']}\n\n{prompt}"
         episode.messages.extend(
             [
                 {"role": "system", "content": system},
