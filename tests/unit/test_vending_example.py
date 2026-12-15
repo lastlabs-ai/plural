@@ -15,7 +15,7 @@ import pytest
 
 from plural.apps.host import AppHost
 from plural.project import Project
-from plural.project.checks import _heldout_sections, plan_checks
+from plural.project.checks import _heldout_sections, plan_checks, run_checks
 from plural.project.resources import ResourceRef, Workspace
 from plural.verifiers import CodeVerifier, Episode
 
@@ -170,3 +170,17 @@ def test_validate_warns_below_ten_held_out_tasks() -> None:
     assert "needs 10 shared Tasks" in line.detail and "3 held-out Tasks" in line.detail
     assert _heldout_sections(10)[0].lines[0].mark == "ok"
     assert _heldout_sections(0) == () and _heldout_sections(None) == ()
+
+
+def test_the_probes_run_on_tasks_whose_verifiers_have_only_number_checks(
+    workspace: Workspace,
+) -> None:
+    # Several Tasks share one probe Job, as a Benchmark; with no scored check it
+    # must rank on a number check, or the Benchmark is refused before any probe runs.
+    plan = plan_checks(workspace, ["vend-quarter", "vend-quarter-s2"])
+    checks = run_checks(workspace, plan, probes=("noop",), concurrency=2)
+    assert [check.task for check in checks] == ["vend-quarter", "vend-quarter-s2"]
+    for check in checks:
+        (result,) = check.probes
+        assert result.probe == "noop" and result.status in {"passed", "failed"}, result
+        assert result.trial_id is not None
