@@ -32,6 +32,7 @@ import time
 from collections import deque
 from collections.abc import Collection, Iterator, Mapping
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1288,7 +1289,7 @@ class HostedTracker:
         self._queue.put(request)
         try:
             return request.reply.result(timeout=_KEY_TIMEOUT_SECONDS)
-        except TimeoutError:
+        except FutureTimeout:
             return None
 
     def gateway_usage(self, trial_id: str, execution_id: int) -> GatewayUsage | None:
@@ -1302,7 +1303,7 @@ class HostedTracker:
         self._queue.put(request)
         try:
             return request.reply.result(timeout=_KEY_TIMEOUT_SECONDS)
-        except TimeoutError:
+        except FutureTimeout:
             return None
 
     def _metered(self, request: _UsageRequest) -> GatewayUsage | None:
