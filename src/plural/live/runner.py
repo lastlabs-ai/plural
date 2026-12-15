@@ -533,7 +533,7 @@ class LiveRunner(JobRunner):
 
     async def _beat(self) -> None:
         """Wait one heartbeat, or less when a Trial changes state."""
-        with contextlib.suppress(TimeoutError):
+        with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(
                 self._lane_changed(), timeout=self.clock.real_seconds(self.heartbeat_seconds)
             )
@@ -584,7 +584,7 @@ class LiveRunner(JobRunner):
             if lane.budget_day == day or (lane.rest_until is not None and now < lane.rest_until):
                 kind = "measure"
             if lane.retry_at is not None and now < lane.retry_at:
-                with contextlib.suppress(TimeoutError):
+                with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(
                         self._changed.wait(),
                         timeout=self.clock.real_seconds((lane.retry_at - now).total_seconds()),
@@ -638,7 +638,7 @@ class LiveRunner(JobRunner):
                 segment.end.set()
                 return wanted
             wait = min(self.clock.real_seconds(left), _ON_CLOCK_POLL_SECONDS)
-            with contextlib.suppress(TimeoutError):
+            with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._changed.wait(), timeout=max(wait, 0.01))
         return None
 

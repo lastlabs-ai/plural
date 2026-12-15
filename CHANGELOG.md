@@ -79,6 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The cache of archived packages works the same way, and no longer repairs or removes a
   cached package another process may be reading.
 - `plural validate` runs its probes on a project whose Verifiers declare only number checks, such as `examples/vending-sim`. The probes' internal Benchmark ranked on `score`, which such Tasks don't have, so it was refused before any probe ran. It now ranks on one of the number checks.
+- Live runs work on Python 3.10. A heartbeat, a retry wait, or a segment's timer that ran out raised `asyncio.TimeoutError`, which Python 3.10 doesn't treat as the built-in `TimeoutError`, so the run crashed instead of carrying on. A gateway key or usage lookup that timed out on 3.10 raised instead of returning nothing.
 
 ## [0.41.0] - 2026-12-14
 
