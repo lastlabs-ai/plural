@@ -391,7 +391,7 @@ async def _watch_segment(
     host = attempt.host
     if live is None:
         return
-    with contextlib.suppress(TimeoutError):
+    with contextlib.suppress(asyncio.TimeoutError):
         await asyncio.wait_for(live.end.wait(), timeout=live.seconds)
     if live.closing is not None:
         live.closing()
@@ -408,7 +408,7 @@ async def _watch_segment(
         await self.request_segment_end(live.reason, grace_seconds=live.grace_seconds)
     except Exception as exc:  # noqa: BLE001 - the grace and the stop below still apply
         logger.warning("Trial %s segment-end request: %s", self.spec.trial_id, exc)
-    with contextlib.suppress(TimeoutError):
+    with contextlib.suppress(asyncio.TimeoutError):
         await asyncio.wait_for(asyncio.shield(harness), timeout=live.grace_seconds)
     if not harness.done():
         live.stopped = True
@@ -424,7 +424,7 @@ async def _measure_segment(self: TrialRunner, attempt: _Attempt) -> None:
     assert live is not None
     if live.started is not None:
         live.started()
-    with contextlib.suppress(TimeoutError):
+    with contextlib.suppress(asyncio.TimeoutError):
         await asyncio.wait_for(live.end.wait(), timeout=live.seconds)
     if live.closing is not None:
         live.closing()
