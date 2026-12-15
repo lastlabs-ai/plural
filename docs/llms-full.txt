@@ -3147,13 +3147,41 @@ Limits:
 - A site behind a shared CDN address can be reached by naming a neighbor at that
   address.
 - DNS goes only to the sandbox's resolvers, but DNS over HTTPS on port 443 is allowed.
-- The Harness's setup runs before the rules, so a setup step that downloads
-  something has the whole internet.
-- Only Daytona enforces a deny list. The `local` Runtime refuses `mode: open` with a
-  deny list. Nothing on your machine could hold the Agent to it, and an unenforced
-  list would look like protection. Docker refuses it too: Plural's Docker
-  sandboxes drop `NET_ADMIN`. A detached run and an External Agent refuse it, because
-  the Agent runs where the list can't reach.
+- The Harness's setup isn't filtered. It runs as root, because it installs system
+  packages, and root is never redirected. Installing the rules earlier wouldn't
+  change that. Setup runs before the Task, the Agent's user, or any key reaches
+  the sandbox. Verified (open network) rests on what setup can't change: no
+  provider key reaches the Agent's user, and every model call goes through the
+  gateway. Like App isolation, it assumes setup leaves the Agent no way to root.
+- The `local` Runtime on your machine refuses `mode: open` with a deny list.
+  Nothing there could hold the Agent to it, and an unenforced list would look like
+  protection. Docker refuses it too: Plural's Docker sandboxes drop `NET_ADMIN`. An
+  External Agent refuses it, because the Agent runs where the list can't reach.
+
+In a detached run, every Trial plays on the `local` Runtime inside one Daytona
+sandbox. That sandbox has one deny list: every Environment's list, joined. Each
+Trial's Agent runs as the same user, so a Trial without a deny list in that run is
+filtered too. Before each Trial's Agent starts, Plural installs the same proxy and
+rules for the Agent's user, and each seat's, through `sudo`. The App host's user
+and root are left alone. Installing again keeps a running proxy and the rules, and
+adds only a missing user, so Trials running at once are never cut off. After the
+sandbox stops and starts again, the rules and the proxy are gone, and the next
+install puts them back. A detached sandbox whose network isn't public refuses a
+deny list, and so does a Trial that denies a host the sandbox doesn't.
+
+A runner that starts the Agent itself, outside `plural run`, calls the same
+install first, and again whenever the sandbox resumes:
+
+```python
+from plural.sandbox.egress import NetworkEnforcement
+from plural.sandbox.network import install_open_network, open_network_users
+
+async def before_the_agent_starts(deny: list[str]) -> NetworkEnforcement:
+    agent_uids, exempt_uids = open_network_users(seats=0)
+    return await install_open_network(
+        deny=deny, agent_uids=agent_uids, exempt_uids=exempt_uids
+    )
+```
 
 ### Verified with an open network
 

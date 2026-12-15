@@ -149,21 +149,34 @@ def test_deny_entries_take_hosts_wildcards_addresses_ranges_and_groups() -> None
     assert set(model_provider_hosts()) <= set(expand_hosts([MODEL_PROVIDERS]))
 
 
-def test_a_local_run_with_a_deny_list_is_refused_because_nothing_could_enforce_it() -> None:
+async def test_a_local_run_with_a_deny_list_is_refused_because_nothing_could_enforce_it() -> None:
+    from plural.sandbox.local import LocalProvider
+
     runtime = EnvironmentRuntime.local(network="open", denied_hosts=("api.openai.com",))
-    assert runtime.target_exclusions()[ExecutionTarget.LOCAL] == "cannot enforce a deny list"
     environment = EnvironmentDefinition(name="desk", runtime=runtime)
     agent = AgentDefinition(name="agent", model="test/model")
-    with pytest.raises(Exception, match="cannot enforce a deny list"):
+    local = await LocalProvider().capabilities()
+    assert SandboxCapability.NETWORK_DENYLIST not in local.capabilities
+    with pytest.raises(Exception, match="network_denylist .* not enforceable by provider 'local'"):
         resolve_effective_policy(
             environment=environment,
             agent=agent,
             grant=None,
             project=ProjectPolicy.permissive(allow_unsafe_local=True),
-            provider=_capabilities("local", frozenset(SandboxCapability)),
+            provider=local,
             requested_target=ExecutionTarget.LOCAL,
         )
-    assert EnvironmentRuntime.local(network="open").target_exclusions() == {}
+    detached = _capabilities("local", local.capabilities | {SandboxCapability.NETWORK_DENYLIST})
+    policy = resolve_effective_policy(
+        environment=environment,
+        agent=agent,
+        grant=None,
+        project=ProjectPolicy.permissive(allow_unsafe_local=True),
+        provider=detached,
+        requested_target=ExecutionTarget.LOCAL,
+    )
+    assert policy.requirements.network_denylist == ("api.openai.com",)
+    assert SandboxCapability.NETWORK_DENYLIST in policy.enforced
 
 
 async def test_only_daytona_claims_a_deny_list_and_docker_preflight_refuses_one() -> None:

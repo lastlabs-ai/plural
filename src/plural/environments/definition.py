@@ -585,8 +585,6 @@ class EnvironmentRuntime(FrozenModel):
         reasons: dict[ExecutionTarget, str] = {}
         if self.network in {NetworkMode.NONE, NetworkMode.RESTRICTED}:
             reasons[ExecutionTarget.LOCAL] = f"cannot enforce network={self.network.value}"
-        elif self.network is NetworkMode.OPEN and self.denied_hosts:
-            reasons[ExecutionTarget.LOCAL] = "cannot enforce a deny list"
         elif not self.allow_unsafe_local:
             reasons[ExecutionTarget.LOCAL] = "allow_unsafe_local is required for local execution"
         if self.persistent:

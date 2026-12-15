@@ -180,6 +180,25 @@ def sandbox_network(plan: RunPlan, env: Mapping[str, str]) -> tuple[NetworkMode,
     )
 
 
+def sandbox_denylist(plan: RunPlan) -> tuple[str, ...]:
+    """The hosts the sandbox's Agent users can't reach: every Environment's deny list.
+
+    The sandbox has one, because every Trial's Agent runs as the same user;
+    Plural enforces it in the sandbox for the Trials that deny hosts.
+
+    Returns:
+        The expanded hosts, empty when no Environment denies any.
+    """
+    from plural.sandbox.network import expand_hosts
+
+    return expand_hosts(
+        host
+        for task in plan.spec.tasks
+        if task.environment.runtime.network is NetworkMode.OPEN
+        for host in task.environment.runtime.denied_hosts
+    )
+
+
 def lifetime_seconds(plan: RunPlan) -> float:
     """How long the sandbox may live: every Trial's time limit, run in turn, plus an hour.
 
@@ -343,6 +362,7 @@ async def launch(
             image_identity=handle.image_identity,
             network=network,
             network_allowlist=hosts,
+            network_denylist=sandbox_denylist(plan) if network is NetworkMode.PUBLIC else (),
             conformance=report.model_dump(mode="json") if report is not None else None,
         )
         with tempfile.TemporaryDirectory() as scratch:
