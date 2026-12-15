@@ -516,8 +516,15 @@ def resolve_builtin_package(name: str, kwargs: dict[str, Any] | None = None) -> 
         environment_names=spec.environment_names,
         outputs=(FileDeclaration(path="result.json"),),
         artifacts=(
-            FileDeclaration(path="trajectory.jsonl"),
+            # The self loop writes no trajectory: agent.complete records its model calls
+            # in the episode instead.
+            FileDeclaration(path="trajectory.jsonl", required=name != SELF_LOOP),
             FileDeclaration(path="logs.txt", required=False),
+            *(
+                (FileDeclaration(path="episode.jsonl", required=False),)
+                if name == SELF_LOOP
+                else ()
+            ),
         ),
         trajectory_path="trajectory.jsonl",
     )

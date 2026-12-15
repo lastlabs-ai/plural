@@ -24,9 +24,11 @@ from plural import (
 )
 from plural.common import ErrorCode
 from plural.execution.engine import ExecutionFailure, _harness_environment
+from plural.execution.engine.trial import TrialRunner
 from plural.harness import native_runner
 from plural.harness.packages import native_actions_v1, native_chat_v1
 from plural.jobs import AgentBinding
+from plural.volumes import LocalVolumeStore, VolumeSnapshotter
 
 
 class _AgentServer(BaseHTTPRequestHandler):
@@ -242,3 +244,70 @@ def test_a_local_runtime_names_the_packages_it_lacks(
     message = str(failure.value)
     assert "does not have: surely-not-installed-xyz>=1." in message
     assert "pip install 'surely-not-installed-xyz>=1'" in message
+
+
+def answered_paid_in_the_end(episode: Episode) -> VerifierOutput:
+    paid = "PAID" in str(episode.answer)
+    return VerifierOutput(checks={"paid": paid}, evidence=(f"PAID in the answer: {paid}",))
+
+
+def test_harness_self_runs_against_an_endpoint(
+    agent_server: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    monkeypatch.delenv("PLURAL_API_KEY", raising=False)
+    monkeypatch.delenv("PLURAL_GATEWAY_URL", raising=False)
+    monkeypatch.setenv("ACME_KEY", "sk-acme")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValidationError, match="volume: true"):
+        Agent(model="acme/agent", endpoint=agent_server, harness="self")
+    with pytest.raises(ValidationError, match="reflection_turns"):
+        Agent(
+            model="acme/agent",
+            endpoint=agent_server,
+            harness="self",
+            volume=True,
+            harness_config={"reflection_turns": 9},
+        )
+    agent = Agent(
+        model="acme/agent",
+        endpoint=agent_server,
+        endpoint_key="ACME_KEY",
+        harness="self",
+        volume=True,
+        harness_config={"reflection": False},
+    )
+    artifacts = {
+        item.path: item.required for item in agent._resolved_package().definition.artifacts
+    }
+    assert artifacts["trajectory.jsonl"] is False
+    assert artifacts["episode.jsonl"] is False
+    task = Task(
+        name="refund-01",
+        instructions="Say PAID.",
+        environment=Environment(name="support", runtime=Runtime.local()),
+        verifiers=[
+            CodeVerifier(
+                name="paid",
+                run=answered_paid_in_the_end,
+                checks=(Check(name="paid", pass_fail=True),),
+            )
+        ],
+    )
+
+    store = LocalVolumeStore(tmp_path / "volumes")
+    memory = VolumeSnapshotter(store, volume_id=store.create_volume("agent"), root=tmp_path / "m")
+    original = TrialRunner.__init__
+
+    def with_volume(self: TrialRunner, *args: Any, **kwargs: Any) -> None:
+        original(self, *args, **kwargs)
+        self.volume = memory
+
+    monkeypatch.setattr(TrialRunner, "__init__", with_volume)
+
+    result = Job(task, agents=[agent], allow_local_models=True).run()
+
+    trial = result.trials[0]
+    assert trial.status == "succeeded", trial.error_message
+    assert trial.score == 1.0
+    path, authorization, _ = _AgentServer.requests[-1]
+    assert (path, authorization) == ("/v1/chat/completions", "Bearer sk-acme")
