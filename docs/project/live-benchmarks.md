@@ -145,8 +145,18 @@ Plural's own side of the run saves the folder, never the Agent's OS user:
 Files are stored once per organization, by their SHA-256. A version's id is the SHA-256
 of its file list, so the same files always make the same version.
 
-In this version, `plural run` doesn't mount a Volume yet; the live runner that does
-comes next. You can save versions yourself with `plural.volumes`:
+### One Volume for all of an Agent's Trials
+
+A live run mounts the Agent's Volume for each of its segments and saves it at the
+segment's end. An Agent's Trials run at the same time and share its one Volume. The
+first segment to start mounts it. A segment that starts while another runs joins the
+folder as it stands. Saves are taken one at a time, each parented on the last.
+
+In the run's sandbox, the folder is `/memory/<agent>`, owned by the Agent's OS user at
+mode 0700. The file tools still call it `/memory`. A loop's own code finds the folder
+with `plural.harness.seed.memory_root(environment)`.
+
+You can save versions yourself with `plural.volumes`:
 
 ```python
 import tempfile
@@ -227,15 +237,14 @@ so the Agent can copy it and change it. For a smaller change, subclass the seed:
 
 ```python
 # In the Volume, as /memory/harness/harness.py
-from pathlib import Path
-
-from plural.harness.seed import SeedHarness
+from plural.harness.seed import SeedHarness, memory_root
 
 
 class MyLoop(SeedHarness):
     def instructions(self, environment):
-        rules = Path("/memory/rules.md")
-        if rules.is_file():
+        memory = memory_root(environment)
+        rules = memory / "rules.md" if memory is not None else None
+        if rules is not None and rules.is_file():
             return "# My rules\n" + rules.read_text()
         return ""
 ```
@@ -338,6 +347,17 @@ If the sandbox stops reporting for three minutes, Plural starts a new one from t
 checkpoints. They are saved every five minutes during a session. Each restart is a
 `status` event.
 
+### Each Agent keeps to itself
+
+The roster's Agents share one sandbox. Each one's Harness runs as an OS user of its own:
+`live-0`, `live-1`, and so on, by its place in the roster. Only that user and the
+App host can enter its Trials' folders, and only that user can read its Volume. So one
+Agent can't read, change, or signal another's files or processes.
+
+On an open network, the deny list applies to every one of those users. It is installed
+again each time the sandbox starts, before any segment runs. A sandbox that can't make
+the users doesn't start the run.
+
 ## Apps with outside State
 
 An App whose State lives in an outside system, such as a brokerage account, sets
@@ -397,10 +417,14 @@ result = run_offline(
 Its events go to `.plural/live/support-triage/live-events.jsonl`. The run's id goes to
 `run.json` there, so a later call carries on the same run. `SimClock(...,
 hold_segments=True)` stands still while each segment starts and winds down. A slow
-machine then plays the same run as a fast one. It suits one Agent at a time. `wallet=Wallet(...)`
-plays the credits, and `owner=[OwnerAction(...)]` plays pauses, resumes, stops, and
-rebindings at set times. Without a wallet, `PLURAL_BUDGET_LIMIT_USD` and
-`PLURAL_BUDGET_SPENT_USD` give each Agent's Harness its day's budget.
+machine then plays the same run as a fast one. Each segment ends when the run's time is
+up. Every running segment's App host stops and starts with the clock, so several Agents
+and Tasks keep one time. `wallet=Wallet(...)` plays the credits, and
+`owner=[OwnerAction(...)]` plays pauses, resumes, stops, and rebindings at set times.
+`volumes=True` gives each Agent a Volume, kept in the folder of the run's records.
+
+Each Agent's Harness is told its day's budget in `PLURAL_BUDGET_LIMIT_USD` and
+`PLURAL_BUDGET_SPENT_USD`. `PLURAL_BUDGET_PRICES` holds its model's catalog prices.
 
 ## Know what you spend
 

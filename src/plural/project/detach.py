@@ -280,9 +280,11 @@ _LIVE_START = (
     'project="$HOME/{folder}"; '
     + _SETUP.format(remote=REMOTE, project='"$project"', wheel="{wheel}", venv=_VENV)
     + '; export PATH={venv}/bin:"$PATH" PLURAL_CONFIG_HOME={remote}/config; cd "$project" && '
-    'setsid nohup plural run --live-run "$PLURAL_LIVE_RUN_ID" > {remote}/run.log 2>&1 '
-    "< /dev/null & echo $!\n"
+    'setsid nohup sudo -n -E env PATH="$PATH" plural run --live-run "$PLURAL_LIVE_RUN_ID" '
+    "> {remote}/run.log 2>&1 < /dev/null & echo $!\n"
 )
+"""The runner runs as root: it makes each roster Agent's OS user and mounts its
+Volume, which only that user can read."""
 
 
 def live_bundle(workspace: Workspace, extra: Mapping[str, bytes]) -> bytes:

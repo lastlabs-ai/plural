@@ -59,6 +59,7 @@ AGENT_FIELDS = (
 )
 """The envelope fields the Agent may see. Everything else stays in the host."""
 _AGENT_INFO = ("step", "error")
+_WALL_POLL_SECONDS = 0.25
 EPISODE_OVER = "The episode is over; the App host takes no more actions."
 
 
@@ -351,6 +352,24 @@ class AppHost:
             return time.time()
         real, wall = self._wall_origin
         return wall + (time.monotonic() - real) * self._wall_speed
+
+    def set_wall(self, at: float, speed: float) -> dict[str, Any]:
+        """Follow the run's clock: it is ``at`` now, and moves ``speed`` times real time.
+
+        A run whose clock stands still, such as while another of its segments
+        starts, sends a speed of 0; measurements wait until it moves again.
+
+        Returns:
+            The wall time it is now.
+
+        Raises:
+            ValueError: When ``at`` or ``speed`` isn't a usable number.
+        """
+        if not math.isfinite(at) or not speed >= 0 or not math.isfinite(speed):
+            raise ValueError("at must be a time and speed a number of 0 or more")
+        self._wall_origin = (time.monotonic(), float(at))
+        self._wall_speed = float(speed)
+        return {"at": self.wall_time()}
 
     def end_segment(self, message: str) -> dict[str, Any]:
         """End a live segment at a safe point: between actions.
@@ -1178,21 +1197,22 @@ class AppHost:
 
         Each tick holds the host lock, so it never runs while an action does.
         It runs whether or not the Agent acts. A tick that falls behind skips
-        the periods it missed rather than measuring them all at once.
+        the periods it missed rather than measuring them all at once. Periods
+        are wall time, on the run's clock, which :meth:`set_wall` may move.
         """
         periods = [
-            (self._wall_every or float(hook.every["wall_seconds"])) / self._wall_speed
-            for hook in hooks
-            if hook.every
+            self._wall_every or float(hook.every["wall_seconds"]) for hook in hooks if hook.every
         ]
-        started = time.monotonic()
+        started = self.wall_time()
         due = [started + period for period in periods]
         while not self._wall_stop.is_set():
-            wait = min(due) - time.monotonic()
+            wait = min(due) - self.wall_time()
             if wait > 0:
-                self._wall_stop.wait(wait)
+                # Look again at least every quarter second: the run's clock may move.
+                real = wait / self._wall_speed if self._wall_speed > 0 else _WALL_POLL_SECONDS
+                self._wall_stop.wait(min(real, _WALL_POLL_SECONDS))
                 continue
-            now = time.monotonic()
+            now = self.wall_time()
             ready = [hook for hook, moment in zip(hooks, due, strict=True) if moment <= now]
             with self.lock:
                 if self._wall_stop.is_set() or self.finished:

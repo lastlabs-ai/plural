@@ -32,7 +32,7 @@ from plural.jobs import JobSpec
 from plural.live.clock import Clock, SimClock
 from plural.live.runner import FolderCheckpoints, LiveResult, LiveRunner, Segment
 from plural.live.schedule import DesiredState, LiveCalendar, desired_state
-from plural.live.volumes import Snapshotter, local_snapshotter
+from plural.live.volumes import SharedVolume, local_volume
 from plural.metrics import METRICS_FILE
 from plural.tasks import LiveSettings
 
@@ -353,8 +353,8 @@ async def run_offline_async(
     sink = FileSink(state_dir / EVENTS_FILE)
     wanted = set(live.roster) if volumes is True else set(volumes or ())
     secrets = [value for values in (credentials or {}).values() for value in values.values()]
-    snapshotters: dict[str, Snapshotter] = {
-        agent: local_snapshotter(
+    agent_volumes: dict[str, SharedVolume] = {
+        agent: local_volume(
             state_dir / "volumes",
             volume_id=f"{agent}-memory",
             folder=state_dir / "memory" / agent,
@@ -369,7 +369,7 @@ async def run_offline_async(
         checkpoints=FolderCheckpoints(state_dir / "checkpoints"),
         clock=clock,
         heartbeat_seconds=heartbeat_seconds,
-        volumes=snapshotters,
+        volumes=agent_volumes,
         store=options.pop("store", None) or JobStore(state_dir / "jobs"),
         environ=dict(environ or {}),
         key_check=None,

@@ -370,41 +370,63 @@ def test_a_segment_end_measures_saves_and_truncates_every_later_step() -> None:
         environment.close()
 
 
-# Volumes around each segment (a stand-in for L5's snapshotter until it lands).
+# Volumes around each segment.
 
 
 def test_a_volume_saves_a_version_each_segment_and_never_a_credential(tmp_path: Path) -> None:
-    from plural.live.volumes import StandInSnapshotter, StandInVolumeStore, version_payload
+    from plural.live.volumes import local_volume
+    from plural.volumes import version_event
 
     folder = tmp_path / "memory"
-    snapshotter = StandInSnapshotter(
-        StandInVolumeStore(tmp_path / "store"),
-        volume_id="alpha-memory",
-        root=folder,
-        secret_values=[SECRET],
+    volume = local_volume(
+        tmp_path / "store", volume_id="alpha-memory", folder=folder, secret_values=[SECRET]
     )
-    assert snapshotter.start(None) is None
+    assert volume.start(None) is None
     (folder / "notes.md").write_text("bought AAPL")
     (folder / "leak.txt").write_text(f"key={SECRET}")
-    first = snapshotter.end(execution_id="1", source="segment_end")
+    first = volume.end(execution_id="1", source="segment_end")
     assert first.changed and first.version is not None
-    assert first.skipped == [("leak.txt", "secret: credential")]
-    event = version_payload(first, agent_id="alpha", source="segment_end")
+    assert [path for path, _ in first.skipped] == ["leak.txt"]
+    event = version_event(first, agent_id="alpha", source="segment_end")
     assert event is not None
     payload, key = event
     assert payload["diff_summary"]["added"] == ["notes.md"] and key.startswith("alpha-memory:")
     # The next segment starts from that version, without the file that held the key.
-    started = snapshotter.start(None)
+    started = volume.start(None)
     assert started is not None and started.version == first.version.version
     assert sorted(path.name for path in folder.iterdir()) == ["notes.md"]
-    unchanged = snapshotter.end(execution_id="2", source="segment_end")
+    unchanged = volume.end(execution_id="2", source="segment_end")
     assert (
         not unchanged.changed
-        and version_payload(unchanged, agent_id="alpha", source="segment_end") is None
+        and version_event(unchanged, agent_id="alpha", source="segment_end") is None
     )
     assert SECRET.encode() not in b"".join(
         path.read_bytes() for path in (tmp_path / "store").rglob("*") if path.is_file()
     )
+
+
+def test_one_agents_trials_share_its_volume_without_wiping_each_other(tmp_path: Path) -> None:
+    from plural.live.volumes import local_volume
+
+    folder = tmp_path / "memory"
+    volume = local_volume(tmp_path / "store", volume_id="alpha-memory", folder=folder)
+    volume.start(None)
+    (folder / "trading.md").write_text("one Task's notes")
+    # A second Trial of the same Agent starts mid-segment: it joins the folder as it stands.
+    volume.start(None)
+    assert (folder / "trading.md").read_text() == "one Task's notes"
+    (folder / "research.md").write_text("the other Task's notes")
+    first = volume.end(execution_id="1", source="segment_end")
+    assert first.version is not None and volume.users == 1
+    # The Trial still running keeps its folder; its save follows the first in one line.
+    assert (folder / "research.md").is_file()
+    (folder / "trading.md").write_text("more")
+    second = volume.end(execution_id="2", source="segment_end")
+    assert second.parent == first.version.version and volume.users == 0
+    # The next segment, with no other holding it, mounts the latest version afresh.
+    started = volume.start(None)
+    assert second.version is not None and started == second.version
+    assert sorted(path.name for path in folder.iterdir()) == ["research.md", "trading.md"]
 
 
 # Checkpoints between sandboxes.
@@ -819,7 +841,7 @@ def test_a_segment_ended_for_a_pause_keeps_that_reason_once_the_pause_is_over() 
 
     async def play() -> str:
         runner.desired = wants("paused", "low_balance")
-        wanted = await runner._end_when_wanted(lane, "agent", segment)
+        wanted = await runner._end_when_wanted(lane, "agent", segment, _ny(2026, 12, 23, 16, 0))
         # The top-up lands while the segment is still winding down.
         runner.desired = wants("running")
         return runner._why_ended(lane, "agent", segment, result, wanted)

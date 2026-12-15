@@ -217,16 +217,21 @@ LIVE_STOP_GRACE_SECONDS = 60.0
 """How long a live segment's Harness has to stop after the segment ends before it is stopped."""
 
 
+HELD_CLOCK_ALLOWANCE_SECONDS = 900.0
+"""Real seconds a segment on a clock that stands still may run past its length:
+the time other segments of the run hold the clock while they start or wind down."""
+
+
 @dataclass(eq=False)
 class LiveSegment:
     """One segment of a live Trial: an execution that runs until it is told to end.
 
     The runner sets :attr:`end` to end it early, such as for a pause; it ends
-    on its own after ``seconds``. Either way the App host takes the close
-    measurement, marks a run checkpoint between actions, and cuts every later
-    step short with ``message``, and the Harness is stopped if it hasn't
-    stopped ``grace_seconds`` later. A segment that ends that way is not the
-    Agent's failure.
+    on its own after ``seconds``, unless :attr:`on_clock`. Either way the App
+    host takes the close measurement, marks a run checkpoint between actions,
+    and cuts every later step short with ``message``, and the Harness is
+    stopped if it hasn't stopped ``grace_seconds`` later. A segment that ends
+    that way is not the Agent's failure.
     """
 
     seconds: float
@@ -254,6 +259,14 @@ class LiveSegment:
     """Called when the segment starts running, its sandbox and App host ready."""
     closing: Callable[[], None] | None = None
     """Called when the segment ends, before it winds down."""
+    on_clock: bool = False
+    """The runner ends the segment on the run's clock, which may stand still while
+    other segments start; real deadlines then allow :data:`HELD_CLOCK_ALLOWANCE_SECONDS`."""
+    wall: Callable[[], tuple[float, float]] | None = None
+    """The run's time now, in seconds since the epoch, and its speed: 0 while it
+    stands still. The App host follows it each time :attr:`clock_moved` is set."""
+    clock_moved: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set by the runner whenever the run's clock may have stopped or started."""
 
 
 @dataclass(eq=False)

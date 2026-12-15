@@ -21,6 +21,7 @@ from plural.jobs import Job, JobSpec
 from plural.project.layout import AGENT, BENCHMARK, Project, ProjectError, ResourceRef
 from plural.project.resources import Workspace
 from plural.project.runs import RunPlan, pinned_inputs
+from plural.sandbox import NetworkMode
 from plural.sandbox.detached import SANDBOX_FILE, DetachedSandbox, sandbox_json
 from plural.tasks import Benchmark
 
@@ -205,7 +206,11 @@ def start_live(
     client_job = submit_client_job(workspace, client, spec, record)
     network, hosts = detach.sandbox_network(plan, environ)
     sandbox = DetachedSandbox(
-        provider="daytona", provider_version="live", network=network, network_allowlist=hosts
+        provider="daytona",
+        provider_version="live",
+        network=network,
+        network_allowlist=hosts,
+        network_denylist=detach.sandbox_denylist(plan) if network is NetworkMode.PUBLIC else (),
     )
     extra = {
         **detach.recording_files(
@@ -239,20 +244,30 @@ def run_hosted_live(
     Each Trial resumes from its last checkpoint there, so a sandbox started
     after a crash, or the next morning, picks up where the last one left off.
 
+    It runs as root. Each roster Agent's Harness runs as its own OS user, whose
+    Trial folders only it and the App host can enter and whose Volume, at
+    ``/memory/<agent>``, only it can read; the deny list is installed for
+    every one of those users before any segment runs.
+
     Returns:
         The runner's :class:`~plural.live.LiveResult`.
 
     Raises:
-        ProjectError: When the project was packaged for another run.
+        ProjectError: When the project was packaged for another run, or the
+            sandbox can't give each Agent an OS user of its own.
     """
     from plural.execution.report import HostedTracker
     from plural.execution.store import JobStore
     from plural.live.hosted import HostedCheckpoints, HostedControl, HostedSink
     from plural.live.network import install_open_network
     from plural.live.runner import LiveRunner
+    from plural.live.users import make_users, roster_users
+    from plural.live.volumes import SharedVolume
     from plural.project import detach
     from plural.project.runs import planned_record
     from plural.sandbox.detached import install, read_sandbox
+    from plural.sandbox.models import SandboxError
+    from plural.volumes import MEMORY_MOUNT, HostedVolumeStore
 
     run = client.request("GET", f"/live-runs/{live_run_id}")
     hosted_job_id, hosted_agents = detach.read_recording(workspace.project.root)
@@ -270,6 +285,29 @@ def run_hosted_live(
         client, store, spec, spec.plan(workspace.catalog), hosted_job_id, agents=hosted_agents
     )
     store.on_event = tracker.observe
+    assert spec.live is not None
+    users = roster_users(spec.live.roster)
+    try:
+        uids = make_users(users.values())
+    except SandboxError as exc:
+        raise ProjectError(
+            f"{exc} A live run gives each Agent an OS user of its own, so it didn't start."
+        ) from exc
+    volumes = HostedVolumeStore(client)
+    memory = {
+        binding.name: SharedVolume(
+            volumes,
+            volume_id=volumes.create_volume(
+                f"{binding.name}-memory",
+                agent_id=hosted_agents[binding.name][0] if binding.name in hosted_agents else None,
+                live_run_id=live_run_id,
+            ),
+            root=Path(MEMORY_MOUNT) / binding.name,
+            owner_uid=uids[users[binding.name]],
+        )
+        for binding in spec.agents
+        if binding.agent.volume and binding.name in users
+    }
     runner = LiveRunner(
         spec,
         control=HostedControl(client, live_run_id),
@@ -281,10 +319,12 @@ def run_hosted_live(
         environ=dict(environ),
         gateway_usage=tracker.gateway_usage,
         stream_records=True,
+        volumes=memory,
+        agent_users=users,
     )
 
     async def main() -> Any:
-        await install_open_network(plan)
+        await install_open_network(plan, uids.values())
         return await runner.run_live()
 
     try:

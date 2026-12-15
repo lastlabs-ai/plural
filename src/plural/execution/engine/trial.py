@@ -162,8 +162,11 @@ class TrialRunner:
         volume: VolumeSnapshotter | None = None,
         volume_version: str | None = None,
         emit: EventEmitter | None = None,
+        agent_user: str | None = None,
     ) -> None:
         self.spec = spec
+        self.agent_user = agent_user
+        """The Agent's own OS user, for a live run whose Agents share one sandbox."""
         self.volume = volume
         """The Agent's Volume, mounted for an Agent with ``volume: true``."""
         self.volume_version = volume_version

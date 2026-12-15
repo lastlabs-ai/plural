@@ -472,6 +472,15 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
             isolation = await provider.isolate_apps(handle)
             if isolation.app_user is None and requirements.isolation == "required":
                 raise ExecutionFailure(ErrorCode.ENVIRONMENT_FAILED, ISOLATION_REQUIRED)
+            if self.agent_user is not None and not self.seat_names:
+                isolation = await provider.isolate_agent(handle, self.agent_user, isolation)
+                if isolation.agent_user != self.agent_user:
+                    raise ExecutionFailure(
+                        ErrorCode.ENVIRONMENT_FAILED,
+                        f"Runtime {provider.name} could not run Agent "
+                        f"{self.spec.agent_name!r} as an OS user of its own, apart from "
+                        "the run's other Agents, so its segment did not start.",
+                    )
             await provider.upload_files(handle, staged, root=WORKSPACE)
             isolated = self._seats_isolated(task)
             if self.seat_names:

@@ -40,11 +40,23 @@ class Clock(Protocol):
         """Undo one :meth:`hold`."""
         ...
 
+    @property
+    def held(self) -> bool:
+        """Whether it stands still now."""
+        ...
+
+    @property
+    def can_hold(self) -> bool:
+        """Whether :meth:`hold` ever stops it, so real seconds don't measure its time."""
+        ...
+
 
 class SystemClock:
     """The real time."""
 
     speed = 1.0
+    held = False
+    can_hold = False
 
     def now(self) -> datetime:
         """The time it is on this clock.
@@ -87,8 +99,9 @@ class SimClock:
     With ``hold_segments``, the clock stands still while a segment starts and
     while it winds down, so only the time a segment actually runs counts. The
     time a machine takes to start a sandbox then never moves the market, and a
-    run's outcome doesn't depend on how fast the machine is. It suits one Agent
-    at a time: another Agent's App host keeps its own time while the clock holds.
+    run's outcome doesn't depend on how fast the machine is. Each running
+    segment's App host is told whenever the clock stops or starts, so its
+    measurements follow the run's time with several Trials at once.
 
     Args:
         start: The time the clock starts at, with a time zone.
@@ -118,6 +131,16 @@ class SimClock:
         self._holds = 0
         self._held_since = 0.0
         self._held = 0.0
+
+    @property
+    def held(self) -> bool:
+        """Whether a segment holds the clock now."""
+        return self._holds > 0
+
+    @property
+    def can_hold(self) -> bool:
+        """Whether segments hold it: ``hold_segments``."""
+        return self.hold_segments
 
     def _running(self) -> float:
         now = self._held_since if self._holds else time.monotonic()

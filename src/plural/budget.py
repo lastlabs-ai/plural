@@ -269,6 +269,27 @@ def catalog_cost(model: str, usage: Mapping[str, Any] | None) -> float | None:
     return estimate_cost(Usage.from_counts(prompt, completion), spec)
 
 
+def catalog_prices(model: str) -> str | None:
+    """The value of :data:`BUDGET_PRICES_VARIABLE` for ``model``, from the model catalog.
+
+    A Harness that can't read the catalog, such as the native loop, prices a
+    call whose response reports no cost from it.
+
+    Returns:
+        ``{"prompt": usd_per_token, "completion": usd_per_token}`` as JSON, or
+        ``None`` when the catalog doesn't price the model.
+    """
+    from plural.catalog.models import ModelCatalog, estimate_cost
+    from plural.types import Usage
+
+    spec = _catalog(ModelCatalog).get(model)
+    prompt = estimate_cost(Usage.from_counts(1_000_000, 0), spec)
+    completion = estimate_cost(Usage.from_counts(0, 1_000_000), spec)
+    if prompt is None or completion is None:
+        return None
+    return json.dumps({"prompt": prompt / 1_000_000, "completion": completion / 1_000_000})
+
+
 _CATALOG: list[Any] = []
 
 
@@ -367,6 +388,7 @@ __all__ = [
     "BUDGET_LIMIT_VARIABLE",
     "BUDGET_PRICES_VARIABLE",
     "BUDGET_SPENT_VARIABLE",
+    "catalog_prices",
     "Budget",
     "BudgetExhausted",
     "LocalBudget",

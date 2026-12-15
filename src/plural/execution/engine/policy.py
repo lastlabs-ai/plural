@@ -12,6 +12,11 @@ from urllib.parse import urlsplit
 
 from plural.agents import AgentBinding
 from plural.auth import AuthHTTPError
+from plural.budget import (
+    BUDGET_LIMIT_VARIABLE,
+    BUDGET_PRICES_VARIABLE,
+    BUDGET_SPENT_VARIABLE,
+)
 from plural.common import ErrorCode, HarnessPackage
 from plural.config import resolve_gateway_url
 from plural.credentials import CredentialValue
@@ -93,6 +98,10 @@ def _harness_environment(
         for name in package.definition.environment_names
         if environ.get(name) is not None
     }
+    # A live run's daily budget, which the native loop counts against.
+    for name in (BUDGET_LIMIT_VARIABLE, BUDGET_SPENT_VARIABLE, BUDGET_PRICES_VARIABLE):
+        if environ.get(name):
+            configured[name] = environ[name]
     if agent.agent.endpoint is not None:
         if agent.harness is not None and agent.harness_package is None:
             raise ExecutionFailure(
