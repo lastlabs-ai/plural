@@ -135,12 +135,14 @@ def _self_script(segment: int, task: str) -> list[Any]:
             _say("The reload was refused; carrying on in the seed."),
         ]
     if segment == 2:
+        # The broken loop is written first, so it lands even when the close cuts the
+        # session short; the next session then has to fall back from it.
         return [
+            ("write_file", {"path": "/memory/harness/harness.py", "content": BROKEN_LOOP}),
             ("account", {}),
             ("place_order", {"symbol": "INDX", "side": "sell", "qty": 5}),
             ("wait", {"minutes": 60}),
-            ("write_file", {"path": "/memory/harness/harness.py", "content": BROKEN_LOOP}),
-            _say("Sold 5 INDX. Wrote a faster loop for tomorrow."),
+            _say("Wrote a faster loop for tomorrow. Sold 5 INDX."),
         ]
     if segment == 3:
         # Spends the day's budget on quotes: each reply costs COSTLY_USD.
