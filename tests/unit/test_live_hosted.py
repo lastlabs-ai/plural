@@ -28,6 +28,7 @@ from plural.project import runs as project_runs
 from plural.project.credential_scan import credential_problems
 from plural.project.layout import ProjectError
 from plural.project.live import refuse_unbound, start_live
+from plural.sandbox.detached import SANDBOX_FILE, DetachedSandbox
 
 ROOT = Path(__file__).resolve().parents[2]
 QUOTING = ROOT / "examples" / "quoting"
@@ -163,6 +164,9 @@ def test_starting_a_live_run_sends_names_and_a_bundle_without_them(
     with tarfile.open(fileobj=io.BytesIO(members["project.tgz"]), mode="r:gz") as project:
         files = {item.name: project.extractfile(item).read() for item in project if item.isfile()}  # type: ignore[union-attr]
     assert detaching.RECORDING_FILE in files
+    # The sandbox runs its Trials on the detached provider: App host and Agent apart.
+    recorded = DetachedSandbox.model_validate_json(files[SANDBOX_FILE])
+    assert recorded.provider == "daytona"
     for name, data in {**files, detaching.LIVE_START: script.encode()}.items():
         assert b"ARENA_01" not in data, name
 

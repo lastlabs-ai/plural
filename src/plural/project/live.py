@@ -21,6 +21,7 @@ from plural.jobs import Job, JobSpec
 from plural.project.layout import AGENT, BENCHMARK, Project, ProjectError, ResourceRef
 from plural.project.resources import Workspace
 from plural.project.runs import RunPlan, pinned_inputs
+from plural.sandbox.detached import SANDBOX_FILE, DetachedSandbox, sandbox_json
 from plural.tasks import Benchmark
 
 
@@ -202,11 +203,17 @@ def start_live(
     detach.refuse_runtimes(plan)
     spec, record = planned_record(workspace, plan)
     client_job = submit_client_job(workspace, client, spec, record)
-    extra = detach.recording_files(
-        workspace.project.binding_path.read_bytes(), client_job.job_id, client_job.agents
-    )
-    client.jobs.live_bundle(client_job.job_id, detach.live_bundle(workspace, extra))
     network, hosts = detach.sandbox_network(plan, environ)
+    sandbox = DetachedSandbox(
+        provider="daytona", provider_version="live", network=network, network_allowlist=hosts
+    )
+    extra = {
+        **detach.recording_files(
+            workspace.project.binding_path.read_bytes(), client_job.job_id, client_job.agents
+        ),
+        SANDBOX_FILE: sandbox_json(sandbox),
+    }
+    client.jobs.live_bundle(client_job.job_id, detach.live_bundle(workspace, extra))
     assert spec.run_id is not None
     answer = client.jobs.live_start(
         client_job.job_id,
@@ -245,11 +252,17 @@ def run_hosted_live(
     from plural.live.runner import LiveRunner
     from plural.project import detach
     from plural.project.runs import planned_record
+    from plural.sandbox.detached import install, read_sandbox
 
     run = client.request("GET", f"/live-runs/{live_run_id}")
     hosted_job_id, hosted_agents = detach.read_recording(workspace.project.root)
     if str(run.get("job_id")) != hosted_job_id:
         raise ProjectError(f"This project was packaged to record Job {hosted_job_id}.")
+    sandbox = read_sandbox(workspace.project.root)
+    if sandbox is None:
+        raise ProjectError("This project was not packaged for a live run's sandbox.")
+    # The App host, holding the credentials, and the Agent run as separate OS users.
+    install(sandbox, environ)
     plan = plan_live(workspace, str(run["benchmark"]), run_id=str(run["run_id"]))
     spec, _ = planned_record(workspace, plan)
     store = JobStore(workspace.project.jobs_dir)
