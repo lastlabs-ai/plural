@@ -96,6 +96,7 @@ dev = [
   "openai-agents>=0.2,<1",
   "pypdf>=5,<7",
   "pypdfium2==5.15.2",
+  "pytest-split>=0.10",
 ]
 docs = [
   "mkdocs-material>=9.5",
