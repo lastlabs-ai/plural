@@ -43,7 +43,7 @@ from plural.environments.definition import EnvironmentDefinition
 from plural.errors import PluralError
 from plural.execution.capacity import recommend_concurrency
 from plural.execution.episode_server import EpisodeServerOptions
-from plural.harness.retrieval import source_digest
+from plural.harness.retrieval import install_tree, source_digest
 from plural.hosted import Client
 from plural.hosted.api import slugify
 from plural.jobs import (
@@ -1968,7 +1968,6 @@ def _snapshot_sources(workspace: Workspace, spec: JobSpec) -> JobSpec:
         target = _snapshot_path(workspace, kind, name, expected)
         if target.exists() and source_digest(target) == expected:
             return target
-        shutil.rmtree(target, ignore_errors=True)
         staging = target.with_name(f".{target.name}.{uuid.uuid4().hex}")
         shutil.copytree(source, staging, ignore=shutil.ignore_patterns(*_SNAPSHOT_IGNORED))
         if source_digest(staging) != expected:
@@ -1976,8 +1975,7 @@ def _snapshot_sources(workspace: Workspace, spec: JobSpec) -> JobSpec:
             raise ProjectError(
                 f"{kind} {name!r} changed while the run was being prepared. Run again."
             )
-        staging.replace(target)
-        return target
+        return install_tree(staging, target, valid=lambda found: source_digest(found) == expected)
 
     def environment(definition: EnvironmentDefinition) -> EnvironmentDefinition:
         source = definition.source
