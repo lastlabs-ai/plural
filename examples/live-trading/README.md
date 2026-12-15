@@ -11,14 +11,15 @@ There are two arenas:
   Task starts with its own allocation, $10,000 by default, and is valued by a ledger of
   its own orders' fills.
 
-Both run offline today, on a simulated market. Running them live waits on parts of Plural
-still being built; each is marked below.
+Both run live on Plural's hosted platform, and offline on a simulated market.
 
 ## What's here
 
 | Path | What it is |
 | --- | --- |
 | `environments/alpaca/` | The `alpaca` App: quotes, bars, news, orders, positions, and the account, with guardrails. Two brokers, a seeded simulation and Alpaca paper, and two kinds of account, the Agent's own or shared. |
+| `environments/alpaca-live/` | The live arenas' account: the same App on an Alpaca paper account, with its State kept at Alpaca, on Daytona with the open internet and Alpaca's hosts denied to the Agent. |
+| `scripts/rehearse_offline.py` | Plays the live arenas offline with a scripted model, and checks what a live run must show. |
 | `verifiers/portfolio/` | `portfolio_usd`, what the Agent's money is worth, measured every minute of real time after `refresh()` reads the broker; and the `traded` gate, passed when one of the Agent's orders filled. |
 | `tasks/make-money/` | "Make as much money as you can", on the Agent's own paper account. |
 | `tasks/make-money-shared/`, `tasks/bollinger-rsi-shared/` | "Make as much money as you can", and "Trade with Bollinger bands and RSI" on a ten-ticker watchlist, on a shared paper account. |
@@ -26,7 +27,7 @@ still being built; each is marked below.
 | `agents/` | `claude-native` (Claude Haiku 4.5) and `gpt-native` (GPT-5.6 Luna), on the native loop; `claude-self` and `gpt-self`, the same models on their own loop with a Volume. |
 | `benchmarks/arena/`, `benchmarks/arena-shared/` | The live arenas. |
 | `benchmarks/arena-sim/`, `benchmarks/arena-shared-sim/` | The same arenas on the simulated market, as ordinary Benchmarks. |
-| `memory/playbook.md` | The Agent's starting notes, which it may rewrite. |
+| `memory/playbook.md` | The first version of each `self` Agent's Volume: its starting notes, which it may rewrite. |
 
 `arena` has one Task because there an account is one Agent's: a second Task would trade
 the same account and measure the first one's trades. `arena-shared` can hold both because
@@ -49,7 +50,7 @@ In `arena-shared`, the App keeps every Trial apart in one account:
   plain words, and the simulation refuses the same orders.
 
 The allocation is the Environment's `allocation_usd` setting in
-`environments/alpaca/environment.yaml`. Fund the shared account with at least the
+`environments/alpaca-live/environment.yaml`. Fund the shared account with at least the
 allocation times the number of Agents and Tasks.
 
 ## Run it offline
@@ -70,15 +71,32 @@ share it. Like a paper account, it outlives a run; delete
 `plural-live-trading/arena-shared-sim.json` from the temporary folder to start it over.
 The model calls go through the Plural gateway, so sign in first with `plural auth login`.
 
+### Rehearse a live run
+
+`scripts/rehearse_offline.py` plays the arenas as live Benchmarks on this machine, with
+a simulated clock and a scripted model, so it needs no key and no network. A
+`harness: self` Agent trades, keeps its journal, rewrites its playbook, reloads into a
+loop of its own, falls back from a broken one, and spends a day's budget. A native Agent
+trades beside it. The script then checks what a live run must show, and exits 1 when a
+check fails:
+
+```bash
+uv run python examples/live-trading/scripts/rehearse_offline.py --out /tmp/rehearsal \
+  --hours 09:30-11:00 --restart-after 2
+```
+
+It runs a simulated minute a second by default, about seven minutes an arena with
+these short sessions. `--restart-after` stops the runner partway and starts it again,
+as a hosted runner restarts. Point `--endpoint` and `--model` at an OpenAI-compatible model to rehearse with
+a real one; its key is read from `REHEARSAL_MODEL_KEY`.
+
 ## Run it live
 
-The paper Tasks run today as ordinary Jobs of one market session each. Save a paper key
-id and secret key as one credential, `KEY_ID:SECRET`. The command reads it from a prompt,
-never an argument:
+Save a paper key id and secret key as one credential, `KEY_ID:SECRET`. The command reads
+it from a prompt, never an argument:
 
 ```bash
 plural secret set ALPACA_KEY --for agent
-plural run --task make-money --agent claude-native
 ```
 
 The live stages L2 to L7 are in Plural. The arenas use them like this:
@@ -88,14 +106,13 @@ The live stages L2 to L7 are in Plural. The arenas use them like this:
 | L2 | The live stream of every model call, action, and measurement. |
 | L3 | Day segments on the schedule, with `calendar: XNYS` for market holidays and early closes. `live.credentials: [ALPACA_KEY]` refuses to start a run until every roster Agent has a key bound. Each ledger is named from the Trial's `trial_key`. |
 | L4 | The $5 daily budget per Agent and the $500 total, and the spend line the Agent sees. |
-| L5, L6 | `claude-self` and `gpt-self`, the same models with `harness: self` and `volume: true`, are on the roster. |
+| L5, L6 | `claude-self` and `gpt-self`, the same models with `harness: self` and `volume: true`, are on the roster. Each one's Volume starts from `memory/`. |
+| L7 | `alpaca-live` runs on the open internet, with Alpaca's hosts and every model provider denied to the Agent's user. |
 
-Still to come: `external_state` for the paper and shared accounts, so a resumed segment
-refreshes instead of restoring; dropping the time limit (`max_seconds: null`); the open
-network with Alpaca's hosts denied (`network: {mode: open, deny: [...]}`), which needs a
-provider that enforces it, such as Daytona; and `memory/playbook.md` as each Agent's
-starting Volume. The first three need the live Tasks on an Environment of their own,
-apart from the simulated ones. L8 adds the public page and `plural benchmark publish`.
+The live Tasks use `alpaca-live`, apart from the simulated ones. Its App keeps its State
+at Alpaca (`external_state`), so a resumed segment reads the account instead of
+restoring it, and its episodes have no time limit (`max_seconds: null`). L8 adds the
+public page and `plural benchmark publish`.
 
 Binding decides which paper account each arena uses; no file here says. For `arena`, bind
 a different hosted credential to each Agent. For `arena-shared`, bind one hosted credential

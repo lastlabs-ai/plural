@@ -32,7 +32,7 @@ from plural.jobs import JobSpec
 from plural.live.clock import Clock, SimClock
 from plural.live.runner import FolderCheckpoints, LiveResult, LiveRunner, Segment
 from plural.live.schedule import DesiredState, LiveCalendar, desired_state
-from plural.live.volumes import Snapshotter, local_snapshotter
+from plural.live.volumes import SEED_FOLDER, SharedVolume, local_volume, seed_volume
 from plural.metrics import METRICS_FILE
 from plural.tasks import LiveSettings
 
@@ -315,6 +315,7 @@ async def run_offline_async(
     owner: Iterable[OwnerAction] = (),
     wallet: Wallet | None = None,
     volumes: bool | Iterable[str] = False,
+    memory: Path | None = None,
     heartbeat_seconds: float = 60.0,
     environ: Mapping[str, str] | None = None,
     **options: Any,
@@ -332,6 +333,8 @@ async def run_offline_async(
         owner: What the owner does, and when.
         wallet: A balance to drain, for testing the credit reserve.
         volumes: Give every Agent (True), or the named ones, a Volume.
+        memory: A folder each Volume starts from when it has no version yet;
+            :func:`run_offline` passes the project's ``memory/``.
         heartbeat_seconds: How often the runner asks the control, in run time.
         environ: The Job's environment, such as a model endpoint for the Agents.
         **options: As for :class:`~plural.execution.engine.JobRunner`.
@@ -353,8 +356,8 @@ async def run_offline_async(
     sink = FileSink(state_dir / EVENTS_FILE)
     wanted = set(live.roster) if volumes is True else set(volumes or ())
     secrets = [value for values in (credentials or {}).values() for value in values.values()]
-    snapshotters: dict[str, Snapshotter] = {
-        agent: local_snapshotter(
+    agent_volumes: dict[str, SharedVolume] = {
+        agent: local_volume(
             state_dir / "volumes",
             volume_id=f"{agent}-memory",
             folder=state_dir / "memory" / agent,
@@ -362,6 +365,9 @@ async def run_offline_async(
         )
         for agent in sorted(wanted)
     }
+    if memory is not None:
+        for volume in agent_volumes.values():
+            seed_volume(volume, memory)
     runner = LiveRunner(
         spec,
         control=control,
@@ -369,7 +375,7 @@ async def run_offline_async(
         checkpoints=FolderCheckpoints(state_dir / "checkpoints"),
         clock=clock,
         heartbeat_seconds=heartbeat_seconds,
-        volumes=snapshotters,
+        volumes=agent_volumes,
         store=options.pop("store", None) or JobStore(state_dir / "jobs"),
         environ=dict(environ or {}),
         key_check=None,
@@ -436,6 +442,7 @@ def run_offline(
         Path(state_dir) if state_dir is not None else Path(project) / ".plural" / "live" / benchmark
     )
     spec = live_job_spec(project, benchmark, run_id=_run_id(folder))
+    options.setdefault("memory", Path(project) / SEED_FOLDER)
     return asyncio.run(run_offline_async(spec, days=days, clock=clock, state_dir=folder, **options))
 
 

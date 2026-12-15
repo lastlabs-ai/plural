@@ -163,6 +163,28 @@ class DetachedProvider(LocalProvider):
             return AppIsolation()
         return AppIsolation(app_user=APP_USER, agent_user=AGENT_USER)
 
+    async def isolate_agent(
+        self, handle: SandboxHandle, user: str, isolation: AppIsolation
+    ) -> AppIsolation:
+        """Create ``user`` for one Agent, and close the Trial's folder to every other.
+
+        The folder becomes mode 0710, its group ``user``'s own, which the App
+        host's user joins: only the Agent and the App host can enter it.
+
+        Returns:
+            ``isolation`` with ``user`` as its Agent user, or unchanged without
+            passwordless sudo or an App host user.
+        """
+        if isolation.app_user is None:
+            return isolation
+        root = str(self._root(handle))
+        result = await self._as_root(
+            handle, ("sh", "-c", _ISOLATE_AGENT, "plural", user, root, isolation.app_user)
+        )
+        if result.timed_out or result.exit_code != 0:
+            return isolation
+        return isolation.model_copy(update={"agent_user": user})
+
     async def isolate_seats(self, handle: SandboxHandle, seats: Sequence[str]) -> dict[str, str]:
         """Create one unprivileged user for each seat's Harness.
 
@@ -278,6 +300,19 @@ class DetachedProvider(LocalProvider):
         return await self.exec(
             handle, ExecRequest(command=tuple(command), cwd="/", timeout_seconds=60, user="root")
         )
+
+
+_ISOLATE_AGENT = """set -e
+name=$1 root=$2 app=$3
+id -u "$name" >/dev/null 2>&1 || useradd --user-group --create-home --shell /bin/sh "$name"
+if sudo -n -u "$name" -- sudo -n true >/dev/null 2>&1; then
+    echo "$name can sudo, so it would not be kept from the other Agents" >&2
+    exit 1
+fi
+id -nG "$app" | tr ' ' '\n' | grep -qx "$name" || usermod -a -G "$name" "$app"
+chgrp "$name" "$root"
+chmod 0710 "$root"
+"""
 
 
 def _runtime_path(root: Path, path: str) -> str:

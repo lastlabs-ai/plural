@@ -1,0 +1,41 @@
+# Environment: the live arenas' brokerage account, an Alpaca paper account the
+# Agent's own or shared with other Trials. The simulated Tasks use alpaca instead;
+# this one is for live Benchmarks alone. Its App, LiveAlpaca, keeps its State at
+# Alpaca: a live run refreshes it each segment and never resets or restores it.
+#
+# alpaca.py and alpaca_broker.py are copies of alpaca's: an Environment's code lives
+# in its own folder. A test keeps them the same.
+name: alpaca-live
+version: 1.0.0
+description: An Alpaca paper account, traded on the open internet, with guardrails on every order.
+overview: >-
+  The Agent researches and trades US stocks through one paper account. It reads quotes,
+  price bars, and news, places and cancels orders, and may research on the open web.
+  The App refuses orders that would buy on margin, sell short, or make one position too
+  large. The account's value is read from Alpaca, never reported by the Agent.
+readme: README.md
+apps:
+  # Reads the running Agent's ALPACA_KEY credential, KEY_ID:SECRET. It reaches only
+  # the App host, never the Agent or the model.
+  - python: alpaca.py:LiveAlpaca
+    config:
+      # In a shared account, the cash each Agent's ledger starts with, per Task.
+      allocation_usd: 10000
+
+runtime:
+  provider: daytona
+  # The open internet, so Agents can research the market. Alpaca's hosts are denied
+  # to the Agent's user, so it trades only through the App; the App host still reaches
+  # them. model_providers keeps every model call on Plural's gateway.
+  network:
+    mode: open
+    deny:
+      - paper-api.alpaca.markets
+      - api.alpaca.markets
+      - data.alpaca.markets
+      - model_providers
+
+# A live segment ends with the session, so the episode has no time limit of its own.
+limits:
+  max_turns: 400
+  max_seconds: null

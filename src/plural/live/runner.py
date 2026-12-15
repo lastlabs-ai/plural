@@ -27,14 +27,14 @@ import logging
 import shutil
 import tarfile
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from plural.apps.workspace import BUNDLE_FILE
-from plural.budget import BUDGET_EXHAUSTED
+from plural.budget import BUDGET_EXHAUSTED, BUDGET_PRICES_VARIABLE, catalog_prices
 from plural.checkpoints import build_checkpoint
 from plural.common import ErrorCode
 from plural.credentials import (
@@ -53,8 +53,8 @@ from plural.execution.journal import RUN_FOLDER, RunJournal
 from plural.jobs import JobSpec, ResumeRecord, TrialResult, TrialSpec
 from plural.live.clock import Clock, SystemClock
 from plural.live.schedule import DesiredState, LiveCalendar, gap_message
-from plural.live.volumes import Snapshotter, version_payload
 from plural.tasks import LiveSettings, TaskDefinition
+from plural.volumes import EventEmitter, VolumeSnapshotter
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +64,8 @@ RETRY_SECONDS = 300.0
 """How long, in run time, a Trial waits after a failed segment; doubled each time in a row."""
 RETRY_MAX_SECONDS = 3600.0
 HARNESS_RELOAD = "harness_reload"
-"""A self-versioning Harness reloaded its code (L6): its next segment starts at once."""
-"""The stop reason of an episode cut short by the Agent's budget key (L4)."""
+"""A self-versioning Harness reloaded its code: its next segment starts at once."""
+_ON_CLOCK_POLL_SECONDS = 1.0
 
 SegmentKind = Literal["agent", "measure"]
 
@@ -217,21 +217,28 @@ class Segment:
 
 
 class _Hold:
-    """One segment's hold on the run's clock: at most one at a time."""
+    """One segment's hold on the run's clock: at most one at a time.
 
-    def __init__(self, clock: Clock) -> None:
+    ``moved`` is called whenever the clock may have started or stopped, so
+    every running segment's App host can follow it.
+    """
+
+    def __init__(self, clock: Clock, moved: Callable[[], None]) -> None:
         self.clock = clock
+        self.moved = moved
         self.held = False
 
     def hold(self) -> None:
         if not self.held:
             self.held = True
             self.clock.hold()
+            self.moved()
 
     def release(self) -> None:
         if self.held:
             self.held = False
             self.clock.release()
+            self.moved()
 
 
 @dataclass
@@ -317,8 +324,10 @@ class LiveRunner(JobRunner):
         exit_when_closed: Exit once the market closes and every Agent has saved
             its checkpoint, so a hosted sandbox can stop overnight.
         heartbeat_seconds: How often, in the run's time, to ask the control.
-        volumes: Each Agent's Volume, by Agent name, started and saved around
-            each of its segments.
+        volumes: Each Agent's Volume, by Agent name, mounted for each of its
+            segments and saved at its end; one Volume serves all its Trials.
+        agent_users: Each Agent's own OS user, by Agent name, whose Harness
+            runs as it; the sandbox's one Agent user when left out.
         checkpoint_seconds: How often, in the run's time, to save a running
             Trial's checkpoint; each segment's end saves one too.
         **options: As for :class:`~plural.execution.engine.JobRunner`.
@@ -334,7 +343,8 @@ class LiveRunner(JobRunner):
         clock: Clock | None = None,
         exit_when_closed: bool = False,
         heartbeat_seconds: float = 15.0,
-        volumes: Mapping[str, Snapshotter] | None = None,
+        volumes: Mapping[str, VolumeSnapshotter] | None = None,
+        agent_users: Mapping[str, str] | None = None,
         checkpoint_seconds: float = 300.0,
         **options: Any,
     ) -> None:
@@ -352,12 +362,16 @@ class LiveRunner(JobRunner):
         self.exit_when_closed = exit_when_closed
         self.heartbeat_seconds = heartbeat_seconds
         self.volumes = dict(volumes or {})
+        self.agent_users = dict(agent_users or {})
         self.calendar = LiveCalendar(live.schedule)
         self.desired = DesiredState(state="paused")
         self._changed = asyncio.Event()
         self._lane_event: asyncio.Event | None = None
         self._segments: dict[str, list[Segment]] = {name: [] for name in live.roster}
         self._ending: dict[str, LiveSegment] = {}
+        """Each running segment, by Trial."""
+        self._paused: dict[str, tuple[str | None, str | None]] = {}
+        """Each paused Trial's last ``paused`` status, reason and detail, so it isn't repeated."""
         self._budget_reached: set[str] = set()
         self._bindings_version = -1
         required = live_required((task.environment for task in spec.tasks), self.live.credentials)
@@ -550,8 +564,9 @@ class LiveRunner(JobRunner):
             if desired.state == "closed":
                 if lane.state != "closed":
                     lane.state = "closed"
-                    lane.paused_at = lane.paused_at or self.clock.now()
-                    lane.paused_reason = desired.reason or "market_closed"
+                    if lane.paused_at is None or lane.paused_reason is None:
+                        lane.paused_at = lane.paused_at or self.clock.now()
+                        lane.paused_reason = desired.reason or "market_closed"
                     self._lane_moved()
                 await self._changed.wait()
                 continue
@@ -560,6 +575,11 @@ class LiveRunner(JobRunner):
             if lane.budget_day is not None and lane.budget_day != day:
                 lane.budget_day = None
                 self._budget_reached.discard(lane.agent)
+                if mine.reason == "budget_reached":
+                    # That word predates the new day's budget: ask the control again first.
+                    self._lane_moved()
+                    await self._changed.wait()
+                    continue
             kind: SegmentKind = "agent" if mine.state == "running" else "measure"
             if lane.budget_day == day or (lane.rest_until is not None and now < lane.rest_until):
                 kind = "measure"
@@ -590,14 +610,22 @@ class LiveRunner(JobRunner):
         return wanted != kind
 
     async def _end_when_wanted(
-        self, lane: _Lane, kind: SegmentKind, segment: LiveSegment
+        self, lane: _Lane, kind: SegmentKind, segment: LiveSegment, end_at: datetime
     ) -> str | None:
-        """End the segment once the run wants something else of the Trial.
+        """End the segment once the run wants something else of the Trial, or at ``end_at``.
+
+        ``end_at`` is on the run's clock, which may stand still while another
+        segment starts or winds down, so the segment ends when the run's time
+        is up rather than after a count of real seconds.
 
         Returns:
-            Why, as the run stood when it ended the segment, or None if it ended otherwise.
+            Why, as the run stood when it ended the segment, or None if it ended on time.
         """
         while not segment.end.is_set():
+            left = (end_at - self.clock.now()).total_seconds()
+            if left <= 0:
+                segment.end.set()
+                return None
             if self._ends(lane, kind):
                 desired = self.desired
                 mine = desired.agent(lane.agent)
@@ -609,13 +637,47 @@ class LiveRunner(JobRunner):
                 wanted = self._wanted(lane, kind, ended=True)
                 segment.end.set()
                 return wanted
-            await self._changed.wait()
+            wait = min(self.clock.real_seconds(left), _ON_CLOCK_POLL_SECONDS)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._changed.wait(), timeout=max(wait, 0.01))
         return None
+
+    def _clock_moved(self) -> None:
+        for segment in self._ending.values():
+            segment.clock_moved.set()
+
+    def _wall(self) -> tuple[float, float]:
+        """The run's time now, and how fast it moves.
+
+        Returns:
+            Seconds since the epoch, and the speed: 0 while the clock stands still.
+        """
+        return self.clock.now().timestamp(), 0.0 if self.clock.held else self.clock.speed
+
+    def _emitter(self, lane: _Lane, execution_id: int) -> EventEmitter:
+        """How a segment posts its own events, ``version`` and ``harness_fallback``.
+
+        Returns:
+            An emitter onto the sink, stamping each event with the run's time.
+        """
+
+        def emit(kind: str, payload: dict[str, Any], ingest_key: str) -> None:
+            if "at" in payload:
+                payload = {**payload, "at": self.clock.now().astimezone(timezone.utc).isoformat()}
+            self.sink.emit(
+                kind,
+                payload,
+                trial_id=lane.trial.trial_id,
+                execution_id=execution_id,
+                ingest_key=ingest_key,
+            )
+
+        return emit
 
     async def _segment(
         self, lane: _Lane, kind: SegmentKind, desired: DesiredState, reason: str | None
     ) -> None:
-        hold = _Hold(self.clock)
+        hold = _Hold(self.clock, self._clock_moved)
         hold.hold()
         try:
             await self._held_segment(lane, kind, desired, reason, hold)
@@ -658,26 +720,43 @@ class LiveRunner(JobRunner):
             grace_seconds=min(60.0, max(1.0, seconds)),
             started=hold.release,
             closing=hold.hold,
+            on_clock=self.clock.can_hold,
+            wall=self._wall,
         )
         day = self.calendar.market_day(opened)
         if kind == "agent":
             lane.rest_until = None
             await self._bind_credentials(lane)
+            volume = self.volumes.get(lane.agent)
+            if volume is not None:
+                held = [
+                    item.value if isinstance(item, CredentialValue) else item
+                    for item in self.credentials[lane.agent].values()
+                ]
+                volume.secret_values = tuple(
+                    dict.fromkeys([*volume.secret_values, *filter(None, held)])
+                )
         environ = {
             **self.environ,
-            **(await self.control.environ(lane.agent, day) if kind == "agent" else {}),
+            **(await self._budget_environ(lane, day) if kind == "agent" else {}),
         }
-        snapshotter = self.volumes.get(lane.agent) if kind == "agent" else None
-        if snapshotter is not None:
-            started = await asyncio.to_thread(snapshotter.start, lane.volume_version)
-            lane.volume_version = started.version if started is not None else None
         execution_id = max(lane.next_execution, self.store.next_execution_id(lane.trial))
         lane.next_execution = execution_id + 1
         lane.execution_id = execution_id
         lane.state = "running" if kind == "agent" else "measuring"
         lane.clean = False
         self._write_lane(lane)
-        self._status(lane, execution_id, "running" if kind == "agent" else "paused", reason, opened)
+        detail = None
+        if kind == "measure" and reason is None and lane.rest_until is not None:
+            detail = f"It stopped on its own; measured until {self._local(lane.rest_until)}."
+        self._status(
+            lane,
+            execution_id,
+            "running" if kind == "agent" else "paused",
+            reason,
+            opened,
+            detail,
+        )
         self._lane_moved()
         runner = TrialRunner(
             lane.trial,
@@ -695,38 +774,29 @@ class LiveRunner(JobRunner):
             resume_from=self._resume_point(lane),
             stream_records=self.stream_records,
             live=segment,
+            # One Volume per Agent, shared by its Trials: it mounts its own latest.
+            volume=self.volumes.get(lane.agent) if kind == "agent" else None,
+            emit=self._emitter(lane, execution_id),
+            agent_user=self.agent_users.get(lane.agent),
         )
         self._trials.add(runner)
-        self._ending[lane.agent] = segment
-        watcher = asyncio.create_task(self._end_when_wanted(lane, kind, segment))
+        self._ending[lane.trial.trial_id] = segment
+        watcher = asyncio.create_task(self._end_when_wanted(lane, kind, segment, end_at))
         try:
             result = await runner.run(0, execution_id)
         finally:
             hold.hold()
             watcher.cancel()
             self._trials.discard(runner)
-            self._ending.pop(lane.agent, None)
+            self._ending.pop(lane.trial.trial_id, None)
         wanted = None
         with contextlib.suppress(asyncio.CancelledError):
             wanted = await watcher
         closed = self.clock.now()
         ended = self._why_ended(lane, kind, segment, result, wanted)
-        if snapshotter is not None:
-            save = await asyncio.to_thread(
-                snapshotter.end, execution_id=str(execution_id), source="segment_end"
-            )
-            version = getattr(save, "version", None)
-            lane.volume_version = version.version if version is not None else lane.volume_version
-            event = version_payload(save, agent_id=lane.agent, source="segment_end", at=closed)
-            if event is not None:
-                payload, key = event
-                self.sink.emit(
-                    "version",
-                    payload,
-                    trial_id=lane.trial.trial_id,
-                    execution_id=execution_id,
-                    ingest_key=key,
-                )
+        save = runner.volume_save
+        if save is not None and save.version is not None:
+            lane.volume_version = save.version.version
         if kind == "agent":
             self.control.spent(lane.agent, day, float(result.receipt.cost_usd or 0.0))
             if result.stop_reason == BUDGET_EXHAUSTED:
@@ -744,7 +814,10 @@ class LiveRunner(JobRunner):
             # paused from then. One still winding down past the end (the close, say)
             # stopped acting at the end.
             lane.paused_at = lane.rest_until if lane.rest_until is not None else min(closed, end_at)
-        if ended not in {"segment_end", "finished"}:
+        if ended not in {"segment_end", "finished"} and (
+            kind == "agent" or lane.paused_reason is None
+        ):
+            # A measured pause keeps the reason it began with, such as the budget.
             lane.paused_reason = ended
         elif kind == "agent":
             lane.paused_reason = None
@@ -828,6 +901,20 @@ class LiveRunner(JobRunner):
             return "budget_reached"
         return "segment_end"
 
+    async def _budget_environ(self, lane: _Lane, day: date) -> dict[str, str]:
+        """What the Agent's Harness is told of its budget for market day ``day``.
+
+        Returns:
+            The control's limit and spend, and the model's catalog prices.
+        """
+        values = dict(await self.control.environ(lane.agent, day))
+        if BUDGET_PRICES_VARIABLE not in values and not self.environ.get(BUDGET_PRICES_VARIABLE):
+            agent = next(item for item in self.spec.agents if item.name == lane.agent)
+            prices = catalog_prices(agent.agent.model)
+            if prices is not None:
+                values[BUDGET_PRICES_VARIABLE] = prices
+        return values
+
     async def _bind_credentials(self, lane: _Lane) -> None:
         """Fetch the Agent's credential values for its next segment, and say when one changed.
 
@@ -859,6 +946,12 @@ class LiveRunner(JobRunner):
         at: datetime,
         detail: str | None = None,
     ) -> None:
+        if state == "paused":
+            if self._paused.get(lane.trial.trial_id) == (reason, detail):
+                return
+            self._paused[lane.trial.trial_id] = (reason, detail)
+        else:
+            self._paused.pop(lane.trial.trial_id, None)
         self.sink.emit(
             "status",
             {

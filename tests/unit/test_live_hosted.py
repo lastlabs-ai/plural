@@ -173,6 +173,8 @@ def test_starting_a_live_run_sends_names_and_a_bundle_without_them(
     assert set(members) == {"project.tgz", detaching.LIVE_START}
     script = members[detaching.LIVE_START].decode()
     assert 'plural run --live-run "$PLURAL_LIVE_RUN_ID"' in script
+    # As root, to give each roster Agent its own OS user and its Volume to that user alone.
+    assert 'sudo -n -E env PATH="$PATH" plural run' in script
     with tarfile.open(fileobj=io.BytesIO(members["project.tgz"]), mode="r:gz") as project:
         files = {item.name: project.extractfile(item).read() for item in project if item.isfile()}  # type: ignore[union-attr]
     assert detaching.RECORDING_FILE in files
@@ -295,3 +297,34 @@ def test_a_live_event_goes_on_the_hosted_execution_with_a_key_a_restart_never_re
     assert keys[:2] == ["exec_a:status:1", "exec_a:status:2"]
     assert keys[2] == "exec_a:status:at:2026-12-15T21:00Z"
     assert {item["execution_id"] for item in outbox} == {"exec_a"}
+
+
+def test_a_live_run_on_the_open_internet_records_its_deny_list_for_the_sandbox(
+    live_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plural.sandbox import NetworkMode
+
+    _fake_submit(monkeypatch)
+    monkeypatch.setattr(
+        detaching, "sandbox_network", lambda plan, environ: (NetworkMode.PUBLIC, ())
+    )
+    monkeypatch.setattr(detaching, "sandbox_denylist", lambda plan: ("api.openai.com",))
+    client = _Client()
+    start_live(
+        Workspace(Project.at(live_project)),
+        client,  # type: ignore[arg-type]
+        "quoting",
+        [CredentialBinding("quote-bot", "BROKER_KEY", "ARENA_01")],
+        environ={"PLURAL_API_URL": API},
+    )
+    (bundle,) = [body for kind, body in client.jobs.calls if kind == "bundle"]
+    with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as archive:
+        member = archive.extractfile("project.tgz")
+        assert member is not None
+        with tarfile.open(fileobj=io.BytesIO(member.read()), mode="r:gz") as project:
+            sandbox = project.extractfile(SANDBOX_FILE)
+            assert sandbox is not None
+            recorded = DetachedSandbox.model_validate_json(sandbox.read())
+    # Without it, every Trial that denies a host would be refused by the sandbox.
+    assert recorded.network is NetworkMode.PUBLIC
+    assert recorded.network_denylist == ("api.openai.com",)

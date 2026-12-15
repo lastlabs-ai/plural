@@ -20,6 +20,8 @@ An order that breaks a rule is refused with the reason, and nothing reaches the 
   `1Day`), and recent headlines for a ticker.
 - `account`, `positions`, `list_orders`: what you have and what is pending.
 - `place_order` and `cancel_order`: trade whole shares, `market` or `limit`.
+- The open web: news sites, company filings, and economic data. Alpaca's own sites are
+  closed to you; trade only through the tools above.
 
 ## How to work
 

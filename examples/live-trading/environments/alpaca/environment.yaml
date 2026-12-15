@@ -22,15 +22,11 @@ apps:
       allocation_usd: 10000
 
 # local runs on this machine as a trusted subprocess, so the example runs anywhere.
-# The arena runs on Daytona (provider: daytona), once live runs land.
+# The live arenas use alpaca-live, on Daytona with the open internet.
 runtime:
   provider: local
-  # TODO(L7): the arena runs on an open network, so Agents can research the market,
-  # with Alpaca's hosts denied to the Agent's user (the App host still reaches them):
-  # network: {mode: open, deny: [paper-api.alpaca.markets, api.alpaca.markets, data.alpaca.markets]}
 
-# One market session. The simulated Tasks share this Environment, and only a live
-# Benchmark allows a null max_seconds, so the limit stays until the live Tasks get their own.
+# One market session. Only a live Benchmark allows a null max_seconds; alpaca-live has one.
 limits:
   max_turns: 400
   max_seconds: 23400

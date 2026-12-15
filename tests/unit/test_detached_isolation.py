@@ -13,6 +13,7 @@ from plural.sandbox.daytona import AGENT_USER, APP_USER
 from plural.sandbox.detached import DetachedProvider, DetachedSandbox
 from plural.sandbox.local import LocalProvider
 from plural.sandbox.models import (
+    AppIsolation,
     CapabilityError,
     ExecRequest,
     ExecResult,
@@ -258,3 +259,33 @@ async def test_the_engine_hands_a_detached_provider_its_own_enforcement(
     monkeypatch.setattr(provider, "upload_files", remote)
     done = await enforce_deny_list(provider, handle, users=(AGENT_USER,), hosts=("api.openai.com",))
     assert seen == [((AGENT_USER,), ("api.openai.com",))] and done.port == 15443
+
+
+async def test_each_live_agent_gets_its_own_user_and_a_trial_folder_closed_to_the_others(
+    provider: _Recorded,
+) -> None:
+    handle = await provider.create(SandboxRequirements())
+    isolation = await provider.isolate_apps(handle)
+    mine = await provider.isolate_agent(handle, "live-1", isolation)
+    assert (mine.app_user, mine.agent_user) == (APP_USER, "live-1")
+    script, *arguments = provider.ran[-1][provider.ran[-1].index("-c") + 1 :]
+    assert arguments == ["plural", "live-1", str(provider._root(handle)), APP_USER]
+    assert "useradd" in script and "sudo -n true" in script
+    assert 'usermod -a -G "$name" "$app"' in script
+    assert 'chgrp "$name" "$root"' in script and 'chmod 0710 "$root"' in script
+
+
+async def test_a_sandbox_that_cannot_keep_agents_apart_leaves_the_user_unchanged(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    made = _Recorded(tmp_path, sudo=False)
+
+    async def run(self: LocalProvider, handle: SandboxHandle, request: ExecRequest) -> ExecResult:
+        return await made._run(request)
+
+    monkeypatch.setattr(LocalProvider, "exec", run)
+    handle = await made.create(SandboxRequirements())
+    without_host = await made.isolate_apps(handle)
+    assert await made.isolate_agent(handle, "live-1", without_host) == without_host
+    shared = AppIsolation(app_user=APP_USER, agent_user=AGENT_USER)
+    assert (await made.isolate_agent(handle, "live-1", shared)).agent_user == AGENT_USER

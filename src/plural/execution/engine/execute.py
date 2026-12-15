@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -16,7 +16,12 @@ from plural.environments.definition import episode_seconds
 from plural.execution.apps import AppHostSession
 from plural.execution.engine.collect import _host_file, _redact_bytes
 from plural.execution.engine.errors import ExecutionFailure, _classify
-from plural.execution.engine.plan import _Attempt, _Player
+from plural.execution.engine.plan import (
+    HELD_CLOCK_ALLOWANCE_SECONDS,
+    LiveSegment,
+    _Attempt,
+    _Player,
+)
 from plural.execution.engine.stream import STREAM_SECONDS
 from plural.execution.external import ExternalAgentRunner
 from plural.execution.journal import RunJournal
@@ -380,7 +385,38 @@ def _segment_seconds(self: TrialRunner) -> float | None:
     """
     if self.live is None:
         return None
-    return self.live.seconds + self.live.grace_seconds
+    return _segment_timeout(self.live) + self.live.grace_seconds
+
+
+def _segment_timeout(live: LiveSegment) -> float:
+    """Real seconds until a segment ends on its own, if the runner hasn't ended it."""
+    return live.seconds + (HELD_CLOCK_ALLOWANCE_SECONDS if live.on_clock else 0.0)
+
+
+async def _follow_clock(self: TrialRunner, attempt: _Attempt) -> None:
+    """Tell the App host the run's time each time the run's clock stops or starts."""
+    live = self.live
+    if live is None or live.wall is None or attempt.host is None:
+        return
+    while True:
+        at, speed = live.wall()
+        try:
+            await attempt.host.request("wall", timeout=30, at=at, speed=speed)
+        except Exception as exc:  # noqa: BLE001 - the host keeps its last clock
+            logger.warning("Trial %s run clock: %s", self.spec.trial_id, exc)
+        await live.clock_moved.wait()
+        live.clock_moved.clear()
+
+
+@contextlib.asynccontextmanager
+async def _following_clock(self: TrialRunner, attempt: _Attempt) -> AsyncIterator[None]:
+    follower = asyncio.create_task(_follow_clock(self, attempt))
+    try:
+        yield
+    finally:
+        follower.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await follower
 
 
 async def _watch_segment(
@@ -392,7 +428,7 @@ async def _watch_segment(
     if live is None:
         return
     with contextlib.suppress(asyncio.TimeoutError):
-        await asyncio.wait_for(live.end.wait(), timeout=live.seconds)
+        await asyncio.wait_for(live.end.wait(), timeout=_segment_timeout(live))
     if live.closing is not None:
         live.closing()
     if harness.done():
@@ -422,12 +458,13 @@ async def _measure_segment(self: TrialRunner, attempt: _Attempt) -> None:
     """A paused Agent's segment: the App host measures on its own; no Harness runs."""
     live = self.live
     assert live is not None
-    if live.started is not None:
-        live.started()
-    with contextlib.suppress(asyncio.TimeoutError):
-        await asyncio.wait_for(live.end.wait(), timeout=live.seconds)
-    if live.closing is not None:
-        live.closing()
+    async with _following_clock(self, attempt):
+        if live.started is not None:
+            live.started()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(live.end.wait(), timeout=_segment_timeout(live))
+        if live.closing is not None:
+            live.closing()
     if attempt.host is not None:
         try:
             await attempt.host.request("end_segment", timeout=120, message=live.message)
@@ -451,7 +488,7 @@ async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
         provider, handle, list(players), f".plural/segment-end-{attempt.execution_id}.json"
     )
     try:
-        async with attempt.phase("agent_execution"):
+        async with attempt.phase("agent_execution"), _following_clock(self, attempt):
             if self.live is not None and self.live.started is not None:
                 self.live.started()
             harness = asyncio.ensure_future(

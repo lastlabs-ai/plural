@@ -226,7 +226,8 @@ Limits:
 In a detached run, every Trial plays on the `local` Runtime inside one Daytona
 sandbox. That sandbox has one deny list: every Environment's list, joined. Each
 Trial's Agent runs as the same user, so a Trial without a deny list in that run is
-filtered too. Before each Trial's Agent starts, Plural installs the same proxy and
+filtered too. In a live run, each roster Agent has an OS user of its own, and the list
+covers every one of them. Before each Trial's Agent starts, Plural installs the same proxy and
 rules for the Agent's user, and each seat's, through `sudo`. The App host's user
 and root are left alone. Installing again keeps a running proxy and the rules, and
 adds only a missing user, so Trials running at once are never cut off. After the

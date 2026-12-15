@@ -82,7 +82,7 @@ SEAT_TOKEN = "PLURAL_SEAT_TOKEN"
 SOCKET_NAME = "host.sock"
 _MAX_MESSAGE = 64 * 1024 * 1024
 _BOOTSTRAP_STDIN = "PLURAL_APPS_BOOTSTRAP_STDIN"
-_CONTROLLED = frozenset({"hello", "query", "progress", "finish", "stop", "end_segment"})
+_CONTROLLED = frozenset({"hello", "query", "progress", "finish", "stop", "end_segment", "wall"})
 _PR_SET_DUMPABLE = 4
 
 
@@ -502,6 +502,9 @@ def _handle(
         return {"ok": True, "result": report}, False
     if operation == "end_segment":
         return {"ok": True, "result": host.end_segment(str(request.get("message") or ""))}, False
+    if operation == "wall":
+        result = host.set_wall(float(request["at"]), float(request["speed"]))
+        return {"ok": True, "result": result}, False
     if operation == "stop":
         return {"ok": True, "result": "stopped"}, True
     return {"ok": False, "error": f"unknown App host operation {operation!r}"}, False

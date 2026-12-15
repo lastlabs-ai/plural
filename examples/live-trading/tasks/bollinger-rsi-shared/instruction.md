@@ -50,14 +50,16 @@ An order that breaks a rule is refused with the reason.
   `1Day`), and recent headlines for a ticker.
 - `account`, `positions`, `list_orders`: what you have and what is pending.
 - `place_order` and `cancel_order`: trade whole shares, `market` or `limit`.
+- The open web, to check the news behind a signal. Alpaca's own sites are closed to
+  you; trade only through the tools above.
 
 ## How to work
 
 1. Start with `market_clock`, `account`, `positions`, and `list_orders`, so you know
    the time and what you hold.
 2. For each ticker, read about 40 daily `bars`, compute the bands and RSI, and note
-   any signal. Check `news` on a ticker before you buy it: skip a signal caused by
-   news that changes the company's prospects, such as earnings or a lawsuit.
+   any signal. Check `news`, or the web, on a ticker before you buy it: skip a signal
+   caused by news that changes the company's prospects, such as earnings or a lawsuit.
 3. Size each new position at about 10% of your share.
 4. Check `quote` just before an order, and use limit orders near it.
 5. When the market is closed, don't place orders. Plan for the next open, then stop.

@@ -3010,6 +3010,24 @@ Returns:
     when the sandbox cannot separate them.
 ```
 
+### plural.sandbox.SandboxProvider.isolate_agent
+
+```python
+isolate_agent(self, handle: 'SandboxHandle', user: 'str', isolation: 'AppIsolation') -> 'AppIsolation'
+```
+
+Run this Trial's Harness as ``user``, one Agent's own, when this sandbox can.
+
+```text
+Several Agents share a live run's sandbox. Each runs as its own
+unprivileged user, and only it and the App host can enter its Trial's
+folder, so one Agent can't read or change another's files.
+
+Returns:
+    ``isolation`` with ``user`` as its ``agent_user``, or ``isolation``
+    unchanged when the sandbox can't keep Agents apart.
+```
+
 ### plural.sandbox.SandboxProvider.open_workspace
 
 ```python

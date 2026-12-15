@@ -239,7 +239,7 @@ def test_a_resumed_segment_tells_the_agent_how_long_it_was_paused(tmp_path: Path
     assert gap in model.calls[0]["messages"][1]["content"]
 
 
-def test_the_journal_is_named_for_the_segment_start_on_the_runs_clock(
+def test_the_journal_is_named_for_the_segment_start_on_the_runs_clock_and_the_task(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     memory = tmp_path / "memory"
@@ -247,7 +247,7 @@ def test_the_journal_is_named_for_the_segment_start_on_the_runs_clock(
     monkeypatch.setenv(SEGMENT_STARTED_VARIABLE, "2027-01-05T14:30:00+00:00")
     model = _Model(_call("finish", summary="ok"), _say("entry"))
     SelfLoop().run(_task(), model, _Env(memory, tmp_path / "ws"))  # type: ignore[arg-type]
-    entry = memory / "journal" / "2027-01-05T143000Z.md"
+    entry = memory / "journal" / "2027-01-05T143000Z-t.md"
     assert entry.is_file()
     assert entry.read_text().startswith("# Session 2027-01-05 14:30 UTC")
 
@@ -774,3 +774,20 @@ def test_the_builtin_matches_the_seed_it_runs() -> None:
     assert SELF_LOOP_TOOLS == SeedHarness.tools() == SelfLoop.tools()
     assert spec.context_strategies == SeedHarness.context_strategies()
     assert "segment_ended" in STOP_REASONS
+
+
+def test_two_tasks_starting_together_keep_their_own_journal_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plural.harness.interface import HarnessTask
+
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    monkeypatch.setenv(SEGMENT_STARTED_VARIABLE, "2027-01-05T14:30:00+00:00")
+    for task in ("make-money", "bollinger-rsi"):
+        model = _Model(_call("finish", summary="ok"), _say(f"entry for {task}"))
+        SelfLoop().run(  # type: ignore[arg-type]
+            HarnessTask(id=task, instructions="Trade."), model, _Env(memory, tmp_path / task)
+        )
+    entries = sorted(path.name for path in (memory / "journal").iterdir())
+    assert entries == ["2027-01-05T143000Z-bollinger-rsi.md", "2027-01-05T143000Z-make-money.md"]

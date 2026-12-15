@@ -1,41 +1,44 @@
 """The live run's deny list, installed in its sandbox before any Harness runs.
 
 A live run's sandbox is a detached one with the open internet, so the hosts
-its Environments deny are refused to the Agent's users by owner rules in the
-sandbox itself. Each sandbox start installs them; the call is idempotent.
+its Environments deny are refused to every Agent's user by owner rules in the
+sandbox itself. Each sandbox start and resume installs them again before any
+segment runs; the call is idempotent.
 """
 
 from __future__ import annotations
 
-import importlib
 import logging
-from typing import Any
+from collections.abc import Iterable
+
+from plural.project.detach import sandbox_denylist
+from plural.project.runs import RunPlan
+from plural.sandbox import network
+from plural.sandbox.egress import NetworkEnforcement
 
 logger = logging.getLogger(__name__)
 
 
-async def install_open_network(plan: Any) -> bool:
-    """Install the plan's deny list for the sandbox's Agent users.
+async def install_open_network(
+    plan: RunPlan, agent_uids: Iterable[int] = ()
+) -> NetworkEnforcement | None:
+    """Install the plan's deny list for the sandbox's Agent users and ``agent_uids``.
 
-    Uses ``plural.sandbox.network`` and ``plural.project.detach.sandbox_denylist``
-    when this Plural has them; without them there is nothing to install.
+    Args:
+        plan: The live run's plan; its open Environments' deny lists are the sandbox's.
+        agent_uids: Each roster Agent's own user, besides the sandbox's ``agent``.
 
     Returns:
-        Whether a deny list was installed.
+        What is in place, or ``None`` when no Environment denies a host.
     """
-    try:
-        network = importlib.import_module("plural.sandbox.network")
-        detach = importlib.import_module("plural.project.detach")
-        denylist = detach.sandbox_denylist
-    except (ImportError, AttributeError):
-        logger.info("This Plural has no sandbox deny lists; the live sandbox runs without one.")
-        return False
-    deny = list(denylist(plan) or ())
+    deny = list(sandbox_denylist(plan))
     if not deny:
-        return False
-    agent_uids, exempt_uids = network.open_network_users(seats=0)
-    await network.install_open_network(deny=deny, agent_uids=agent_uids, exempt_uids=exempt_uids)
-    return True
+        logger.info("No Environment of this live run denies a host; nothing to install.")
+        return None
+    agents, exempt = network.open_network_users(seats=0)
+    return await network.install_open_network(
+        deny=deny, agent_uids=[*agents, *agent_uids], exempt_uids=exempt
+    )
 
 
 __all__ = ["install_open_network"]

@@ -643,6 +643,24 @@ class Alpaca(App[Brokerage]):
         )
 
 
+class LiveAlpaca(Alpaca):
+    """The live arenas' account: a paper account whose State lives at Alpaca.
+
+    A live run never resets it. Each segment loads the Task's initial State and
+    refreshes it from the broker, so this does the part of :meth:`Alpaca.reset`
+    a paper account needs before it reads the account.
+    """
+
+    external_state = True
+
+    def refresh(self) -> None:
+        state = self.state
+        state.symbols = [symbol_name(item) for item in state.symbols]
+        if self._shared:
+            state.allow_short = False
+        super().refresh()
+
+
 def _order_line(order: Order) -> str:
     how = f"limit ${order.limit_price:,.2f}" if order.limit_price is not None else "at market"
     status = order.status.replace("_", " ")
@@ -651,4 +669,4 @@ def _order_line(order: Order) -> str:
     return f"Order {order.id}: {order.side} {order.qty:g} {order.symbol} {how}; {status}."
 
 
-__all__ = ["Alpaca", "Brokerage", "Holding", "check_order", "ledger_prefix"]
+__all__ = ["Alpaca", "Brokerage", "Holding", "LiveAlpaca", "check_order", "ledger_prefix"]
