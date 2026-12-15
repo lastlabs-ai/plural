@@ -146,6 +146,11 @@
             ],
             "default": null,
             "title": "Unrestorable"
+          },
+          "external_state": {
+            "default": false,
+            "title": "External State",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4117,6 +4122,12 @@
         "title": "Tool Overrides",
         "type": "object"
       },
+      "volume": {
+        "default": false,
+        "description": "Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.",
+        "title": "Volume",
+        "type": "boolean"
+      },
       "metadata": {
         "additionalProperties": true,
         "title": "Metadata",
@@ -5346,6 +5357,20 @@
             "description": "The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.",
             "title": "Hours",
             "type": "string"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "const": "XNYS",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.",
+            "title": "Calendar"
           }
         },
         "required": [
@@ -5421,6 +5446,15 @@
             "minimum": 0,
             "title": "Public Delay Minutes",
             "type": "integer"
+          },
+          "credentials": {
+            "default": [],
+            "description": "Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].",
+            "items": {
+              "type": "string"
+            },
+            "title": "Credentials",
+            "type": "array"
           },
           "network": {
             "anyOf": [

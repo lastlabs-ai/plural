@@ -250,18 +250,31 @@ def _constraint_phrase(spec: Mapping[str, Any]) -> str | None:
     return None
 
 
-def live_app_problems(task_name: str, environment: EnvironmentDefinition) -> list[str]:
+def live_app_problems(
+    task_name: str, environment: EnvironmentDefinition, *, live: bool = False
+) -> list[str]:
     """Why a Benchmark cannot include this Task's Environment, if it cannot.
 
     A ``live`` App has no reset hook, so Plural cannot return it to the Task's
     starting point. One whose actions can change state would let one attempt
-    change what the next one sees, so results would not be comparable.
+    change what the next one sees, so results would not be comparable. An App
+    with ``external_state`` is never reset at all. A live Benchmark, which runs
+    each Task once per Agent and keeps going, accepts one that declares
+    ``external_state``.
 
     Returns:
-        One message per ``live`` App with an action that can change state.
+        One message per App the Benchmark cannot include.
     """
     problems: list[str] = []
     for app in environment.apps:
+        if app.external_state:
+            if not live:
+                problems.append(
+                    f"Task {task_name!r} uses App {app.name!r}, whose State lives outside "
+                    "the sandbox (external_state), so Plural cannot reset it and one attempt "
+                    "would change what the next one sees. Only a live Benchmark accepts it."
+                )
+            continue
         if app.control != "live":
             continue
         changing = [item.name for item in app.actions if item.mutates_state]
@@ -281,6 +294,7 @@ def benchmark_problems(
     *,
     party_size: int | None = None,
     competitive: bool = False,
+    live: bool = False,
 ) -> list[str]:
     """Why a Benchmark cannot include this Task, if it cannot.
 
@@ -291,7 +305,7 @@ def benchmark_problems(
     Returns:
         One message per reason, ``live`` Apps first.
     """
-    problems = live_app_problems(task_name, environment)
+    problems = live_app_problems(task_name, environment, live=live)
     party = environment.party
     if party is None:
         return problems
@@ -887,6 +901,18 @@ class LiveSchedule(FrozenModel):
         default="00:00-24:00",
         description="The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.",
     )
+    calendar: Literal["XNYS"] | None = Field(
+        default=None,
+        description="An exchange calendar whose holidays and early closes also apply: XNYS, "
+        "the New York Stock Exchange.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and data.get("calendar") is None:
+            data.pop("calendar", None)
+        return data
 
     @field_validator("timezone")
     @classmethod
@@ -964,6 +990,11 @@ class LiveSettings(FrozenModel):
         ge=0,
         description="Minutes the public view lags behind the run. The owner sees it live.",
     )
+    credentials: tuple[str, ...] = Field(
+        default=(),
+        description="Credentials every roster Agent must have bound to start the run, by "
+        "name, even ones an App declares optional, such as [ALPACA_KEY].",
+    )
     network: Literal["allowlist"] | None = Field(
         default=None,
         description="allowlist requires every Task's Environment to set network: allowlist "
@@ -973,10 +1004,24 @@ class LiveSettings(FrozenModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> Any:
         data = handler(self)
+        if isinstance(data, dict) and not data.get("credentials"):
+            data.pop("credentials", None)
         # A live Benchmark that leaves network out keeps the identity it had before it.
         if isinstance(data, dict) and data.get("network") is None:
             data.pop("network", None)
         return data
+
+    @field_validator("credentials")
+    @classmethod
+    def _credential_names(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for name in value:
+            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", name):
+                raise ValueError(
+                    f"credentials entry {name!r} must be a credential's name, such as ALPACA_KEY"
+                )
+        if len(set(value)) != len(value):
+            raise ValueError("credentials lists a name twice")
+        return value
 
     @field_validator("roster")
     @classmethod
@@ -1278,6 +1323,7 @@ class BenchmarkDefinition(BenchmarkRelease):
                 task.environment,
                 party_size=task.party_size,
                 competitive=task.competitive,
+                live=self.live is not None,
             )
         ]
         problems += _party_problems(
@@ -1422,6 +1468,7 @@ class Benchmark(BenchmarkRelease):
                 task._environment_definition(),
                 party_size=task.party_size,
                 competitive=task.competitive,
+                live=self.live is not None,
             )
         ]
         problems += _party_problems(

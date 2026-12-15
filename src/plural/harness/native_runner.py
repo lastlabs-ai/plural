@@ -51,8 +51,12 @@ _ACTION_PROFILES = {"actions", "native.actions.v1"}
 # An Environment with no Apps: the loop brings its own tools for the workspace.
 _WORKSPACE_PROFILES = {"workspace", "native.workspace.v1"}
 
-# Budgets cut an episode short without the Environment declaring completion.
-_BUDGET_STOPS = {"max_turns", "max_seconds", "max_cost"}
+# Budgets cut an episode short without the Environment declaring completion, and so
+# does a live run's runner when it ends the segment.
+_BUDGET_STOPS = {"max_turns", "max_seconds", "max_cost", "segment_ended"}
+
+# Keep in sync with plural.harness.segments.SEGMENT_END_VARIABLE.
+SEGMENT_END_VARIABLE = "PLURAL_SEGMENT_END_FILE"
 
 # Keep in sync with plural.apps.daemon.SEAT_TOKEN.
 SEAT_TOKEN = "PLURAL_SEAT_TOKEN"
@@ -65,6 +69,13 @@ CREDIT_PAUSE_VARIABLE = "PLURAL_CREDIT_PAUSE_SECONDS"
 # plural.harness.deadline.STOP_VARIABLE; this runner imports nothing from plural.
 STOP_VARIABLE = "PLURAL_STOP_SECONDS"
 DEFAULT_CREDIT_PAUSE_SECONDS = 3600.0
+_OPEN_SECONDS = 366 * 86400.0
+# A budget for runs the gateway reports none for. Keep in sync with
+# plural.budget; test_budget.py asserts they match.
+BUDGET_LIMIT_VARIABLE = "PLURAL_BUDGET_LIMIT_USD"
+BUDGET_SPENT_VARIABLE = "PLURAL_BUDGET_SPENT_USD"
+BUDGET_PRICES_VARIABLE = "PLURAL_BUDGET_PRICES"
+BUDGET_EXHAUSTED = "budget_exhausted"
 _CREDIT_POLL_SECONDS = 30.0
 _TURN_POLL_SECONDS = (0.1, 0.25, 0.5, 1.0)
 _ACTION_GRACE_SECONDS = 10.0
@@ -72,6 +83,10 @@ _ACTION_GRACE_SECONDS = 10.0
 # waits, they do not count against max_seconds.
 _GATEWAY_RETRY_SECONDS = (2.0, 5.0, 15.0)
 _MAX_RETRY_AFTER_SECONDS = 60.0
+
+
+class BudgetStop(RuntimeError):
+    """The Agent's budget, or a parent's, is spent: the episode ends cleanly."""
 
 
 class GatewayError(RuntimeError):
@@ -121,6 +136,8 @@ class _ToolOutcome:
     summary: str | None = None
     parts: list[dict[str, Any]] = field(default_factory=list)
     """Images and files the call returned, which reach the model in the next user message."""
+    cost_usd: float | None = None
+    """What a priced tool kit charged for the call."""
 
 
 def _now() -> str:
@@ -310,6 +327,104 @@ class _Episode:
         )
 
 
+class _BudgetMeter:
+    """What the Agent has spent, for the line each observation starts with.
+
+    The gateway's ``usage.plural_budget`` is the authority when it reports one.
+    Without it, a limit in :data:`BUDGET_LIMIT_VARIABLE` is counted here from
+    each call's reported cost, or the prices in :data:`BUDGET_PRICES_VARIABLE`.
+    Priced tool kits are counted here either way. The line is information
+    about spend, never a reward or a score.
+    """
+
+    def __init__(self, environ: dict[str, str] | None = None) -> None:
+        values = os.environ if environ is None else environ
+        self.limit = _float(values.get(BUDGET_LIMIT_VARIABLE))
+        self.carried = _float(values.get(BUDGET_SPENT_VARIABLE)) or 0.0
+        self.prices: tuple[float, float] | None = None
+        with contextlib.suppress(ValueError, KeyError, TypeError):
+            raw = json.loads(values.get(BUDGET_PRICES_VARIABLE) or "null")
+            if isinstance(raw, dict):
+                self.prices = (float(raw["prompt"]), float(raw["completion"]))
+        self.gateway: dict[str, float | None] | None = None
+        self.model_spent = 0.0
+        self.tool_spent = 0.0
+
+    def observe(self, response: dict[str, Any], cost: float | None) -> None:
+        """Take the budget a completion reports, or count its cost here."""
+        usage = response.get("usage")
+        block = usage.get("plural_budget") if isinstance(usage, dict) else None
+        if isinstance(block, dict) and isinstance(block.get("spent_usd"), (int, float)):
+            self.gateway = {
+                "spent_usd": float(block["spent_usd"]),
+                "limit_usd": _float(block.get("limit_usd")),
+                "remaining_usd": _float(block.get("remaining_usd")),
+            }
+            return
+        if cost is None and self.prices is not None and isinstance(usage, dict):
+            cost = (
+                int(usage.get("prompt_tokens") or 0) * self.prices[0]
+                + int(usage.get("completion_tokens") or 0) * self.prices[1]
+            )
+        self.model_spent += cost or 0.0
+
+    def charge_tool(self, cost: float | None) -> None:
+        self.tool_spent += max(cost or 0.0, 0.0)
+
+    def view(self) -> dict[str, float | None] | None:
+        """``{spent_usd, limit_usd, remaining_usd}``, or ``None`` with no budget known."""
+        if self.gateway is not None:
+            remaining = self.gateway["remaining_usd"]
+            return {
+                "spent_usd": (self.gateway["spent_usd"] or 0.0) + self.tool_spent,
+                "limit_usd": self.gateway["limit_usd"],
+                "remaining_usd": (
+                    None if remaining is None else max(remaining - self.tool_spent, 0.0)
+                ),
+            }
+        if self.limit is None:
+            return None
+        spent = self.carried + self.model_spent + self.tool_spent
+        return {
+            "spent_usd": spent,
+            "limit_usd": self.limit,
+            "remaining_usd": max(self.limit - spent, 0.0),
+        }
+
+    def exhausted(self) -> bool:
+        view = self.view()
+        remaining = view["remaining_usd"] if view else None
+        return remaining is not None and remaining <= 0
+
+    def line(self) -> str | None:
+        """``Budget: $1.82 of $5.00 used today.`` when a limit applies."""
+        view = self.view()
+        if view is None or view["limit_usd"] is None:
+            return None
+        return f"Budget: ${view['spent_usd'] or 0.0:.2f} of ${view['limit_usd']:.2f} used today."
+
+
+def _float(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return None if value is None or value == "" else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _budgeted(message: dict[str, Any], line: str | None) -> dict[str, Any]:
+    """``message`` with the budget line before what it shows the model."""
+    if not line:
+        return message
+    content = message.get("content")
+    if isinstance(content, str):
+        return {**message, "content": f"{line}\n\n{content}"}
+    if isinstance(content, list):
+        return {**message, "content": [{"type": "text", "text": line}, *content]}
+    return message
+
+
 def main() -> None:
     """Run one model-backed native profile without evaluating its own answer."""
     profile = sys.argv[1] if len(sys.argv) > 1 else "native.chat.v1"
@@ -355,7 +470,9 @@ def _run(
     raw_turns = limits.get("max_turns")
     # A missing or null turn cap means no limit. Time still stops the run.
     max_turns = None if raw_turns is None else int(raw_turns)
-    max_seconds = float(limits.get("max_seconds", 600))
+    raw_seconds = limits.get("max_seconds", 600)
+    # A live run leaves the episode's time open; each segment's runner stops it.
+    max_seconds = _OPEN_SECONDS if raw_seconds is None else float(raw_seconds)
     max_cost = limits.get("max_cost_usd")
     stop = float(os.environ.get(STOP_VARIABLE) or max_seconds)
     deadline = time.monotonic() + min(max_seconds, stop)
@@ -394,12 +511,16 @@ def _run(
             if isinstance(item, dict) and item.get("role") != "system"
         ]
         episode.messages.extend([{"role": "system", "content": system}, *history])
-        after = _after_history(resume, reset)
+        after = "\n\n".join(
+            part for part in (str(resume.get("gap") or ""), _after_history(resume, reset)) if part
+        )
         if after:
             episode.messages.append({"role": "user", "content": after})
     else:
         if resume is not None:
             prompt = _resumed_prompt(prompt, resume, reset)
+            if resume.get("gap"):
+                prompt = f"{resume['gap']}\n\n{prompt}"
         episode.messages.extend(
             [
                 {"role": "system", "content": system},
@@ -425,13 +546,19 @@ def _run(
         tools.append(_FINISH_TOOL)
     policy = agent.get("context") if isinstance(agent.get("context"), dict) else {}
     workspace = _WorkspaceTools(environment, denials) if profile in _WORKSPACE_PROFILES else None
+    memory: _WorkspaceTools | None = None
     if workspace is not None:
         tools = workspace.declarations()
+    elif environment.get("memory") and profile in _ACTION_PROFILES:
+        # With Apps, the file tools reach only the Agent's Volume, never the workspace.
+        memory = _WorkspaceTools(environment, denials, memory_only=True, reserved=set(actions))
+        tools = [*tools, *memory.declarations()]
     kits = _Toolkits(agent.get("toolkits"), environment)
     tools = [*tools, *kits.declarations()]
     catalog_model = str(agent.get("model") or "")
     execution_model = _execution_model(request, catalog_model)
     total_cost: float | None = None
+    meter = _BudgetMeter()
     final_message: dict[str, Any] | None = None
     summary: str | None = None
     stop_reason: str | None = None
@@ -447,6 +574,9 @@ def _run(
         turn += 1
         if max_turns is not None and turn > max_turns:
             stop_reason = "max_turns"
+            break
+        if _segment_end_requested():
+            stop_reason = "segment_ended"
             break
         if environment.get("turn_command"):
             seat = _await_turn(environment, deadline)
@@ -464,34 +594,42 @@ def _run(
             if view is not None and view != seen_view:
                 seen_view = view
                 messages.append(
-                    {
-                        "role": "user",
-                        "content": _with_parts(
-                            f"Your turn.\n\n{_observation_text(view)}", _observation_parts(view)
-                        ),
-                    }
+                    _budgeted(
+                        {
+                            "role": "user",
+                            "content": _with_parts(
+                                f"Your turn.\n\n{_observation_text(view)}",
+                                _observation_parts(view),
+                            ),
+                        },
+                        meter.line(),
+                    )
                 )
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             stop_reason = "max_seconds"
             break
+        if meter.exhausted():
+            stop_reason = BUDGET_EXHAUSTED
+            break
         offered = tools if profile not in _CHAT_PROFILES else kits.declarations()
-        if policy:
-            held = _assistant_turns(episode.messages)
-            compaction_cost, paused = _compact(
-                episode,
-                policy,
-                model=execution_model,
-                routing=_mapping(agent.get("routing") or {}, "agent.routing"),
-                timeout=remaining,
-                turn=turn,
-            )
-            compacted_turns += held - _assistant_turns(episode.messages)
-            deadline += paused
-            if compaction_cost is not None:
-                total_cost = (total_cost or 0.0) + compaction_cost
-        started = _started()
         try:
+            if policy:
+                held = _assistant_turns(episode.messages)
+                compaction_cost, paused = _compact(
+                    episode,
+                    policy,
+                    model=execution_model,
+                    routing=_mapping(agent.get("routing") or {}, "agent.routing"),
+                    timeout=remaining,
+                    turn=turn,
+                )
+                compacted_turns += held - _assistant_turns(episode.messages)
+                deadline += paused
+                if compaction_cost is not None:
+                    total_cost = (total_cost or 0.0) + compaction_cost
+                    meter.observe({}, compaction_cost)
+            started = _started()
             response, paused = _model_call(
                 model=execution_model,
                 routing=_mapping(agent.get("routing") or {}, "agent.routing"),
@@ -499,6 +637,9 @@ def _run(
                 tools=offered,
                 timeout=remaining,
             )
+        except BudgetStop:
+            stop_reason = BUDGET_EXHAUSTED
+            break
         except (TimeoutError, urllib.error.URLError) as exc:
             timed_out = isinstance(exc, TimeoutError) or isinstance(exc.reason, TimeoutError)
             if not timed_out or time.monotonic() < deadline:
@@ -516,6 +657,7 @@ def _run(
             message=message,
         )
         cost = episode.records[-1]["usage"]["cost_usd"]
+        meter.observe(response, cost)
         if max_cost is not None and cost is None:
             raise GatewayError(
                 "configuration",
@@ -538,12 +680,15 @@ def _run(
             if outcome.transition is not None:
                 episode.transitions.append(outcome.transition)
             messages.append(
-                {
-                    "role": "user",
-                    "content": _with_parts(
-                        f"(You waited.)\n{outcome.message.get('content')}", outcome.parts
-                    ),
-                }
+                _budgeted(
+                    {
+                        "role": "user",
+                        "content": _with_parts(
+                            f"(You waited.)\n{outcome.message.get('content')}", outcome.parts
+                        ),
+                    },
+                    meter.line(),
+                )
             )
             terminated = terminated or outcome.terminated
             truncated = truncated or outcome.truncated
@@ -561,23 +706,25 @@ def _run(
             started = _started()
             if _call_name(call) in kits.offered:
                 outcome = kits.dispatch(call, deadline, turn)
+                meter.charge_tool(outcome.cost_usd)
                 if outcome.transition is not None:
                     _record_outcome(episode, started, turn, call, outcome)
-                messages.append(outcome.message)
+                messages.append(_budgeted(outcome.message, meter.line()))
                 returned.append((_call_name(call), outcome.parts))
                 continue
-            if workspace is not None:
-                outcome = workspace.dispatch(call, deadline, turn)
+            own = workspace if workspace is not None else memory
+            if own is not None and (own is workspace or _call_name(call) in own.offered):
+                outcome = own.dispatch(call, deadline, turn)
                 if outcome.transition is not None:
                     _record_outcome(episode, started, turn, call, outcome)
-                messages.append(outcome.message)
+                messages.append(_budgeted(outcome.message, meter.line()))
                 returned.append((_call_name(call), outcome.parts))
                 continue
             outcome = _dispatch_tool(
                 call, actions, environment, denials, deadline, turn, finish=finish_allowed
             )
             _record_outcome(episode, started, turn, call, outcome)
-            messages.append(outcome.message)
+            messages.append(_budgeted(outcome.message, meter.line()))
             returned.append((_call_name(call), outcome.parts))
             if outcome.transition is not None:
                 episode.transitions.append(outcome.transition)
@@ -608,14 +755,30 @@ def _run(
             "catalog_model": catalog_model,
             "turns": compacted_turns + _assistant_turns(messages),
             "cost_usd": total_cost,
+            **({"tool_cost_usd": meter.tool_spent} if meter.tool_spent else {}),
+            **({"budget": meter.view()} if meter.view() is not None else {}),
             "stop_reason": stop_reason,
             "terminated": terminated,
-            "truncated": truncated or stop_reason in _BUDGET_STOPS,
+            "truncated": truncated
+            or stop_reason in _BUDGET_STOPS
+            or stop_reason == BUDGET_EXHAUSTED,
             "trace_id": trace_id,
         },
         episode,
         trace_id,
     )
+
+
+def _segment_end_requested() -> bool:
+    """Whether a live run's runner has asked the loop to end its segment."""
+    named = os.environ.get(SEGMENT_END_VARIABLE)
+    if not named:
+        return False
+    try:
+        document = json.loads(Path(named).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(document, dict) and bool(str(document.get("reason") or "").strip())
 
 
 def _record_outcome(
@@ -776,6 +939,8 @@ def _model_call(
                 time.sleep(wait)
                 paused += wait
                 continue
+            if exc.code == 402 and _budget_exhausted(detail):
+                raise BudgetStop(failure) from exc
             if exc.code != 402 or not _out_of_credits(detail):
                 raise RuntimeError(failure) from exc
             if paused >= budget:
@@ -833,6 +998,14 @@ def _retry_after(value: str | None) -> float:
     except ValueError:
         return 0.0
     return min(max(seconds, 0.0), _MAX_RETRY_AFTER_SECONDS)
+
+
+def _budget_exhausted(detail: str) -> bool:
+    try:
+        error = json.loads(detail).get("error")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(error, dict) and BUDGET_EXHAUSTED in (error.get("type"), error.get("code"))
 
 
 def _out_of_credits(detail: str) -> bool:
@@ -1035,6 +1208,11 @@ _HIDDEN = (".plural", ".apphost-")
 """Folders the workspace tools never show: Plural's own, and the App host's."""
 _WORKSPACE_LIST_LIMIT = 500
 _RUN_TIMEOUT_SECONDS = 120.0
+# Keep in sync with plural.volumes.MEMORY_MOUNT.
+_MEMORY_MOUNT = "/memory"
+_MEMORY_NOTE = (
+    " Your memory folder is /memory: what you keep there is still there in your next session."
+)
 
 
 class _WorkspaceTools:
@@ -1044,24 +1222,43 @@ class _WorkspaceTools:
     each call is reported to the App host, when there is one, as a Harness tool step.
     """
 
-    def __init__(self, environment: dict[str, Any], denials: list[dict[str, str]]) -> None:
+    def __init__(
+        self,
+        environment: dict[str, Any],
+        denials: list[dict[str, str]],
+        *,
+        memory_only: bool = False,
+        reserved: set[str] | None = None,
+    ) -> None:
         self.environment = environment
-        self.cwd = Path(
-            _workspace_path(str(environment.get("workspace") or "/workspace/environment"))
+        given = environment.get("memory")
+        # The Agent's Volume, when one is mounted; the model names it /memory.
+        self.memory = Path(str(given)).resolve() if given else None
+        self.memory_only = memory_only and self.memory is not None
+        workspace = str(environment.get("workspace") or "/workspace/environment")
+        self.cwd = (
+            self.memory
+            if self.memory_only and self.memory is not None
+            else Path(_workspace_path(workspace))
         )
         self.root = Path(_workspace_path("/workspace")).resolve()
         denied = {item["capability"] for item in denials}
         self.offered = {
-            name: spec for name, spec in WORKSPACE_TOOLS.items() if spec["capability"] not in denied
+            name: spec
+            for name, spec in WORKSPACE_TOOLS.items()
+            if spec["capability"] not in denied and name not in (reserved or set())
         }
 
     def declarations(self) -> list[dict[str, Any]]:
+        note = _MEMORY_NOTE if self.memory is not None else ""
+        if self.memory_only:
+            note += " Paths must be under /memory."
         return [
             {
                 "type": "function",
                 "function": {
                     "name": name,
-                    "description": spec["description"],
+                    "description": spec["description"] + note,
                     "parameters": spec["parameters"],
                 },
             }
@@ -1100,6 +1297,17 @@ class _WorkspaceTools:
         raw = arguments.get("path", default)
         if not isinstance(raw, str) or not raw:
             raise ValueError("path is required")
+        if self.memory is not None and (
+            raw == _MEMORY_MOUNT or raw.startswith(_MEMORY_MOUNT + "/") or self.memory_only
+        ):
+            inner = raw[len(_MEMORY_MOUNT) :] if raw.startswith(_MEMORY_MOUNT) else raw
+            if self.memory_only and not raw.startswith(_MEMORY_MOUNT) and raw.startswith("/"):
+                raise ValueError(f"{raw} is outside /memory")
+            # A link that leads out of the memory folder resolves outside it, and is refused.
+            path = (self.memory / inner.lstrip("/")).resolve()
+            if path != self.memory and not path.is_relative_to(self.memory):
+                raise ValueError(f"{raw} is outside /memory")
+            return path
         path = (self.cwd / raw).resolve()
         if path != self.root and not path.is_relative_to(self.root):
             raise ValueError(f"{raw} is outside the workspace")
@@ -1142,6 +1350,14 @@ class _WorkspaceTools:
     def _list_files(self, arguments: dict[str, Any], deadline: float) -> tuple[str, bool]:
         folder = self._path(arguments, ".")
         found = []
+        if self.memory is not None and folder.is_relative_to(self.memory):
+            for path in sorted(folder.rglob("*")):
+                if path.is_file() and not path.is_symlink():
+                    found.append(f"{_MEMORY_MOUNT}/{path.relative_to(self.memory).as_posix()}")
+                if len(found) >= _WORKSPACE_LIST_LIMIT:
+                    found.append("[more files not shown]")
+                    break
+            return "\n".join(found) or "(no files)", False
         for path in sorted(folder.rglob("*")):
             relative = path.relative_to(self.root)
             if any(part.startswith(_HIDDEN) for part in relative.parts) or not path.is_file():
@@ -1226,6 +1442,8 @@ def _harness_tool_outcome(
     error: str | None,
     number: int | None,
     turn: int,
+    *,
+    cost_usd: float | None = None,
 ) -> _ToolOutcome:
     """What the model sees of a Harness tool's call, and the step the host numbered."""
     parts = _observation_parts(output) if not error else []
@@ -1235,20 +1453,25 @@ def _harness_tool_outcome(
     text = visible if isinstance(visible, str) else json.dumps(visible)
     message = _tool_observation(call, name, text)
     if number is None:
-        return _ToolOutcome(message=message, parts=parts)
+        return _ToolOutcome(message=message, parts=parts, cost_usd=cost_usd)
     observation: dict[str, Any] | None = None if output is None else {"text": text}
     if observation is not None and parts:
         observation["parts"] = parts
     return _ToolOutcome(
         message=message,
         parts=parts,
+        cost_usd=cost_usd,
         transition={
             "type": "step",
             "turn": turn,
             "action": name,
             "arguments": arguments,
             "observation": observation,
-            "info": {"step": number, **({"error": error} if error else {})},
+            "info": {
+                "step": number,
+                **({"error": error} if error else {}),
+                **({"cost_usd": cost_usd} if cost_usd else {}),
+            },
         },
     )
 
@@ -1299,6 +1522,7 @@ class _Toolkits:
             arguments = {}
         output: Any = None
         error: str | None = None
+        cost = _float(self.offered[name].get("cost_usd"))
         timeout = min(_RUN_TIMEOUT_SECONDS, deadline - time.monotonic())
         try:
             if timeout <= 0:
@@ -1321,6 +1545,8 @@ class _Toolkits:
             if not isinstance(answer, dict):
                 detail = completed.stderr.decode(errors="replace").strip()[-1000:]
                 raise ValueError(detail or "the tool kit gave no answer")
+            if _float(answer.get("cost_usd")) is not None:
+                cost = _float(answer.get("cost_usd"))
             if answer.get("error"):
                 error = str(answer["error"])
             else:
@@ -1328,7 +1554,9 @@ class _Toolkits:
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             error = str(exc) or type(exc).__name__
         number = _report_tool(self.environment, self.cwd, name, arguments, output, error)
-        return _harness_tool_outcome(call, name, arguments, output, error, number, turn)
+        return _harness_tool_outcome(
+            call, name, arguments, output, error, number, turn, cost_usd=cost
+        )
 
 
 def _dispatch_tool(

@@ -84,6 +84,11 @@
           "title": "Description",
           "type": "string"
         },
+        "external_state": {
+          "default": false,
+          "title": "External State",
+          "type": "boolean"
+        },
         "has_reset": {
           "default": false,
           "title": "Has Reset",

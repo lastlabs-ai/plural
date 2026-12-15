@@ -43,6 +43,8 @@ this model better alone, or inside Claude Code?" The choices are:
   the Environment has actions, and a chat loop when it doesn't. Every model plays the
   same way, so model comparisons are fair.
 - **A built-in Harness** by name: `claude-code` or `codex`.
+- **`self`**, a loop the Agent keeps in its Volume and may rewrite. Read
+  [Let an Agent change its own loop](live-benchmarks.md#let-an-agent-change-its-own-loop).
 - **Your own Harness**, a small Python class.
 
 The Harness runs in the Runtime of the Task's Environment, usually a Docker container.
@@ -52,7 +54,7 @@ If your agent already runs as its own service, it needs no Harness. Make it an
 ## Attach a built-in Harness
 
 `plural harness show claude-code --json` prints the options of `harness_config` as JSON
-Schema. Every key is optional. Every built-in accepts:
+Schema. Every key is optional. Claude Code and Codex accept:
 
 | Key | Type | Allowed values |
 | --- | --- | --- |
@@ -74,6 +76,20 @@ Codex (`codex`, pinned to 0.153.2, OpenAI models only) also accepts:
 | --- | --- | --- |
 | `reasoning_effort` | string | `low`, `medium`, `high` |
 | `sandbox` | string | `read-only`, `workspace-write`, `danger-full-access` |
+
+The Agent's own loop (`self`, version 1.0.0, any model) needs `volume: true`. It takes no
+`version`, `config`, or `toolkits`, and accepts:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `reflection` | `true` | Write a journal entry at the end of each segment. |
+| `reflection_turns` | 2 | The most model calls for it, 1 to 5. |
+| `reflection_max_tokens` | 600 | The most tokens each of those calls writes, 64 to 4000. |
+| `reflection_seconds` | 60 | Seconds kept for it, 10 to 600. |
+| `check_timeout_seconds` | 30 | The time a new loop has to load in its check, 5 to 120. |
+| `probation_turns` | 3 | Model calls a new loop makes before it counts as working, 1 to 20. |
+
+Read [Let an Agent change its own loop](live-benchmarks.md#let-an-agent-change-its-own-loop).
 
 By default, Claude Code asks before it edits a file, and Codex runs read-only. An Agent
 that writes files sets `permission_mode: acceptEdits` or
@@ -144,7 +160,7 @@ toolkits: [pdf_viewer]
 
 It has no code, so you never push it. Each Agent that names it runs the
 loop with its options, which are part of the Agent's hash. `loop` is `native`,
-`claude-code`, or `codex`. `config` holds the loop's other options. An Agent's own
+`claude-code`, `codex`, or `self`. `config` holds the loop's other options. An Agent's own
 `harness_config` wins over both.
 
 `files`, `pdf_as`, and `dpi` belong to the native loop. Plural refuses a `claude-code`
@@ -213,7 +229,10 @@ class SupportHarness(Harness):
 ```
 
 - `task` has `id`, `name`, `instructions`, `info`, and `metadata`.
-- `agent.complete(messages, tools=...)` calls the Job's model gateway.
+- `agent.complete(messages, tools=...)` calls the Job's model gateway. The completion
+  has `text`, `tool_calls`, `usage`, `cost_usd`, and `budget`. `agent.budget()` reads
+  the budget at any time, and `agent.child(name)` makes a sub-agent that draws on it.
+  Read [Know what you spend](live-benchmarks.md#know-what-you-spend).
 - `agent.context` is the Agent's
   [context policy](agents.md#keep-a-long-episode-in-context), or `None`. To declare the
   strategies your loop carries out, override the classmethod `context_strategies()`.

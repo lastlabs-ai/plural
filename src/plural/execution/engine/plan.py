@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import copy
 import secrets as token_source
@@ -43,6 +44,7 @@ from plural.harness.builtins import (
 )
 from plural.harness.packages import (
     BUILTIN_PROFILES,
+    WORKSPACE_TOOLS,
     external_v1,
     native_actions_v1,
     native_chat_v1,
@@ -124,19 +126,20 @@ def _runtime_image(requirements: SandboxRequirements) -> SandboxRequirements:
     return requirements.model_copy(update={"execution_identity": ""})
 
 
-def sandbox_lifetime(task: TaskDefinition) -> float:
+def sandbox_lifetime(task: TaskDefinition, episode: float | None = None) -> float:
     """The longest a Trial's sandbox may live: its budgets plus a margin.
 
     Setup, the episode, and verification each have their own limit, so the
     sandbox outlives none of them, and a provider that can stop a sandbox on
-    its own stops one whose Job died.
+    its own stops one whose Job died. ``episode`` is a live segment's length,
+    which takes the place of the episode's ``max_seconds``.
 
     Returns:
         Seconds.
     """
     runtime = task.environment.runtime
     return (
-        episode_seconds(task.environment.limits)
+        (episode_seconds(task.environment.limits) if episode is None else episode)
         + runtime.timeout_seconds
         + runtime.build_timeout_seconds
         + LIFETIME_MARGIN_SECONDS
@@ -208,6 +211,49 @@ class ResumePoint:
     """The workspace snapshots the checkpoint restores its files from."""
     workspace: dict[str, Any] = field(default_factory=dict)
     """Those snapshots' report, kept with the bundle in the resumed execution's journal."""
+
+
+LIVE_STOP_GRACE_SECONDS = 60.0
+"""How long a live segment's Harness has to stop after the segment ends before it is stopped."""
+
+
+@dataclass(eq=False)
+class LiveSegment:
+    """One segment of a live Trial: an execution that runs until it is told to end.
+
+    The runner sets :attr:`end` to end it early, such as for a pause; it ends
+    on its own after ``seconds``. Either way the App host takes the close
+    measurement, marks a run checkpoint between actions, and cuts every later
+    step short with ``message``, and the Harness is stopped if it hasn't
+    stopped ``grace_seconds`` later. A segment that ends that way is not the
+    Agent's failure.
+    """
+
+    seconds: float
+    """Real seconds the segment lasts at most."""
+    measure_only: bool = False
+    """Run the App host and its measurements with no Harness, as while paused."""
+    gap: str = ""
+    """What the Agent is told first in a resumed segment, such as how long it was paused."""
+    speed: float = 1.0
+    """Wall seconds per real second on the run's clock; above 1 for a simulated market."""
+    origin: float | None = None
+    """The wall time the segment starts at, in seconds since the epoch; the real time if None."""
+    measure_every_seconds: float | None = None
+    """One wall period for every measurement, such as 1800 while paused for credits."""
+    message: str = "This session is over. Stop now; you will continue next session."
+    reason: str = "market_closed"
+    """Why it ends, as a live status reason; the runner sets it before an early end."""
+    grace_seconds: float = LIVE_STOP_GRACE_SECONDS
+    end: asyncio.Event = field(default_factory=asyncio.Event)
+    ended: bool = False
+    """Whether the App host was told the segment is over."""
+    stopped: bool = False
+    """Whether the Harness ran past its grace and was stopped."""
+    started: Callable[[], None] | None = None
+    """Called when the segment starts running, its sandbox and App host ready."""
+    closing: Callable[[], None] | None = None
+    """Called when the segment ends, before it winds down."""
 
 
 @dataclass(eq=False)
@@ -353,6 +399,8 @@ def _tools_offered(self: TrialRunner, player: _Player) -> tuple[str, ...]:
     name = player.package.definition.name
     built_in = name.startswith("native.") or name in BUILTIN_HARNESS_NAMES
     kits = file_options(player.binding.harness_config).toolkits if built_in else ()
+    if name.startswith("native.") and player.binding.agent.volume and self.volume is not None:
+        own = (*own, *(tool.name for tool in WORKSPACE_TOOLS if tool.name not in actions))
     return tuple(sorted({*actions, *own, *(tool.name for tool in toolkit_tools(kits))}))
 
 
@@ -402,6 +450,7 @@ def _history(self: TrialRunner, player: _Player) -> tuple[HarnessResume | None, 
         summary=context.summary,
         memory=context.memory,
         note=point.note if point is not None else "",
+        gap=self.live.gap if self.live is not None else "",
     )
     record = ForkRecord(
         of_trial_id=checkpoint.trial_id,
@@ -477,6 +526,10 @@ def _environment_payload(
         payload["actions"] = apply_tool_overrides(
             payload.get("actions") or [], binding.agent.tool_overrides
         )
+    if binding is not None and binding.agent.volume and self.volume is not None:
+        payload["memory"] = str(self.volume.root)
+        current = self.volume.current
+        payload["volume_version"] = current.version if current is not None else None
     if self.resume_from is not None:
         payload["limits"] = _carried_limits(payload.get("limits") or {}, self.resume_from.record)
     if self.budget_usd is not None:

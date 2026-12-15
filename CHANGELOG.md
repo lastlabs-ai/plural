@@ -13,6 +13,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Daytona, Plural enforces a deny list in the sandbox: iptables rules send the Agent's user's web traffic through a proxy that refuses denied hosts by TLS server name or HTTP `Host`, without decrypting it, and refuse its other ports except DNS. The App host's user is untouched. A hostname deny list is best effort; the real guard is that provider keys never reach the Agent. Detached runs enforce it the same way inside their sandbox, for every Environment's list, and reinstall it after the sandbox restarts; `plural.sandbox.network.install_open_network` is the same install for a runner that starts the Agent itself. The `local` Runtime on your machine, Docker and External Agents refuse a deny list. Harness setup runs as root, before any key reaches the sandbox, so it is never filtered. Plural's sandbox image includes iptables.
 - **Verified (open network)**: a Trial on an open network is Verified when its deny list includes `model_providers` and was enforced, no provider key reached the Agent, every model call went through the gateway, the provider passed the new open-network conformance probes (NET-4, NET-5), the App host's report was signed, and everything Verified already needs held. Published Benchmarks count it. An open-network Trial short of any of these is Not verified, never plain Verified.
 - A live Benchmark can require `live: {network: allowlist}`, which refuses any Task on an open or public network.
+- Volumes, version 1: an Agent's persistent `/memory` folder, stored as content-addressed blobs plus one manifest per version. A version's id is the SHA-256 of its manifest, and each version names its parent. Read *Live Benchmarks*.
+- `volume: true` on an Agent gives it a Volume. An Agent without it keeps its version hash. An External Agent refuses it.
+- `plural.volumes.VolumeSnapshotter`, run on Plural's side and never as the Agent's OS user. `start(version)` downloads a version into the folder, caching blobs by hash, and gives the files to the Agent's OS user. `end(execution_id=..., source=...)` saves the folder as the next version and returns a `VolumeSave` with a diff summary. It never follows a symbolic link. A save over the size cap (1 GiB by default) is refused, and the previous version stays current.
+- Before a version is saved, each new or changed file is checked for secrets: the run's credential and secret values, and common key formats. A file that holds one is left out, listed in `VolumeSave.skipped` with the kind of secret, never the value. The check is `plural.secret_scan.find_secrets`.
+- `LocalVolumeStore` keeps versions in a folder, for offline runs and tests. `HostedVolumeStore` keeps them in the hosted project.
+- `plural.volumes.version_event` and `emit_version` build the live stream's `version` event from a `VolumeSave`.
+- With a Volume mounted, the native Harness's file tools reach `/memory` beside the workspace. In an Environment with Apps, `read_file`, `write_file` and `list_files` are offered for `/memory` only.
+- A Trial execution whose Agent has a Volume records `volume_in` and `volume_out`.
+- `harness: self`, a built-in loop the Agent keeps in its Volume at `/memory/harness/harness.py` and may rewrite. It needs `volume: true`. Until the Agent writes its own, it runs Plural's seed loop, `plural.harness.seed.SeedHarness`. The seed reads the Agent's notes and latest journal entries, uses file tools on the workspace and `/memory`, keeps a long session in context with the Agent's `context` policy, and writes a short journal entry to `/memory/journal/` at the end of each segment. A `harness: self` Agent may call its own model with `endpoint:`. In a resumed live segment, the seed tells the model how long it was paused; its journal entries are named for when the segment started on the run's clock (`PLURAL_SEGMENT_STARTED_AT`), and a spent budget ends the segment with `budget_exhausted`. Read *Live Benchmarks*.
+- The seed's `reload_harness` tool checks a new loop and ends the segment with the new stop reason `harness_reload`.
+- A new loop is checked in a separate process before it runs. One that fails the check, or raises in its first model calls, is marked bad. Plural falls back to the last loop that worked, then the seed, and emits a `harness_fallback` event.
+- Each change to `/memory/harness/` saves a Volume version with the source `harness_changed`. A Trial execution records `harness_source`: `seed` or `volume@<version>`.
+- `TrialRunner.request_segment_end(reason)` asks running Harnesses to stop, through the file named in `PLURAL_SEGMENT_END_FILE`, and stops them after a grace period. The native loop and the seed stop with the new stop reason `segment_ended`. A custom Harness reads the request with `environment.segment_ending()`.
+- `plural.budget`: `Budget`, with `line()` (`Budget: $1.82 of $5.00 used today.`), and `BudgetExhausted`, raised when the gateway refuses a call with HTTP 402 `budget_exhausted`. Read *Know what you spend* in *Live Benchmarks*.
+- `HarnessAgent.complete()` returns the call's `cost_usd` and the Agent's `budget`. `HarnessAgent.budget()` reads it from `GET /v1/budget`. `HarnessAgent.child(name)` makes a sub-agent whose key, from `POST /v1/budget/child-keys`, draws on the Agent's budget.
+- The built-in Harness starts each observation with the budget line when a limit applies, and ends the episode with the new stop reason `budget_exhausted` when the budget runs out. A Trial that ends that way without a score counts as an infrastructure error, never the Agent's failure. A class Harness that lets `BudgetExhausted` through ends the same way.
+- With no gateway budget, `PLURAL_BUDGET_LIMIT_USD`, `PLURAL_BUDGET_SPENT_USD`, and `PLURAL_BUDGET_PRICES` set a budget counted in the Harness process, priced from each response or the model catalog.
+- A tool kit tool can declare `cost_usd` per call. The built-in Harness records it on the step and counts it in the budget line; the gateway doesn't charge it yet.
+- A run that records to the hosted platform sends model calls and actions while the episode runs, about once a second, not only when it ends. Each action is sent once the App host has recorded it. The events use the same keys as the final upload, which skips the ones already sent, so nothing is stored twice. Read *Live Benchmarks*.
+- Each wall-clock point is sent as a `measurement` event: the metric, value, unit and time, or `ok: false` and the error when the point failed. A failed point now records its wall time as `at`.
+- `status`, `version` and `harness_fallback` are new event kinds for live runs. `plural.execution.report.live_event()` builds any of the four, and `HostedTracker.emit()` sends one from any thread.
+- `HostedTracker(events_per_second=...)` caps how many live events one run sends each second. The default is 20; the rest wait for the next second, and whatever is left goes up with the final upload.
+- Live runs. `plural run --benchmark NAME --credential AGENT:NAME=HOSTED_NAME` starts a live Benchmark in the hosted project, which runs each session and stops between them. It refuses to start, naming each one, until every roster Agent has every credential bound. Read *Live Benchmarks*.
+- `plural job pause|resume|stop JOB [--agent NAME]` steer a live run, and `plural job credentials JOB --credential ...` rebinds a credential from the Agent's next segment.
+- `plural.live.run_offline()` plays a live Benchmark on this machine with a simulated clock (`SimClock`), on the loop the hosted run uses, including credits (`Wallet`) and owner actions (`OwnerAction`).
+- `external_state = True` on an App: its state lives outside, so Plural refreshes it and never resets or restores it. Only a live Benchmark takes one.
+- `schedule.calendar: XNYS` skips the exchange's holidays and honors its early closes; `live.credentials` names credentials every roster Agent must have bound.
+- `plural validate` refuses a credential's value or a live binding written in any project file.
+- `HostedTracker.emit_live()` sends a live event about a local execution, addressed to its hosted execution.
+- `App.trial_key`: a stable, opaque key an App can tag its outside records with. In a live run it is the same for the run, roster entry and Task across every segment, restart and lost checkpoint; in any other Job it is drawn from the Job and Trial. It is set before `reset()` and `refresh()`, and the Agent sees it only if the App shows it. `run_offline` keeps its run's id in `run.json` in its state folder.
+- `SimClock(hold_segments=True)` stands still while each segment starts and winds down, so the time a machine takes to start a sandbox never counts as market time.
+
+### Changed
+
+- The native Harness treats a Task without `max_seconds` as open-ended, as a live Benchmark's Tasks are.
+- A detached or live run's sandbox closes `/workspace/detached` (the run's log, the project and the Job's records) and its config folder to every user but the runner's, mode 0700, before it unpacks anything.
+- One hosted credential may be bound to several roster Agents, as for a shared account; each Agent's binding serves all its Tasks.
+- A live segment ended for a pause records that pause as why it ended, even when the pause is over by the time the segment has wound down.
+- CI splits the tests into four shards and the examples into three, balanced by `.test_durations`. The weekly *Test durations* workflow times them on CI's runners and uploads a fresh file, `scripts/update_test_durations.py` does the same locally, and `scripts/run_examples.py` takes `--shard i/n`. A PR that changes only docs or Markdown skips the tests, the examples and the re-score image, and runs just the tests that read the docs.
+
+### Fixed
+
+- Two `plural run`s started at once in one project no longer fail with "Directory not
+  empty" while staging the same Environment or Harness package. Each stages into its own
+  folder and renames it into place, and a copy already there with the same content wins.
+  The cache of archived packages works the same way, and no longer repairs or removes a
+  cached package another process may be reading.
+- `plural validate` runs its probes on a project whose Verifiers declare only number checks, such as `examples/vending-sim`. The probes' internal Benchmark ranked on `score`, which such Tasks don't have, so it was refused before any probe ran. It now ranks on one of the number checks.
 
 ## [0.41.0] - 2026-12-14
 

@@ -12,6 +12,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A PR that changes only docs/**, root *.md files or CHANGELOG.md skips the
+  # code jobs. Pushes to main and tags always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE...$HEAD")
+            echo "$files"
+            if [ -n "$files" ] && ! echo "$files" | grep -qvE '^(docs/.*|[^/]+\.md)$'; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -40,13 +66,19 @@ jobs:
       - name: Mypy
         run: uv run mypy --strict src/plural tests/typing/consumer.py
 
+  # pytest-split balances the shards by .test_durations; refresh it with
+  # scripts/update_test_durations.py. The shards together run every test.
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # Ordinary PRs test 3.12 only; main, tags and release-* PRs test every version.
         python-version: ${{ fromJSON(github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-') && '["3.12"]' || '["3.10", "3.11", "3.12", "3.13", "3.14"]') }}
+        shard: [1, 2, 3, 4]
+    name: test (${{ matrix.python-version }}, ${{ matrix.shard }}/4)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,10 +90,19 @@ jobs:
       - name: Install
         run: uv sync --group dev
       - name: Pytest
-        run: uv run pytest -n auto -m "not live and not slow"
+        run: >-
+          uv run pytest -n auto -m "not live and not slow"
+          --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration
 
   examples:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: examples (${{ matrix.shard }}/3)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,9 +114,10 @@ jobs:
       - name: Install
         run: uv sync --group dev
       - name: Run examples
-        run: uv run python scripts/run_examples.py
+        run: uv run python scripts/run_examples.py --shard ${{ matrix.shard }}/3
 
   docs:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +137,18 @@ jobs:
         run: uv run python scripts/lint_docs.py
       - name: llms.txt
         run: uv run python scripts/generate_llms.py --check
+      # The tests that read docs/. A docs-only PR skips the test job, so they run
+      # here instead; otherwise the test job runs them.
+      - name: Tests that read the docs
+        if: needs.changes.outputs.code == 'false'
+        run: >-
+          uv run pytest -n auto -m "not live and not slow"
+          tests/unit/test_documentation.py
+          tests/unit/test_how_plural_works.py
+          tests/unit/test_harness_public.py
+          tests/unit/test_phase4_dx.py
+          tests/unit/test_lint_docs.py
+          tests/unit/test_trace_schema.py
 
   # Every example in the docs, run against the wheel this commit releases, installed
   # into a clean environment with the docs' own dependencies.
@@ -126,6 +180,8 @@ jobs:
   # Dockerfile builds must hold every runtime dependency. Publish checks the
   # published image the same way before a release.
   rescore-image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -142,7 +198,7 @@ jobs:
   # One stable check name for branch protection, whatever the matrix holds.
   required:
     if: always()
-    needs: [lint, test, examples, docs, docs-examples, rescore-image]
+    needs: [changes, lint, test, examples, docs, docs-examples, rescore-image]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

@@ -1243,6 +1243,8 @@ class EnvironmentDefinition(FrozenModel):
                 del app["credentials"]
             if app["unrestorable"] is None:
                 del app["unrestorable"]
+            if not app["external_state"]:
+                del app["external_state"]
         if payload["limits"]["workspace_snapshot_mib"] == 512:
             del payload["limits"]["workspace_snapshot_mib"]
 

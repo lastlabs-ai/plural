@@ -37,6 +37,11 @@ WORKSPACE_REPORT = "workspace.json"
 STALE_SECONDS = 60.0
 """How long a journal goes unwritten before its runner is taken to have died.
 The Job writes it at least every heartbeat, five seconds apart."""
+LIVE_FOLDER = "live"
+"""Under a Trial's folder: each running execution's records as they happen, for a
+tracker that streams them. The tracker removes an execution's folder once it ends."""
+METRIC_FAILURES_FILE = "metric-failures.jsonl"
+"""In a live folder: each failed measurement the App host recorded."""
 
 _STREAMS = {
     "steps": STEPS_FILE,
@@ -298,15 +303,32 @@ def interrupted(trial_dir: Path, *, now: float | None = None) -> bool:
     return (time.time() if now is None else now) - float(updated) > STALE_SECONDS
 
 
+def live_folder(trial_dir: Path, execution_id: int) -> Path:
+    """Where a running execution's records are mirrored as they happen.
+
+    It holds ``episode.jsonl`` as the Harness wrote it so far, and, with Apps,
+    the App host's ``steps.jsonl``, ``metrics.jsonl``, and
+    ``metric-failures.jsonl``, each masked as the finished execution's are.
+    Every file only grows.
+
+    Returns:
+        The folder; it exists only while a tracker streams the execution.
+    """
+    return trial_dir / LIVE_FOLDER / str(execution_id)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
 __all__ = [
     "CHECKPOINTS_FILE",
+    "LIVE_FOLDER",
+    "METRIC_FAILURES_FILE",
     "RUN_FOLDER",
     "STALE_SECONDS",
     "WORKSPACE_REPORT",
     "RunJournal",
     "interrupted",
+    "live_folder",
 ]

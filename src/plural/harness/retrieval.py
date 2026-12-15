@@ -11,6 +11,8 @@ import tarfile
 import tempfile
 import urllib.parse
 import urllib.request
+import uuid
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -155,6 +157,44 @@ def source_digest(root: Path) -> str:
     return _digest(root, skip=MANIFEST_FILES)
 
 
+def install_tree(staged: Path, target: Path, *, valid: Callable[[Path], bool]) -> Path:
+    """Move a fully written folder into place, safely when several processes race.
+
+    ``staged`` sits beside ``target`` and is moved with one rename, so a reader
+    never sees a partial folder. A folder already at ``target`` that ``valid``
+    accepts wins, and ``staged`` is removed. One it refuses is renamed aside
+    first, never deleted in place, since another process may be reading it.
+
+    Returns:
+        ``target``.
+
+    Raises:
+        OSError: When the folder can't be moved for another reason.
+    """
+    for _ in range(3):
+        try:
+            os.replace(staged, target)
+            return target
+        except OSError:
+            if not target.exists():
+                raise
+        if valid(target):
+            shutil.rmtree(staged, ignore_errors=True)
+            return target
+        _discard(target)
+    os.replace(staged, target)
+    return target
+
+
+def _discard(path: Path) -> None:
+    aside = path.with_name(f".{path.name}.discard-{uuid.uuid4().hex}")
+    try:
+        path.rename(aside)
+    except FileNotFoundError:
+        return
+    shutil.rmtree(aside, ignore_errors=True)
+
+
 def _digest(root: Path, *, skip: frozenset[str]) -> str:
     digest = hashlib.sha256()
     for relative, path in package_files(root):
@@ -213,40 +253,40 @@ def retrieve_archive(
     expected = digest.removeprefix("sha256:")
     if len(expected) != 64:
         raise ValueError("archive digest must be sha256:<64 hex>")
-    cache = (cache_root or Path.home() / ".cache" / "plural" / "harnesses") / expected
-    complete = cache / ".complete"
-    if complete.exists() and _revalidate_cache(cache, expected):
+    root = cache_root or Path.home() / ".cache" / "plural" / "harnesses"
+    cache = root / expected
+    if _cached(cache, expected):
         return cache / "package"
-    if cache.exists():
-        shutil.rmtree(cache)
     payload = _read_uri(uri)
     actual = hashlib.sha256(payload).hexdigest()
     if actual != expected:
         raise ValueError(
             f"archive digest mismatch: expected sha256:{expected}, got sha256:{actual}"
         )
-    cache.mkdir(parents=True, exist_ok=True)
-    _atomic_write(cache / "archive.tar.gz", payload)
-    staging = Path(tempfile.mkdtemp(prefix=".extract-", dir=cache))
-    package = staging / "package"
-    package.mkdir()
+    root.mkdir(parents=True, exist_ok=True)
+    staging = root / f".{expected}.{uuid.uuid4().hex}"
+    staging.mkdir()
     try:
+        _atomic_write(staging / "archive.tar.gz", payload)
+        package = staging / "package"
+        package.mkdir()
         _extract(payload, package)
         if not (package / "harness.yaml").is_file():
             raise ValueError("archive does not contain harness.yaml")
-        final = cache / "package"
-        if final.exists():
-            shutil.rmtree(final)
-        package.replace(final)
         _atomic_write(
-            complete,
+            staging / ".complete",
             (
-                f'{{"archive_digest":"sha256:{expected}","tree_digest":"{tree_digest(final)}"}}\n'
+                f'{{"archive_digest":"sha256:{expected}","tree_digest":"{tree_digest(package)}"}}\n'
             ).encode(),
         )
+        install_tree(staging, cache, valid=lambda found: _cached(found, expected))
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return cache / "package"
+
+
+def _cached(cache: Path, expected: str) -> bool:
+    return (cache / ".complete").exists() and _revalidate_cache(cache, expected)
 
 
 def _revalidate_cache(cache: Path, expected: str) -> bool:
@@ -264,17 +304,7 @@ def _revalidate_cache(cache: Path, expected: str) -> bool:
         _extract(payload, authenticated)
         if not (authenticated / "harness.yaml").is_file():
             return False
-        if tree_digest(authenticated) == tree_digest(package):
-            return True
-        shutil.rmtree(package)
-        authenticated.replace(package)
-        _atomic_write(
-            cache / ".complete",
-            (
-                f'{{"archive_digest":"sha256:{expected}","tree_digest":"{tree_digest(package)}"}}\n'
-            ).encode(),
-        )
-        return True
+        return tree_digest(authenticated) == tree_digest(package)
     except (OSError, ValueError, tarfile.TarError):
         return False
     finally:
@@ -413,6 +443,7 @@ __all__ = [
     "archive_bytes",
     "build_archive",
     "extract_archive",
+    "install_tree",
     "materialize_package",
     "package_files",
     "package_from_archive",

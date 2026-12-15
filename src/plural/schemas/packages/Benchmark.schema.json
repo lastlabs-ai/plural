@@ -1177,6 +1177,20 @@
       "additionalProperties": false,
       "description": "The days and hours a live Benchmark's Agents run, in one time zone.",
       "properties": {
+        "calendar": {
+          "anyOf": [
+            {
+              "const": "XNYS",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.",
+          "title": "Calendar"
+        },
         "days": {
           "default": [
             "mon",
@@ -1248,6 +1262,15 @@
         "budgets": {
           "$ref": "#/$defs/LiveBudgets",
           "description": "The model-call budgets for the run."
+        },
+        "credentials": {
+          "default": [],
+          "description": "Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].",
+          "items": {
+            "type": "string"
+          },
+          "title": "Credentials",
+          "type": "array"
         },
         "network": {
           "anyOf": [

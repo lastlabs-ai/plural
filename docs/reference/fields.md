@@ -190,6 +190,7 @@ A catalog-backed model and its optional execution harness.
 - **`external`** — `ExternalAgent | null`; optional. Default: `null`.
 - **`credentials`** — `object`; optional.
 - **`tool_overrides`** — `object`; optional. How the Environment's tools are described to the model, by tool name: a new description, or hidden: true. The Environment itself is unchanged.
+- **`volume`** — `boolean`; optional. Default: `false`. Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.
 - **`metadata`** — `object`; optional.
 
 ## Benchmark
@@ -266,6 +267,7 @@ One App inside an Environment.
 - **`has_snapshot`** — `boolean`; optional. Default: `false`.
 - **`control`** — `"owned" | "sandboxed" | "live" | "replayed"`; optional. Default: `"owned"`.
 - **`unrestorable`** — `string | null`; optional. Default: `null`.
+- **`external_state`** — `boolean`; optional. Default: `false`.
 
 ## BenchmarkCategory
 
@@ -557,6 +559,7 @@ The days and hours a live Benchmark's Agents run, in one time zone.
 - **`timezone`** — `string`; required. Constraints: `{"minLength": 1}`. An IANA time zone, such as America/New_York.
 - **`days`** — `array of "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"`; optional. Default: `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`. Constraints: `{"minItems": 1}`. The days the Agents run, such as [mon, tue, wed, thu, fri].
 - **`hours`** — `string`; optional. Default: `"00:00-24:00"`. The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.
+- **`calendar`** — `"XNYS" | null`; optional. Default: `null`. An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.
 
 ## LiveSegmentHours
 
@@ -573,6 +576,7 @@ How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.
 - **`segment`** — `"day" | LiveSegmentHours`; optional. Default: `"day"`. How the run is cut up for storage and recovery: day, or {hours: N}.
 - **`budgets`** — `LiveBudgets`; required. The model-call budgets for the run.
 - **`public_delay_minutes`** — `integer`; optional. Default: `15`. Constraints: `{"minimum": 0}`. Minutes the public view lags behind the run. The owner sees it live.
+- **`credentials`** — `array of string`; optional. Default: `[]`. Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].
 - **`network`** — `"allowlist" | null`; optional. Default: `null`. allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.
 
 ## NetworkMode
