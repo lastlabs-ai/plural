@@ -1272,6 +1272,20 @@
           "title": "Credentials",
           "type": "array"
         },
+        "network": {
+          "anyOf": [
+            {
+              "const": "allowlist",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.",
+          "title": "Network"
+        },
         "public_delay_minutes": {
           "default": 15,
           "description": "Minutes the public view lags behind the run. The owner sees it live.",
@@ -1323,11 +1337,12 @@
       "type": "object"
     },
     "NetworkMode": {
-      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
       "enum": [
         "public",
         "no-network",
         "allowlist",
+        "open",
         "public",
         "no-network",
         "allowlist"

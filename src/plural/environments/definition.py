@@ -46,6 +46,7 @@ from plural.sandbox.models import (
     environment_required_capabilities,
     runtime_hash_payload,
 )
+from plural.sandbox.network import check_host_entry
 
 
 class EnvironmentIdentity(FrozenModel):
@@ -250,6 +251,49 @@ class RuntimePackages(FrozenModel):
         return bool(self.python)
 
 
+_NETWORK_KEYS = {"mode", "allow", "deny"}
+
+
+def network_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    """Read ``network: {mode: ..., allow: [...]}`` or ``{mode: open, deny: [...]}``.
+
+    Both are written to the flat fields (``network``, ``allowed_hosts``,
+    ``denied_hosts``), so a Runtime keeps one identity however it was written.
+
+    Returns:
+        The payload with flat network fields.
+
+    Raises:
+        ValueError: When the block has unknown keys, no mode, or a list that
+            doesn't fit its mode.
+    """
+    block = payload.get("network")
+    if not isinstance(block, dict):
+        return payload
+    unknown = sorted(set(block) - _NETWORK_KEYS)
+    if unknown:
+        raise ValueError(
+            f"network has unknown keys {unknown}; use mode, and allow or deny. "
+            "Example: network: {mode: open, deny: [model_providers]}"
+        )
+    if "mode" not in block:
+        raise ValueError("network needs a mode: public, no-network, allowlist, or open")
+    mode = NetworkMode(block["mode"])
+    if "allow" in block and mode is not NetworkMode.ALLOWLIST:
+        raise ValueError("network allow is for mode: allowlist")
+    if "deny" in block and mode is not NetworkMode.OPEN:
+        raise ValueError("network deny is for mode: open")
+    for key, field in (("allow", "allowed_hosts"), ("deny", "denied_hosts")):
+        if key in block and payload.get(field):
+            raise ValueError(f"set {field} or network {key}, not both")
+    result = {**payload, "network": mode.value}
+    if "allow" in block:
+        result["allowed_hosts"] = tuple(block["allow"] or ())
+    if "deny" in block:
+        result["denied_hosts"] = tuple(block["deny"] or ())
+    return result
+
+
 def _network(value: NetworkMode | str | None) -> NetworkMode | None:
     if value is None or isinstance(value, NetworkMode):
         return value
@@ -290,6 +334,14 @@ class EnvironmentRuntime(FrozenModel):
         default=(),
         description="Hosts the Runtime may reach when network is 'allowlist'.",
     )
+    denied_hosts: tuple[str, ...] = Field(
+        default=(),
+        description="Hosts the Agent may not reach when network is 'open': host names "
+        "(which cover their subdomains), wildcards such as *.example.com, IP addresses or "
+        "CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on "
+        "the Agent's OS user only; best effort on an open network. In environment.yaml, "
+        "write network: {mode: open, deny: [...]}.",
+    )
     compute: ResourceRequirements = Field(
         default_factory=ResourceRequirements,
         description="CPU, memory, storage, and process limits for the Runtime.",
@@ -323,7 +375,7 @@ class EnvironmentRuntime(FrozenModel):
     def _convenience_resources(cls, value: Any) -> Any:
         if not isinstance(value, dict):
             return value
-        payload = dict(refuse_renamed_keys(value, RUNTIME_RENAMES, "Runtime"))
+        payload = network_fields(dict(refuse_renamed_keys(value, RUNTIME_RENAMES, "Runtime")))
         compute = dict(payload.get("compute") or {})
         for source, target in (
             ("cpus", "cpu"),
@@ -338,6 +390,11 @@ class EnvironmentRuntime(FrozenModel):
             payload["compute"] = compute
         return payload
 
+    @field_validator("denied_hosts")
+    @classmethod
+    def _deny_entries(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(check_host_entry(item) for item in value))
+
     @model_validator(mode="after")
     def _valid_runtime(self) -> EnvironmentRuntime:
         names = [item.name for item in self.variables]
@@ -350,6 +407,13 @@ class EnvironmentRuntime(FrozenModel):
                 f"network={self.network_mode.value!r}.\n"
                 "Set network='allowlist' (Harbor name) or network='restricted' "
                 "(legacy alias), or remove allowed_hosts."
+            )
+        if self.denied_hosts and self.network is not NetworkMode.OPEN:
+            raise ValueError(
+                "Cannot create Runtime.\n"
+                f"denied_hosts is set ({list(self.denied_hosts)!r}) but "
+                f"network={self.network_mode.value!r}.\n"
+                "Write network: {mode: open, deny: [...]}, or remove the deny list."
             )
         if self.network is NetworkMode.ALLOWLIST and not self.allowed_hosts:
             raise ValueError(
@@ -1200,6 +1264,7 @@ Secret = SecretReference
 
 
 __all__ = [
+    "network_fields",
     "UNIT_SECONDS",
     "WAIT_ACTION",
     "WALL_UNITS",

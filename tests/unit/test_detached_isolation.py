@@ -12,7 +12,13 @@ from plural.sandbox import NetworkMode, SandboxCapability, SandboxRequirements
 from plural.sandbox.daytona import AGENT_USER, APP_USER
 from plural.sandbox.detached import DetachedProvider, DetachedSandbox
 from plural.sandbox.local import LocalProvider
-from plural.sandbox.models import CapabilityError, ExecRequest, ExecResult, SandboxHandle
+from plural.sandbox.models import (
+    CapabilityError,
+    ExecRequest,
+    ExecResult,
+    SandboxError,
+    SandboxHandle,
+)
 
 IMAGE = "ghcr.io/lastlabs-ai/plural-sandbox@sha256:" + "a" * 64
 SANDBOX = DetachedSandbox(
@@ -179,3 +185,76 @@ async def test_the_launchers_conformance_report_counts_inside_the_sandbox(
     )
     assert registry.get("local") is installed
     assert await conformance_status(installed, environ) == ("passed", ())
+
+
+OPEN = SANDBOX.model_copy(
+    update={
+        "network": NetworkMode.PUBLIC,
+        "network_allowlist": (),
+        "network_denylist": ("api.openai.com", "paper-api.alpaca.markets"),
+    }
+)
+
+
+async def test_a_public_sandbox_with_a_deny_list_enforces_it_for_its_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pwd
+
+    from plural.sandbox import detached as detached_module
+    from plural.sandbox.egress import NetworkEnforcement
+
+    provider = DetachedProvider(OPEN, base_dir=tmp_path)
+    capabilities = await provider.capabilities()
+    assert SandboxCapability.NETWORK_DENYLIST in capabilities.capabilities
+    for unenforced in (SANDBOX, OPEN.model_copy(update={"network_denylist": ()})):
+        capabilities = await DetachedProvider(unenforced, base_dir=tmp_path).capabilities()
+        assert SandboxCapability.NETWORK_DENYLIST not in capabilities.capabilities
+
+    with pytest.raises(CapabilityError, match="example.com"):
+        await provider.create(
+            SandboxRequirements(network=NetworkMode.OPEN, network_denylist=("example.com",))
+        )
+    handle = await provider.create(
+        SandboxRequirements(network=NetworkMode.OPEN, network_denylist=("api.openai.com",))
+    )
+
+    uids = {AGENT_USER: 1001, "seat-1": 1002, APP_USER: 999}
+    monkeypatch.setattr(pwd, "getpwnam", lambda name: type("Entry", (), {"pw_uid": uids[name]})())
+    calls: list[tuple[Any, ...]] = []
+
+    async def install(hosts: Any, agents: Any, exempt: Any = ()) -> NetworkEnforcement:
+        calls.append((tuple(hosts), tuple(agents), tuple(exempt)))
+        return NetworkEnforcement(hosts=tuple(hosts), agent_uids=tuple(agents), ipv6="absent")
+
+    monkeypatch.setattr(detached_module, "install_local", install)
+    with pytest.raises(SandboxError, match="example.com"):
+        await provider.enforce_deny_list(handle, users=(AGENT_USER,), hosts=("example.com",))
+    done = await provider.enforce_deny_list(
+        handle, users=(AGENT_USER, "seat-1"), hosts=("api.openai.com",)
+    )
+    assert calls == [(OPEN.network_denylist, (1001, 1002), (999,))]
+    assert done.users == (AGENT_USER, "seat-1")
+    assert done.hosts == OPEN.network_denylist and done.ipv6 == "absent"
+
+
+async def test_the_engine_hands_a_detached_provider_its_own_enforcement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plural.sandbox.egress import EgressEnforcement, enforce_deny_list
+
+    provider = DetachedProvider(OPEN, base_dir=tmp_path)
+    handle = await provider.create(SandboxRequirements())
+    seen: list[Any] = []
+
+    async def local(handle: SandboxHandle, *, users: Any, hosts: Any) -> EgressEnforcement:
+        seen.append((tuple(users), tuple(hosts)))
+        return EgressEnforcement(users=tuple(users), hosts=tuple(hosts), port=15443)
+
+    async def remote(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a detached run never uploads the proxy to itself")
+
+    monkeypatch.setattr(provider, "enforce_deny_list", local)
+    monkeypatch.setattr(provider, "upload_files", remote)
+    done = await enforce_deny_list(provider, handle, users=(AGENT_USER,), hosts=("api.openai.com",))
+    assert seen == [((AGENT_USER,), ("api.openai.com",))] and done.port == 15443

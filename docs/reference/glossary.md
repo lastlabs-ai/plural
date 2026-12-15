@@ -98,6 +98,13 @@ picture, read [Core concepts](../getting-started/concepts.md).
   `unreported` for a planned Trial that never reported. Verified is `sandbox`,
   `os_user`, or `external`, plus `plural_gateway` and `attested`. Publishing needs `sandbox`.
   Read [Runtimes](../project/runtimes.md#verified).
+- **Verified (open network):** Verified for a Trial on an open network with a deny
+  list. It also needs `model_providers` denied and enforced, no provider key given to
+  the Agent, and the open-network conformance probes passed. Read
+  [Runtimes](../project/runtimes.md#verified-with-an-open-network).
+- **Deny list:** the hosts an Agent's user can't reach on an open network
+  (`network: {mode: open, deny: [...]}`). `model_providers` names every model provider
+  host. A hostname deny list is best effort.
 - **Conformance:** probes in real sandboxes, cached per provider version, that test
   the provider promises that isolation `sandbox` depends on.
 - **Integrity flag:** a sign a Trial may have won by a shortcut, with a code, a

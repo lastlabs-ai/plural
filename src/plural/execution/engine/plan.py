@@ -301,6 +301,8 @@ class _Attempt:
     sandbox: SandboxHandle | None = None
     sandbox_requirements: SandboxRequirements | None = None
     conformance: tuple[str, tuple[str, ...]] = ("missing", ())
+    open_network_conformance: str = "missing"
+    egress_enforced: bool | None = None
     host_signed: bool | None = None
 
     @contextlib.asynccontextmanager

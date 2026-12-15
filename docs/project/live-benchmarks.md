@@ -52,6 +52,9 @@ Plural checks the settings and the rules on this page.
 - `public_delay_minutes`: how far behind the run the public view is. The default is 15.
 - `credentials`: names of credentials every roster Agent must have bound before the run
   starts, on top of the ones its Apps require. Names only, such as `HELPDESK_KEY`.
+- `network`: set to `allowlist` to refuse open networks. Each Task must then use
+  `network: allowlist` or `no-network`. Leave it out to allow any network, including
+  an [open network with a deny list](runtimes.md#network).
 
 ## What a live Benchmark refuses
 

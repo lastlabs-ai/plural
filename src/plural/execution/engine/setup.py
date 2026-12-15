@@ -54,12 +54,15 @@ from plural.harness.runner import HarnessRunner
 from plural.jobs import JobMode
 from plural.mcp import TASK_RESOURCES
 from plural.sandbox import (
+    AppIsolation,
     CapabilityError,
     FileUpload,
+    SandboxError,
     SandboxHandle,
     SandboxProvider,
 )
-from plural.sandbox.conformance import conformance_status
+from plural.sandbox.conformance import conformance_status, open_network_status
+from plural.sandbox.egress import enforce_deny_list
 from plural.snapshots import GitBundle
 from plural.tasks import validate_task_state
 
@@ -350,6 +353,13 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
     distribution = self._plural_distribution(provider, package)
     attempt.distribution = distribution
     self._hosted = self._wants_host()
+    external = [item.binding.name for item in players if item.binding.external is not None]
+    if requirements.network_denylist and external:
+        raise ExecutionFailure(
+            ErrorCode.CONFIGURATION,
+            f"Agent {external[0]!r} runs as its own service, so the Runtime's deny list "
+            "can't hold it. Use network: allowlist or public for an External Agent.",
+        )
     checkpoint = self.checkpoint
     if checkpoint is not None:
         apps = task.environment.apps
@@ -381,6 +391,8 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
     self._active[(provider.name, handle.sandbox_id)] = handle
     attempt.sandbox = handle
     attempt.conformance = await conformance_status(provider)
+    if requirements.network_denylist:
+        attempt.open_network_conformance = await open_network_status(provider)
     self.store.emit(
         self.spec.job_id,
         "environment_ready",
@@ -390,6 +402,32 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
         data={"provider": provider.name, "image": handle.image_identity},
     )
     return handle
+
+
+async def _enforce_deny_list(
+    provider: SandboxProvider, handle: SandboxHandle, attempt: _Attempt, isolation: AppIsolation
+) -> None:
+    """Route every Agent user's traffic through the egress proxy, before any of it runs.
+
+    Raises:
+        ExecutionFailure: When the sandbox can't enforce the list, so the
+            Trial doesn't run with an Agent that could reach a denied host.
+    """
+    requirements = attempt.requirements
+    assert requirements is not None
+    users = [player.user for player in attempt.players]
+    if isolation.app_user is None or any(user == isolation.app_user for user in users):
+        raise ExecutionFailure(
+            ErrorCode.ENVIRONMENT_FAILED,
+            f"Runtime {provider.name} gave the Agent no OS user apart from the App host, so "
+            "it can't keep the deny list on the Agent alone. Use a Daytona Runtime whose "
+            "image has passwordless sudo and useradd, or use network: allowlist.",
+        )
+    try:
+        await enforce_deny_list(provider, handle, users=users, hosts=requirements.network_denylist)
+    except SandboxError as exc:
+        raise ExecutionFailure(ErrorCode.ENVIRONMENT_FAILED, str(exc)) from exc
+    attempt.egress_enforced = True
 
 
 async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
@@ -463,6 +501,8 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
                 attempt.seat_isolation = "os_user" if isolated else "none"
             else:
                 players[0].user = isolation.agent_user
+            if requirements.network_denylist:
+                await _enforce_deny_list(provider, handle, attempt, isolation)
             await self._restore_workspace(
                 provider,
                 handle,

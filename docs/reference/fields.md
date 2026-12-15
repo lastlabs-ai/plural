@@ -407,6 +407,7 @@ Where an Environment runs: Docker, a trusted local process, or a remote sandbox.
 - **`network`** — `NetworkMode | null`; optional. Default: `null`. Egress during the episode. Unset, Plural chooses: a recorded run on a provider that enforces an allowlist gets one with the gateway's hosts, and any other run is public. Set public explicitly to keep the open internet.
 - **`isolation`** — `"required" | "best_effort" | null`; optional. Default: `null`. Whether a Trial may run when the sandbox cannot keep the Agent away from the App host and Verifiers. Unset, it is required everywhere but the local Runtime. best_effort runs anyway and labels the Trial's isolation none.
 - **`allowed_hosts`** — `array of string`; optional. Default: `[]`. Hosts the Runtime may reach when network is 'allowlist'.
+- **`denied_hosts`** — `array of string`; optional. Default: `[]`. Hosts the Agent may not reach when network is 'open': host names (which cover their subdomains), wildcards such as *.example.com, IP addresses or CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on the Agent's OS user only; best effort on an open network. In environment.yaml, write network: {mode: open, deny: [...]}.
 - **`compute`** — `ResourceRequirements`; optional. CPU, memory, storage, and process limits for the Runtime.
 - **`packages`** — `RuntimePackages`; optional. Packages installed in the Runtime before an episode. In environment.yaml, list Python ones under python_packages. On the local Runtime they must already be installed.
 - **`read_only_root`** — `boolean`; optional. Default: `false`.
@@ -576,12 +577,13 @@ How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.
 - **`budgets`** — `LiveBudgets`; required. The model-call budgets for the run.
 - **`public_delay_minutes`** — `integer`; optional. Default: `15`. Constraints: `{"minimum": 0}`. Minutes the public view lags behind the run. The owner sees it live.
 - **`credentials`** — `array of string`; optional. Default: `[]`. Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].
+- **`network`** — `"allowlist" | null`; optional. Default: `null`. allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.
 
 ## NetworkMode
 
 Requested sandbox network policy.
 
-Allowed values: `"public" | "no-network" | "allowlist" | "public" | "no-network" | "allowlist"`.
+Allowed values: `"public" | "no-network" | "allowlist" | "open" | "public" | "no-network" | "allowlist"`.
 
 
 ## Party
@@ -622,7 +624,7 @@ A launch-time variable declaration. Values are supplied to Job, never saved here
 
 Individual controls a provider can enforce.
 
-Allowed values: `"image" | "build" | "resources" | "network_none" | "network_allowlist" | "upload" | "download" | "timeout" | "cancel" | "persistence" | "compose" | "read_only_root" | "working_directory" | "environment" | "log_capture"`.
+Allowed values: `"image" | "build" | "resources" | "network_none" | "network_allowlist" | "network_denylist" | "upload" | "download" | "timeout" | "cancel" | "persistence" | "compose" | "read_only_root" | "working_directory" | "environment" | "log_capture"`.
 
 
 ## Secret

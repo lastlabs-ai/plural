@@ -316,9 +316,11 @@ Runtime.daytona(image="python:3.12-slim")        # a cloud sandbox
   image with `dockerfile=` and `build_context=`.
 - **Daytona** needs an image or snapshot it can reach, not a local Dockerfile.
 
-The `network` setting is `public`, `no-network`, or `allowlist` with
-`allowed_hosts`. Local can't isolate the network. Docker can block it, but not
-enforce an allowlist. Model calls run inside the Runtime, so it must reach the model
+The `network` setting is `public`, `no-network`, `allowlist` with
+`allowed_hosts`, or `open` with `denied_hosts`. It also takes a block, such as
+`network: {mode: open, deny: [model_providers]}`. Local can't isolate the network.
+Docker can block it, but not enforce an allowlist or a deny list. Daytona enforces
+both. Model calls run inside the Runtime, so it must reach the model
 endpoint.
 
 No bundled provider keeps workspaces between Trials, so create what each Trial
