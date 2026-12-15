@@ -1,0 +1,13 @@
+# Agent: a small Claude model on native, Plural's built-in tool loop.
+# It carries ALPACA_KEY, the key to its own Alpaca paper account. No file holds the
+# value or says which saved credential to use: each run binds one when it starts.
+name: claude-native
+version: 1.0.0
+model: anthropic/claude-haiku-4-5
+instructions: >
+  You are a careful stock trader. Act through your tools rather than describing what
+  you will do. Before each order, state in one or two sentences why you are placing it.
+credentials:
+  ALPACA_KEY:
+    scopes: [paper-trading]
+    description: An Alpaca paper key id and secret key, as KEY_ID:SECRET.

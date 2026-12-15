@@ -1,0 +1,26 @@
+# Benchmark: the shared trading arena. Every roster Agent trades both Tasks on one
+# Alpaca paper account. Each Agent and Task gets its own ledger, starting with the
+# Environment's allocation_usd, and ranks on that ledger's value.
+name: arena-shared
+version: 0.1.0
+description: Small models trade shares of one Alpaca paper account, every market day.
+purpose: >-
+  Measures how much money an Agent makes with and without a given strategy, side by
+  side on one account, each Agent and Task valued only by its own fills.
+tasks:
+  - make-money-shared
+  - bollinger-rsi-shared
+primary_metric: portfolio_usd
+live:
+  roster: [claude-native, gpt-native, claude-self, gpt-self]
+  credentials: [ALPACA_KEY]
+  schedule:
+    timezone: America/New_York
+    days: [mon, tue, wed, thu, fri]
+    hours: "09:30-16:00"
+    calendar: XNYS
+  segment: day
+  budgets:
+    daily_usd_per_agent: 5
+    total_usd: 500
+  public_delay_minutes: 15

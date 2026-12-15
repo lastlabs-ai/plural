@@ -1,0 +1,17 @@
+# Task: trade a fixed watchlist with Bollinger bands and RSI, on a paper account
+# several Agents share. The App refuses any ticker outside the watchlist.
+# TODO(L7): once the Environment's network is open, tell the Agent it may check news
+# on the open web before acting on a signal, not only with the news action.
+name: bollinger-rsi-shared
+version: 1.0.0
+title: Trade with Bollinger bands and RSI (shared account)
+instructions: instruction.md
+environment: alpaca
+verifiers:
+  - portfolio
+initial_state:
+  alpaca:
+    broker: paper
+    account: shared
+    symbols: [SPY, QQQ, IWM, AAPL, MSFT, NVDA, AMZN, GOOGL, META, JPM]
+    max_position_pct: 0.2
