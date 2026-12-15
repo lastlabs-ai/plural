@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `plural validate` runs its probes on a project whose Verifiers declare only number checks, such as `examples/vending-sim`. The probes' internal Benchmark ranked on `score`, which such Tasks don't have, so it was refused before any probe ran. It now ranks on one of the number checks.
+
 ## [0.41.0] - 2026-12-14
 
 ### Added
