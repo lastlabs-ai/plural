@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -15,7 +16,8 @@ import textwrap
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -24,11 +26,14 @@ from pydantic import ValidationError
 from plural import App, Benchmark, Environment, Runtime, State, Task, action
 from plural.credentials import CredentialBinding, CredentialError, describe_unbound, unbound
 from plural.environments import ExecutionLimits
+from plural.execution.apps import trial_key
+from plural.execution.engine.plan import LiveSegment
 from plural.execution.journal import CHECKPOINTS_FILE, RUN_FOLDER
 from plural.live import LiveCalendar, SimClock, desired_state, gap_message
 from plural.live.calendar import xnys_close, xnys_holidays, xnys_trades
-from plural.live.offline import NOT_MEASURED, OfflineControl, OwnerAction, Wallet
-from plural.live.runner import pack_checkpoint, unpack_checkpoint
+from plural.live.offline import NOT_MEASURED, RUN_FILE, OfflineControl, OwnerAction, Wallet, _run_id
+from plural.live.runner import LiveRunner, _Lane, pack_checkpoint, unpack_checkpoint
+from plural.live.schedule import AgentDesired, DesiredState
 from plural.tasks import LiveSettings
 from plural.verifiers import Check, CodeVerifier
 
@@ -140,6 +145,30 @@ def test_a_sim_clock_runs_fast_and_jumps_over_idle_time() -> None:
     assert clock.real_seconds(3600) == 1.0
     with pytest.raises(ValueError, match="time zone"):
         SimClock(datetime(2026, 12, 18))
+
+
+def test_a_held_sim_clock_stands_still_while_a_segment_starts_and_winds_down() -> None:
+    clock = SimClock(_ny(2026, 12, 18, 10, 0), speed=3600, hold_segments=True)
+    clock.hold()
+    clock.hold()
+    held = clock.now()
+    time.sleep(0.05)
+    clock.release()
+    assert clock.now() == held
+    clock.release()
+    time.sleep(0.05)
+    assert clock.now() >= held + timedelta(seconds=150)
+    clock.advance(60)
+    clock.hold()
+    moved = clock.now()
+    time.sleep(0.05)
+    assert clock.now() == moved
+    # Without hold_segments, holding changes nothing.
+    free = SimClock(_ny(2026, 12, 18, 10, 0), speed=3600)
+    free.hold()
+    before = free.now()
+    time.sleep(0.05)
+    assert free.now() > before
 
 
 # The overnight decision, on a fake clock: the run stops after the close and wakes
@@ -430,6 +459,7 @@ _APP = textwrap.dedent(
     from plural import App, State, action
 
     FEED = Path(__file__).with_name("feed.txt")
+    KEYS = Path(__KEYS__)
 
 
     class Book(State):
@@ -459,6 +489,8 @@ _APP = textwrap.dedent(
             if not key:
                 raise RuntimeError("no BROKER_KEY")
             self.state.reads += 1
+            with KEYS.open("a") as handle:
+                handle.write(self.trial_key + "\\n")
             self.state.price = float(FEED.read_text()) if FEED.is_file() else 10.0
     '''
 )
@@ -580,6 +612,8 @@ _DRIVER = textwrap.dedent(
         credentials={"BROKER_KEY": {"scopes": ["paper"]}},
     )
     job = Job(benchmark, agents=[agent], allow_local_models=True)
+    if config.get("run_id"):
+        job.spec = job.spec.model_copy(update={"run_id": config["run_id"]})
     start = datetime.fromisoformat(config["start"])
     wallet = None
     if config.get("wallet"):
@@ -598,7 +632,7 @@ _DRIVER = textwrap.dedent(
         run_offline_async(
             job.spec,
             days=config["days"],
-            clock=SimClock(start, speed=config.get("speed", 3600)),
+            clock=SimClock(start, speed=config.get("speed", 3600), hold_segments=True),
             state_dir=state_dir,
             credentials=config.get("credentials"),
             owner=owner,
@@ -637,7 +671,8 @@ _DRIVER = textwrap.dedent(
 def _workdir(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     project = tmp_path / "project"
     project.mkdir(exist_ok=True)
-    (project / "market_app.py").write_text(_APP, encoding="utf-8")
+    keys = repr(str(tmp_path / "keys.txt"))
+    (project / "market_app.py").write_text(_APP.replace("__KEYS__", keys), encoding="utf-8")
     (project / "market_verify.py").write_text(_VERIFY, encoding="utf-8")
     (project / "drive.py").write_text(_DRIVER, encoding="utf-8")
     sandboxes = tmp_path / "sandboxes"
@@ -742,6 +777,87 @@ def test_an_offline_run_trades_each_session_and_resumes_after_the_night(tmp_path
     assert _files_holding(tmp_path / "state", SECRET) == []
     assert _files_holding(tmp_path / "sandboxes", SECRET) == []
     assert SECRET not in output
+
+
+def test_a_trial_key_is_opaque_and_drawn_from_the_run_roster_entry_and_task() -> None:
+    live: dict[str, Any] = {
+        "run_id": "a" * 32,
+        "job_id": "job",
+        "trial_id": "t1",
+        "agent": "trader",
+        "task": "trade",
+        "live": True,
+    }
+    key = trial_key(**live)
+    assert re.fullmatch(r"tk_[0-9a-f]{32}", key)
+    assert "trader" not in key and "trade" not in key
+    # The same whatever execution or Trial record carries it in the run.
+    assert trial_key(**{**live, "job_id": "job2", "trial_id": "t2"}) == key
+    others = [
+        trial_key(**{**live, "agent": "rival"}),
+        trial_key(**{**live, "task": "hedge"}),
+        trial_key(**{**live, "run_id": "b" * 32}),
+    ]
+    assert len({key, *others}) == 4
+    job = {**live, "live": False}
+    assert trial_key(**job) not in {key, trial_key(**{**job, "trial_id": "t2"})}
+    assert trial_key(**{**job, "agent": "rival", "task": "hedge"}) == trial_key(**job)
+
+
+def test_a_segment_ended_for_a_pause_keeps_that_reason_once_the_pause_is_over() -> None:
+    runner = object.__new__(LiveRunner)
+    runner.clock = SimClock(_ny(2026, 12, 23, 11, 0), speed=1)
+    runner._changed = asyncio.Event()
+    lane = _Lane(agent="trader", task=cast(Any, None), trial=cast(Any, None))
+    segment = LiveSegment(seconds=60)
+    result = cast(Any, SimpleNamespace(stop_reason=None, status="completed"))
+
+    def wants(agent: str, reason: str | None = None) -> DesiredState:
+        return DesiredState(
+            state="running", agents={"trader": AgentDesired(state=agent, reason=reason)}
+        )
+
+    async def play() -> str:
+        runner.desired = wants("paused", "low_balance")
+        wanted = await runner._end_when_wanted(lane, "agent", segment)
+        # The top-up lands while the segment is still winding down.
+        runner.desired = wants("running")
+        return runner._why_ended(lane, "agent", segment, result, wanted)
+
+    assert asyncio.run(play()) == "low_balance"
+    assert segment.end.is_set() and segment.reason == "low_balance"
+
+
+def test_an_offline_run_keeps_its_run_id_in_its_state_folder(tmp_path: Path) -> None:
+    first = _run_id(tmp_path / "state")
+    assert _run_id(tmp_path / "state") == first
+    assert json.loads((tmp_path / "state" / RUN_FILE).read_text()) == {"run_id": first}
+    assert _run_id(tmp_path / "other") != first
+
+
+def test_each_app_keeps_one_trial_key_across_segments_and_a_restart_from_scratch(
+    tmp_path: Path,
+) -> None:
+    config = {
+        "start": "2026-12-23T09:00:00-05:00",
+        "days": 2,
+        "credentials": CREDENTIALS,
+        "run_id": "7" * 32,
+    }
+    summary, _ = _drive(tmp_path, config)
+    agent = [item for item in summary["segments"] if item["kind"] == "agent"]
+    assert len(agent) >= 2, summary
+    keys = (tmp_path / "keys.txt").read_text().split()
+    # Every segment's App read the one key, at its first refresh.
+    assert len(keys) >= len(agent) and len(set(keys)) == 1, keys
+    key = keys[0]
+    assert re.fullmatch(r"tk_[0-9a-f]{32}", key)
+    # Only the App holds it: never what the model saw, nor an event.
+    assert key not in json.dumps(_requests(tmp_path))
+    assert key not in json.dumps(_events(tmp_path))
+    # The same live run started over with no state and no checkpoint keeps the key.
+    _drive(tmp_path, {**config, "days": 1, "state_dir": str(tmp_path / "fresh")})
+    assert set((tmp_path / "keys.txt").read_text().split()) == {key}
 
 
 def test_a_live_run_will_not_start_with_an_unbound_credential(tmp_path: Path) -> None:

@@ -61,6 +61,7 @@ RESERVED_ACTION_NAMES = frozenset(
         "resolved_control",
         "restore_status",
         "schedule",
+        "trial_key",
     }
 )
 """Names an ``@action`` may not take, as its method name or its ``name=``.
@@ -143,6 +144,14 @@ class App(Generic[StateT]):
     seed: int | None = None
     """The episode's seed. In a Job it is the same for every Agent on one attempt
     of a Task, so they face the same world. Set before :meth:`reset`."""
+    trial_key: str = ""
+    """A stable, opaque key for this Trial, such as ``tk_3f9c...``: the same in
+    every segment of a live run, after a sandbox restart, and when the Trial
+    starts over without a checkpoint, and different for every roster Agent and
+    Task. It names no Agent, credential, or other Trial, and nothing shows it
+    to the Agent unless the App does. Use it to tag what the App leaves outside
+    the sandbox, such as a broker order's id. Set before :meth:`reset` and
+    :meth:`refresh` in a Job; empty outside one."""
     rng: random.Random
     """Random numbers drawn from :attr:`seed`, so an episode can be repeated. Use
     it instead of the ``random`` module. Set before :meth:`reset`."""

@@ -268,7 +268,8 @@ def _load_host(
     expected = inputs.get("expected") if inputs is not None else None
     agent_workspace = inputs.get("workspace") if inputs is not None else None
     snapshot_mib = inputs.get("snapshot_mib") if inputs is not None else None
-    return AppHost(
+    key = inputs.get("trial_key") if inputs is not None else None
+    host = AppHost(
         environment,
         workspace=root,
         verifiers=load_reward_hooks(root, task.get("verifiers") or []),
@@ -289,6 +290,9 @@ def _load_host(
             if isinstance(item, str)
         ],
     )
+    for app in host.apps.values():
+        app.trial_key = key if isinstance(key, str) else ""
+    return host
 
 
 def _restore_inputs(inputs: Mapping[str, Any] | None) -> dict[str, Any] | None:

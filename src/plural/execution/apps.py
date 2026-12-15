@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import inspect
 import json
 from collections.abc import Mapping, Sequence
@@ -400,6 +401,26 @@ def host_inputs(task: TaskDefinition, *, seed: int) -> dict[str, Any]:
     }
 
 
+def trial_key(
+    *, run_id: str | None, job_id: str, trial_id: str, agent: str, task: str, live: bool
+) -> str:
+    """The stable, opaque key each App of a Trial reads as :attr:`plural.App.trial_key`.
+
+    A keyed hash under the run's nonce (``run_id``), which never reaches the
+    Harness, so the key can't be worked out from names or ids an Agent might
+    see. In a live run it is drawn from the run, the roster entry, and the Task,
+    so every segment, restarted sandbox, and Trial started over from no
+    checkpoint gets the same one; otherwise from the Job and the Trial.
+
+    Returns:
+        ``tk_`` and 32 hex digits.
+    """
+    parts = ("live", agent, task) if live else ("trial", job_id, trial_id)
+    secret = (run_id or job_id).encode()
+    digest = hmac.new(secret, "\x1f".join(("plural-trial-key-v1", *parts)).encode(), "sha256")
+    return "tk_" + digest.hexdigest()[:32]
+
+
 @dataclass
 class HostReport:
     """What the App host recorded over one episode, as its signed answer gave it.
@@ -689,6 +710,7 @@ __all__ = [
     "environment_payload",
     "host_files",
     "host_inputs",
+    "trial_key",
     "trial_seed",
     "missing_app_secrets",
     "reward_hook_files",

@@ -32,6 +32,14 @@ class Clock(Protocol):
         """Real seconds that ``seconds`` of this clock's time take."""
         ...
 
+    def hold(self) -> None:
+        """Stand still, if this clock can, while a segment starts or winds down."""
+        ...
+
+    def release(self) -> None:
+        """Undo one :meth:`hold`."""
+        ...
+
 
 class SystemClock:
     """The real time."""
@@ -62,6 +70,12 @@ class SystemClock:
         """
         return seconds
 
+    def hold(self) -> None:
+        """The real time never stands still."""
+
+    def release(self) -> None:
+        """The real time never stands still."""
+
 
 class SimClock:
     """A simulated clock for the offline driver: ``speed`` run seconds per real second.
@@ -70,22 +84,44 @@ class SimClock:
     market, :meth:`idle_until` jumps straight to the moment instead of waiting,
     so several market days take seconds.
 
+    With ``hold_segments``, the clock stands still while a segment starts and
+    while it winds down, so only the time a segment actually runs counts. The
+    time a machine takes to start a sandbox then never moves the market, and a
+    run's outcome doesn't depend on how fast the machine is. It suits one Agent
+    at a time: another Agent's App host keeps its own time while the clock holds.
+
     Args:
         start: The time the clock starts at, with a time zone.
         speed: Run seconds per real second; 3600 runs an hour a second.
         skip_idle: Jump over idle time. Off, the clock waits it out at ``speed``.
+        hold_segments: Stand still while a segment starts and winds down.
     """
 
-    def __init__(self, start: datetime, *, speed: float = 3600.0, skip_idle: bool = True) -> None:
+    def __init__(
+        self,
+        start: datetime,
+        *,
+        speed: float = 3600.0,
+        skip_idle: bool = True,
+        hold_segments: bool = False,
+    ) -> None:
         if start.tzinfo is None:
             raise ValueError("SimClock's start must carry a time zone")
         if not speed > 0:
             raise ValueError("SimClock's speed must be positive")
         self.speed = float(speed)
         self.skip_idle = skip_idle
+        self.hold_segments = hold_segments
         self._start = start.astimezone(timezone.utc)
         self._real = time.monotonic()
         self._jumped = 0.0
+        self._holds = 0
+        self._held_since = 0.0
+        self._held = 0.0
+
+    def _running(self) -> float:
+        now = self._held_since if self._holds else time.monotonic()
+        return now - self._real - self._held
 
     def now(self) -> datetime:
         """The time it is on this clock.
@@ -93,8 +129,24 @@ class SimClock:
         Returns:
             The time, with a time zone.
         """
-        elapsed = (time.monotonic() - self._real) * self.speed + self._jumped
+        elapsed = self._running() * self.speed + self._jumped
         return self._start + timedelta(seconds=elapsed)
+
+    def hold(self) -> None:
+        """Stand still until as many :meth:`release` calls; nothing without ``hold_segments``."""
+        if not self.hold_segments:
+            return
+        if self._holds == 0:
+            self._held_since = time.monotonic()
+        self._holds += 1
+
+    def release(self) -> None:
+        """Undo one :meth:`hold`; the clock runs again once none is left."""
+        if not self.hold_segments or self._holds == 0:
+            return
+        self._holds -= 1
+        if self._holds == 0:
+            self._held += time.monotonic() - self._held_since
 
     async def sleep(self, seconds: float) -> None:
         """Wait ``seconds`` of this clock's time."""

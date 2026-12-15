@@ -249,6 +249,10 @@ class LiveSegment:
     """Whether the App host was told the segment is over."""
     stopped: bool = False
     """Whether the Harness ran past its grace and was stopped."""
+    started: Callable[[], None] | None = None
+    """Called when the segment starts running, its sandbox and App host ready."""
+    closing: Callable[[], None] | None = None
+    """Called when the segment ends, before it winds down."""
 
 
 @dataclass(eq=False)

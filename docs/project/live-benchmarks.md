@@ -166,7 +166,9 @@ checkpoints. They are saved every five minutes during a session. Each restart is
 An App whose State lives in an outside system, such as a brokerage account, sets
 `external_state = True`. Plural refreshes it at the start of each segment, and never
 resets or restores it. Only a live Benchmark takes such an App; any other Benchmark
-refuses it.
+refuses it. Such an App can tag what it writes outside with `self.trial_key`. One run,
+roster entry, and Task keep one key across every segment and restart.
+Read [the Trial key](../concepts/apps.md#tell-your-own-records-apart-with-the-trial-key).
 
 ## Budgets and credits
 
@@ -214,7 +216,10 @@ result = run_offline(
 )
 ```
 
-Its events go to `.plural/live/support-triage/live-events.jsonl`. `wallet=Wallet(...)`
+Its events go to `.plural/live/support-triage/live-events.jsonl`. The run's id goes to
+`run.json` there, so a later call carries on the same run. `SimClock(...,
+hold_segments=True)` stands still while each segment starts and winds down. A slow
+machine then plays the same run as a fast one. It suits one Agent at a time. `wallet=Wallet(...)`
 plays the credits, and `owner=[OwnerAction(...)]` plays pauses, resumes, stops, and
 rebindings at set times. Without a wallet, `PLURAL_BUDGET_LIMIT_USD` and
 `PLURAL_BUDGET_SPENT_USD` give each Agent's Harness its day's budget.

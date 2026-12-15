@@ -216,6 +216,24 @@ class Segment:
     volume_version: str | None = None
 
 
+class _Hold:
+    """One segment's hold on the run's clock: at most one at a time."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.held = False
+
+    def hold(self) -> None:
+        if not self.held:
+            self.held = True
+            self.clock.hold()
+
+    def release(self) -> None:
+        if self.held:
+            self.held = False
+            self.clock.release()
+
+
 @dataclass
 class _Lane:
     """One live Trial: one roster Agent on one Task."""
@@ -571,7 +589,14 @@ class LiveRunner(JobRunner):
             wanted = "measure"
         return wanted != kind
 
-    async def _end_when_wanted(self, lane: _Lane, kind: SegmentKind, segment: LiveSegment) -> None:
+    async def _end_when_wanted(
+        self, lane: _Lane, kind: SegmentKind, segment: LiveSegment
+    ) -> str | None:
+        """End the segment once the run wants something else of the Trial.
+
+        Returns:
+            Why, as the run stood when it ended the segment, or None if it ended otherwise.
+        """
         while not segment.end.is_set():
             if self._ends(lane, kind):
                 desired = self.desired
@@ -581,12 +606,29 @@ class LiveRunner(JobRunner):
                     if "stopped" in (desired.state, mine.state)
                     else mine.reason or desired.reason or "by_owner"
                 )
+                wanted = self._wanted(lane, kind, ended=True)
                 segment.end.set()
-                return
+                return wanted
             await self._changed.wait()
+        return None
 
     async def _segment(
         self, lane: _Lane, kind: SegmentKind, desired: DesiredState, reason: str | None
+    ) -> None:
+        hold = _Hold(self.clock)
+        hold.hold()
+        try:
+            await self._held_segment(lane, kind, desired, reason, hold)
+        finally:
+            hold.release()
+
+    async def _held_segment(
+        self,
+        lane: _Lane,
+        kind: SegmentKind,
+        desired: DesiredState,
+        reason: str | None,
+        hold: _Hold,
     ) -> None:
         opened = self.clock.now()
         end_at = self.calendar.segment_end(opened, self.live.segment)
@@ -596,6 +638,7 @@ class LiveRunner(JobRunner):
             end_at = min(end_at, lane.rest_until)
         seconds = self.clock.real_seconds((end_at - opened).total_seconds())
         if seconds <= 0:
+            hold.release()
             await self._changed.wait()
             return
         gap = ""
@@ -613,6 +656,8 @@ class LiveRunner(JobRunner):
             origin=opened.timestamp(),
             measure_every_seconds=desired.measure_every_seconds if kind == "measure" else None,
             grace_seconds=min(60.0, max(1.0, seconds)),
+            started=hold.release,
+            closing=hold.hold,
         )
         day = self.calendar.market_day(opened)
         if kind == "agent":
@@ -657,11 +702,15 @@ class LiveRunner(JobRunner):
         try:
             result = await runner.run(0, execution_id)
         finally:
+            hold.hold()
             watcher.cancel()
             self._trials.discard(runner)
             self._ending.pop(lane.agent, None)
+        wanted = None
+        with contextlib.suppress(asyncio.CancelledError):
+            wanted = await watcher
         closed = self.clock.now()
-        ended = self._why_ended(lane, kind, segment, result)
+        ended = self._why_ended(lane, kind, segment, result, wanted)
         if snapshotter is not None:
             save = await asyncio.to_thread(
                 snapshotter.end, execution_id=str(execution_id), source="segment_end"
@@ -745,7 +794,12 @@ class LiveRunner(JobRunner):
         self._lane_moved()
 
     def _why_ended(
-        self, lane: _Lane, kind: SegmentKind, segment: LiveSegment, result: TrialResult
+        self,
+        lane: _Lane,
+        kind: SegmentKind,
+        segment: LiveSegment,
+        result: TrialResult,
+        wanted: str | None = None,
     ) -> str:
         if result.stop_reason == BUDGET_EXHAUSTED:
             return "budget_reached"
@@ -753,6 +807,13 @@ class LiveRunner(JobRunner):
             return "finished"
         if result.status == "failed" and not segment.ended:
             return "failed"
+        if wanted is not None:
+            # Why the run ended it then: by the time the segment has wound down,
+            # a pause may already be over.
+            return wanted
+        return self._wanted(lane, kind, ended=segment.end.is_set())
+
+    def _wanted(self, lane: _Lane, kind: SegmentKind, *, ended: bool) -> str:
         desired = self.desired
         if desired.state == "stopped":
             return "stopped"
@@ -761,9 +822,9 @@ class LiveRunner(JobRunner):
         mine = desired.agent(lane.agent)
         if mine.state == "stopped":
             return "stopped"
-        if kind == "agent" and segment.end.is_set() and mine.state == "paused":
+        if kind == "agent" and ended and mine.state == "paused":
             return mine.reason or desired.reason or "by_owner"
-        if kind == "agent" and segment.end.is_set() and lane.budget_day is not None:
+        if kind == "agent" and ended and lane.budget_day is not None:
             return "budget_reached"
         return "segment_end"
 

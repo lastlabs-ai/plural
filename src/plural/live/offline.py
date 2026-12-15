@@ -385,15 +385,32 @@ async def run_offline_async(
     )
 
 
-def live_job_spec(project: str | Path, benchmark: str) -> JobSpec:
+def live_job_spec(project: str | Path, benchmark: str, *, run_id: str | None = None) -> JobSpec:
     """The Job a live Benchmark in a project runs: every roster Agent on every Task.
 
     Returns:
-        The Job's spec.
+        The Job's spec, for the run ``run_id`` (a new run when None).
     """
     from plural.project.live import live_spec
 
-    return live_spec(Path(project), benchmark)
+    return live_spec(Path(project), benchmark, run_id=run_id)
+
+
+RUN_FILE = "run.json"
+"""In an offline run's state folder: the run's nonce, so the run keeps its Job, its
+Trials, and their App keys from one call to the next."""
+
+
+def _run_id(folder: Path) -> str:
+    import uuid
+
+    path = folder / RUN_FILE
+    if path.is_file():
+        return str(json.loads(path.read_text(encoding="utf-8"))["run_id"])
+    folder.mkdir(parents=True, exist_ok=True)
+    run_id = uuid.uuid4().hex
+    path.write_text(json.dumps({"run_id": run_id}) + "\n", encoding="utf-8")
+    return run_id
 
 
 def run_offline(
@@ -414,10 +431,10 @@ def run_offline(
     Returns:
         Every segment, every live event, and what went unmeasured.
     """
-    spec = live_job_spec(project, benchmark)
     folder = (
         Path(state_dir) if state_dir is not None else Path(project) / ".plural" / "live" / benchmark
     )
+    spec = live_job_spec(project, benchmark, run_id=_run_id(folder))
     return asyncio.run(run_offline_async(spec, days=days, clock=clock, state_dir=folder, **options))
 
 
@@ -436,6 +453,7 @@ __all__ = [
     "BUDGET_SPENT",
     "EVENTS_FILE",
     "NOT_MEASURED",
+    "RUN_FILE",
     "FileSink",
     "OfflineControl",
     "OfflineResult",

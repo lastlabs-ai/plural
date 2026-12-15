@@ -19,6 +19,7 @@ from plural.execution.apps import (
     app_private_files,
     host_files,
     host_inputs,
+    trial_key,
     verifier_sources,
 )
 from plural.execution.bootstrap import (
@@ -480,6 +481,14 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
                 secrets=attempt.app_secrets,
                 inputs={
                     **host_inputs(task, seed=attempt.seed),
+                    "trial_key": trial_key(
+                        run_id=self.job_spec.run_id,
+                        job_id=self.spec.job_id,
+                        trial_id=self.spec.trial_id,
+                        agent=self.spec.agent_name,
+                        task=self.spec.task_id,
+                        live=self.live is not None,
+                    ),
                     "workspace": "/workspace",
                     "snapshot_mib": task.environment.limits.workspace_snapshot_mib,
                     "snapshot_ignore": self._snapshot_ignore(players),

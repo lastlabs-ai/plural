@@ -20,12 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `schedule.calendar: XNYS` skips the exchange's holidays and honors its early closes; `live.credentials` names credentials every roster Agent must have bound.
 - `plural validate` refuses a credential's value or a live binding written in any project file.
 - `HostedTracker.emit_live()` sends a live event about a local execution, addressed to its hosted execution.
+- `App.trial_key`: a stable, opaque key an App can tag its outside records with. In a live run it is the same for the run, roster entry and Task across every segment, restart and lost checkpoint; in any other Job it is drawn from the Job and Trial. It is set before `reset()` and `refresh()`, and the Agent sees it only if the App shows it. `run_offline` keeps its run's id in `run.json` in its state folder.
+- `SimClock(hold_segments=True)` stands still while each segment starts and winds down, so the time a machine takes to start a sandbox never counts as market time.
 
 ### Changed
 
 - The native Harness treats a Task without `max_seconds` as open-ended, as a live Benchmark's Tasks are.
 - A detached or live run's sandbox closes `/workspace/detached` (the run's log, the project and the Job's records) and its config folder to every user but the runner's, mode 0700, before it unpacks anything.
 - One hosted credential may be bound to several roster Agents, as for a shared account; each Agent's binding serves all its Tasks.
+- A live segment ended for a pause records that pause as why it ended, even when the pause is over by the time the segment has wound down.
 
 ## [0.41.0] - 2026-12-14
 

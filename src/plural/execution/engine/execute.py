@@ -317,6 +317,8 @@ async def _watch_segment(
         return
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(live.end.wait(), timeout=live.seconds)
+    if live.closing is not None:
+        live.closing()
     if harness.done():
         return
     if host is not None:
@@ -346,8 +348,12 @@ async def _measure_segment(self: TrialRunner, attempt: _Attempt) -> None:
     """A paused Agent's segment: the App host measures on its own; no Harness runs."""
     live = self.live
     assert live is not None
+    if live.started is not None:
+        live.started()
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(live.end.wait(), timeout=live.seconds)
+    if live.closing is not None:
+        live.closing()
     if attempt.host is not None:
         try:
             await attempt.host.request("end_segment", timeout=120, message=live.message)
@@ -368,6 +374,8 @@ async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
             await _measure_segment(self, attempt)
         return
     async with attempt.phase("agent_execution"):
+        if self.live is not None and self.live.started is not None:
+            self.live.started()
         harness = asyncio.ensure_future(
             asyncio.gather(
                 *(self._run_player(provider, handle, task, player, secrets) for player in players),
@@ -382,6 +390,8 @@ async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
         try:
             outcomes = await harness
         finally:
+            if self.live is not None and self.live.closing is not None:
+                self.live.closing()
             if watcher is not None:
                 watcher.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
