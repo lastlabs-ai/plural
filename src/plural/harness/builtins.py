@@ -27,9 +27,17 @@ SELF_LOOP = "self"
 BUILTIN_HARNESS_NAMES = ("claude-code", "codex", SELF_LOOP)
 LEGACY_DECLARED_HARNESS_NAMES = frozenset({*BUILTIN_HARNESS_NAMES, "cursor"})
 
-SELF_LOOP_VERSION = "1.0.0"
+SELF_LOOP_VERSION = "1.1.0"
 """The seed loop's version: ``plural.harness.seed.SeedHarness.version``."""
-SELF_LOOP_TOOLS = ("read_file", "write_file", "edit_file", "list_files", "run", "reload_harness")
+SELF_LOOP_TOOLS = (
+    "read_file",
+    "write_file",
+    "edit_file",
+    "list_files",
+    "run",
+    "web_fetch",
+    "reload_harness",
+)
 """The seed loop's own tools: ``plural.harness.seed.SeedHarness.tools()``."""
 
 _CODE_CAPABILITIES = frozenset(
@@ -268,6 +276,13 @@ class SelfLoopOptions(BuiltinHarnessOptions):
         description=(
             "Model calls a new loop must make without raising before it becomes the last "
             "good version. One that raises sooner is marked bad."
+        ),
+    )
+    tools: Literal["full", "minimal"] = Field(
+        default="full",
+        description=(
+            "The seed's own tools. full: files, run, web_fetch and reload_harness. minimal: "
+            "no web_fetch, for an Agent that should build the tools it needs."
         ),
     )
 

@@ -765,6 +765,8 @@ def _files_holding(root: Path, text: str) -> list[Path]:
 CREDENTIALS = {"trader": {"BROKER_KEY": SECRET}}
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
 def test_an_offline_run_trades_each_session_and_resumes_after_the_night(tmp_path: Path) -> None:
     summary, output = _drive(
         tmp_path,
@@ -857,6 +859,8 @@ def test_an_offline_run_keeps_its_run_id_in_its_state_folder(tmp_path: Path) -> 
     assert _run_id(tmp_path / "other") != first
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
 def test_each_app_keeps_one_trial_key_across_segments_and_a_restart_from_scratch(
     tmp_path: Path,
 ) -> None:
@@ -898,6 +902,8 @@ def test_a_live_run_will_not_start_with_an_unbound_credential(tmp_path: Path) ->
     assert "trader: BROKER_KEY" in run.stderr, run.stderr[-3000:]
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
 def test_draining_below_the_reserve_pauses_every_agent_and_a_top_up_resumes(
     tmp_path: Path,
 ) -> None:
@@ -976,6 +982,8 @@ def _marks_a_step(archive_path: Path) -> bool:
 
 
 @pytest.mark.skipif(os.name != "posix", reason="process groups and signals")
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
 def test_a_runner_killed_mid_segment_restarts_from_its_checkpoint(tmp_path: Path) -> None:
     project, env = _workdir(tmp_path)
     first = {
@@ -1030,6 +1038,8 @@ def test_a_runner_killed_mid_segment_restarts_from_its_checkpoint(tmp_path: Path
     )
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
 def test_a_rebinding_applies_at_the_next_segment_with_its_fingerprint_only(
     tmp_path: Path,
 ) -> None:
@@ -1063,6 +1073,8 @@ def test_a_rebinding_applies_at_the_next_segment_with_its_fingerprint_only(
     assert _files_holding(tmp_path / "state", replacement) == []
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
 def test_a_paused_agent_is_measured_and_resumes_when_its_owner_says(tmp_path: Path) -> None:
     summary, _ = _drive(
         tmp_path,

@@ -97,6 +97,7 @@ dev = [
   "pypdf>=5,<7",
   "pypdfium2==5.15.2",
   "pytest-split>=0.10",
+  "pytest-timeout>=2.3",
 ]
 docs = [
   "mkdocs-material>=9.5",
@@ -212,6 +213,8 @@ addopts = [
   "--ignore=tests/typing",
   "--ignore=tests/live/harness_smoke",
 ]
+# A test that hangs fails after ten minutes instead of stalling a CI shard.
+timeout = 600
 markers = [
   "live: tests that call real provider APIs (deselect with -m 'not live')",
   "docker: opt-in tests that use the local Docker daemon",

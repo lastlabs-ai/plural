@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
+    # A tag is always cut from a main commit that has already passed; Publish
+    # runs its own checks, so a tag never reruns the suite.
     branches: [main]
-    tags: ["v*"]
   pull_request:
     branches: [main]
 

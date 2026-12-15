@@ -792,10 +792,14 @@ class VolumeSnapshotter:
                 if os.path.islink(os.path.join(folder, name)):
                     skipped.append((prefix + name, "a symbolic link, which is never followed"))
             folders[:] = [
-                name for name in sorted(folders) if not os.path.islink(os.path.join(folder, name))
+                name
+                for name in sorted(folders)
+                if not os.path.islink(os.path.join(folder, name)) and name not in REBUILT_FOLDERS
             ]
             for name in sorted(files):
                 path = prefix + name
+                if name.endswith(REBUILT_SUFFIXES):
+                    continue
                 try:
                     check_path(path)
                 except ValueError:
@@ -961,13 +965,23 @@ SEED_REFERENCE = "harness/seed_reference.py"
 """Plural's copy of the seed loop, rewritten each segment; never a change of the Agent's own."""
 
 
+REBUILT_FOLDERS = frozenset({"__pycache__"})
+"""Folders a Volume never saves: Python rebuilds them, and they would only add noise."""
+REBUILT_SUFFIXES = (".pyc", ".pyo")
+
+
 def harness_path(path: str) -> bool:
     """Whether a Volume path is part of the Agent's own loop.
 
     Returns:
         True under ``harness/``, except Plural's ``seed_reference.py``.
     """
-    return path.startswith(HARNESS_FOLDER + "/") and path != SEED_REFERENCE
+    return (
+        path.startswith(HARNESS_FOLDER + "/")
+        and path != SEED_REFERENCE
+        and "/__pycache__/" not in path
+        and not path.endswith(REBUILT_SUFFIXES)
+    )
 
 
 def harness_fingerprint(root: Path) -> str:

@@ -459,3 +459,22 @@ def test_tar_entries_are_plain_files(tmp_path: Path) -> None:
     buffer = io.BytesIO((snapshotter.export(tmp_path / "v.tar") or Path()).read_bytes())
     with tarfile.open(fileobj=buffer) as handle:
         assert all(member.isfile() for member in handle.getmembers())
+
+
+def test_a_volume_never_saves_python_bytecode(tmp_path: Path) -> None:
+    from plural.volumes import harness_path
+
+    store = LocalVolumeStore(tmp_path / "store")
+    volume = store.create_volume("bytecode")
+    root = tmp_path / "memory"
+    snapshot = VolumeSnapshotter(store, volume_id=volume, root=root)
+    snapshot.start(None)
+    (root / "harness" / "__pycache__").mkdir(parents=True)
+    (root / "harness" / "harness.py").write_text("x = 1\n")
+    (root / "harness" / "__pycache__" / "harness.cpython-312.pyc").write_bytes(b"\0pyc")
+    (root / "stray.pyc").write_bytes(b"\0pyc")
+    saved = snapshot.end(execution_id=None, source="segment_end")
+    assert saved.version is not None
+    manifest = store.get_manifest(volume, saved.version.version)
+    assert sorted(manifest) == ["harness/harness.py"]
+    assert not harness_path("harness/__pycache__/harness.cpython-312.pyc")

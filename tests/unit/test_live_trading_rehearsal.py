@@ -64,6 +64,7 @@ def test_a_short_rehearsal_shows_what_a_live_run_must(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(1800)
 @pytest.mark.parametrize("arena", ["arena-sim", "arena-shared-sim"])
 def test_the_full_rehearsal_passes_every_check(tmp_path: Path, arena: str) -> None:
     report = _rehearse(arena, tmp_path, speed=60.0, hours="09:30-11:00")
