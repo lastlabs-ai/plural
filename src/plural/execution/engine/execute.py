@@ -15,6 +15,7 @@ from plural.execution.apps import AppHostSession
 from plural.execution.engine.collect import _host_file, _redact_bytes
 from plural.execution.engine.errors import ExecutionFailure, _classify
 from plural.execution.engine.plan import _Attempt, _Player
+from plural.execution.engine.stream import STREAM_SECONDS
 from plural.execution.external import ExternalAgentRunner
 from plural.execution.journal import RunJournal
 from plural.external.protocol import EpisodeGateway, signing_key
@@ -181,8 +182,19 @@ def _episode_gateway(self: TrialRunner) -> EpisodeGateway | None:
 
 
 async def _heartbeat(self: TrialRunner, execution_id: int) -> None:
+    beat = asyncio.get_running_loop().time()
     while True:
-        await asyncio.sleep(5)
+        if self._stream_dir is not None:
+            await asyncio.sleep(STREAM_SECONDS)
+            try:
+                await self._mirror()
+            except Exception as exc:  # noqa: BLE001 - streaming never fails the Trial
+                logger.warning("Trial %s live records: %s", self.spec.trial_id, exc)
+            if asyncio.get_running_loop().time() - beat < HEARTBEAT_SECONDS:
+                continue
+        else:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+        beat = asyncio.get_running_loop().time()
         if self._journal is not None:
             try:
                 await self._write_journal()
@@ -197,6 +209,7 @@ async def _heartbeat(self: TrialRunner, execution_id: int) -> None:
         )
 
 
+HEARTBEAT_SECONDS = 5.0
 STOP_GRACE_SECONDS = 30.0
 """How long past its own deadline the native runner has to stop before it is killed."""
 
@@ -255,6 +268,7 @@ def _begin(self: TrialRunner, attempt: _Attempt) -> asyncio.Task[None]:
     self._journal = None
     with contextlib.suppress(OSError):
         self._start_journal(attempt.task, attempt.execution_id)
+    self._begin_stream(attempt)
     heartbeat = asyncio.create_task(self._heartbeat(attempt.execution_id))
     self.store.emit(
         self.spec.job_id,

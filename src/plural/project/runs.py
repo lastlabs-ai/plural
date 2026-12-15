@@ -1866,6 +1866,7 @@ def _execute(
     if tracker is not None:
         options["gateway_keys"] = tracker.gateway_key
         options["gateway_usage"] = tracker.gateway_usage
+        options["stream_records"] = True
     if progress is not None:
         options["progress"] = progress
     try:

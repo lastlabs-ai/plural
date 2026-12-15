@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fnmatch
 import shlex
 import sys
@@ -515,10 +516,13 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
             else ""
         ),
     )
+    with contextlib.suppress(OSError):
+        self._open_stream(attempt, handle)
 
 
 async def _teardown(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
     provider = attempt.provider
+    await self._close_stream()
     self._active.pop((provider.name, handle.sandbox_id), None)
     async with attempt.phase("cleanup"):
         try:

@@ -5342,6 +5342,25 @@ so read each App through `step.apps`. Before each point, it calls
 defines it. Each point records its wall time as `at`, in seconds since the epoch. A
 point comes from the App host only, never from the Agent.
 
+## Follow the run as it happens
+
+When a run records to the hosted platform, Plural sends its events while the episode
+runs instead of only when it ends. About once a second, it reads what is new in the
+episode and in the App host's steps, and sends each model call and action. It also
+sends each wall-clock point as a `measurement` event, with its metric, value, unit and
+time. A point that failed is sent too, with `ok: false` and its error.
+
+The events carry the same keys as the upload at the end of the episode, so the
+platform stores each one once. An action is sent once the App host has recorded it.
+Plural sends at most 20 events a second for each run, and holds the rest for the next
+second. Whatever is still held when the episode ends goes up with the final upload.
+
+`status`, `version` and `harness_fallback` events are also defined for live runs.
+Nothing in this version sends them.
+
+On the platform, a live run's page shows only what is `public_delay_minutes` old.
+Members of the project see it live.
+
 
 # Several Agents in one Task
 

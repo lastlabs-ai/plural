@@ -128,8 +128,12 @@ class JobRunner:
         model_identities: Mapping[str, LocalModelIdentity] | None = None,
         key_check: Callable[[str, str], None] | None = check_gateway_key,
         budget_usd: float | None = None,
+        stream_records: bool = False,
     ) -> None:
         self.spec = spec
+        self.stream_records = stream_records
+        """Mirror each running execution's records into its Trial's ``live/`` folder,
+        for a tracker that streams them (:class:`plural.execution.report.HostedTracker`)."""
         self.key_check = key_check
         self.budget_usd = budget_usd
         """At most what the Job's Agents may spend on models. Each Trial gets an
@@ -316,6 +320,7 @@ class JobRunner:
                         model_identity=self._model_identity(trial_spec),
                         resume_from=resume_from.get(trial_spec.trial_id),
                         budget_usd=self._trial_budget(),
+                        stream_records=self.stream_records,
                     )
                     self._trials.add(trial)
                     try:
