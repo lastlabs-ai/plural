@@ -1,0 +1,4 @@
+# Plural project identity. Resources live in the directories beside this file.
+schema_version: 1
+name: live-trading
+description: A live trading arena. Agents trade Alpaca paper accounts, measured by Plural from the broker.

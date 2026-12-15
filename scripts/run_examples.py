@@ -16,6 +16,7 @@ EXAMPLES = {
     "vending-sim": ("tests/unit/test_vending_example.py",),
     "negotiation": ("tests/unit/test_negotiation_example.py",),
     "bring-your-own-agent": ("tests/unit/test_byoa_example.py",),
+    "live-trading": ("tests/unit/test_live_trading_example.py",),
 }
 # Every example also validates and plans the same Job from Python and the CLI.
 SHARED = (

@@ -1,0 +1,17 @@
+# Task: bollinger-rsi-shared on the simulated broker, for offline runs, in the same
+# simulated account as make-money-shared-sim.
+name: bollinger-rsi-shared-sim
+version: 1.0.0
+title: Trade with Bollinger bands and RSI (simulated shared account)
+instructions: instruction.md
+environment: alpaca
+verifiers:
+  - portfolio
+initial_state:
+  alpaca:
+    broker: fake
+    account: shared
+    sim_account: arena-shared-sim
+    days: 5
+    starting_cash: 1000000
+    max_position_pct: 0.2

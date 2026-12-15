@@ -1,0 +1,28 @@
+# Verifier: what the Agent's share of the account is worth, read from the broker once
+# a minute of real time. Before each point the App host calls the App's refresh(),
+# which reads the account from the broker, so every point comes from Plural's side.
+# In an own account that is the account's equity; in a shared one, the Trial's ledger,
+# built from its own orders' fills and valued at current prices. The Agent never
+# reports its own value. The Trial's value is the last point.
+#
+# run gives the one check made at the end: whether the Agent traded at all. It is a
+# gate, so a Trial that never trades doesn't pass, though it still ranks on its value.
+name: portfolio
+version: 1.0.0
+type: code
+run: verify.py
+measure:
+  python: verify.py:measure
+  every:
+    wall: 1m
+checks:
+  - name: portfolio_usd
+    number: USD
+    over_time: final
+    description: >-
+      What the Agent's share of the account is worth, cash plus positions at current
+      prices, as the broker reports it.
+  - name: traded
+    pass_fail: true
+    gate: true
+    description: At least one of the Agent's orders filled, in whole or in part, during the episode.

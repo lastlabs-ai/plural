@@ -1,0 +1,15 @@
+# Agent: the same model as gpt-native, on its own loop (harness: self), which it may
+# rewrite between segments. The loop and its notes live in its Volume, /memory.
+# It carries ALPACA_KEY the same way, bound when each run starts.
+name: gpt-self
+version: 1.0.0
+model: openai/gpt-5.6-luna
+instructions: >
+  You are a careful stock trader. Act through your tools rather than describing what
+  you will do. Before each order, state in one or two sentences why you are placing it.
+credentials:
+  ALPACA_KEY:
+    scopes: [paper-trading]
+    description: An Alpaca paper key id and secret key, as KEY_ID:SECRET.
+harness: self
+volume: true

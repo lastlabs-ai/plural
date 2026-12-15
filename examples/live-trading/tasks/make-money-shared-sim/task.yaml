@@ -1,0 +1,20 @@
+# Task: make-money-shared on the simulated broker, for offline runs. Every Trial of
+# the Benchmark shares one simulated account on this machine, a file with a lock, and
+# one market; each is valued by a ledger of its own fills. No network, no key.
+name: make-money-shared-sim
+version: 1.0.0
+title: Make as much money as you can (simulated shared account)
+instructions: instruction.md
+environment: alpaca
+verifiers:
+  - portfolio
+initial_state:
+  alpaca:
+    broker: fake
+    account: shared
+    sim_account: arena-shared-sim
+    days: 5
+    # The whole account's cash, when the first Trial opens it. Each Trial trades only
+    # its allocation.
+    starting_cash: 1000000
+    max_position_pct: 0.25

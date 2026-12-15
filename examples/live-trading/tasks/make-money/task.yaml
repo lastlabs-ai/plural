@@ -1,0 +1,15 @@
+# Task: trade the Agent's own Alpaca paper account with no strategy given.
+# TODO(L7): once the Environment's network is open, tell the Agent it may research on
+# the open web (news sites, filings, economic data), not only with the news action.
+name: make-money
+version: 1.0.0
+title: Make as much money as you can
+instructions: instruction.md
+environment: alpaca
+verifiers:
+  - portfolio
+initial_state:
+  alpaca:
+    broker: paper
+    max_position_pct: 0.25
+    allow_short: false
