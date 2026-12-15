@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The native Harness treats a Task without `max_seconds` as open-ended, as a live Benchmark's Tasks are.
+- A detached or live run's sandbox closes `/workspace/detached` (the run's log, the project and the Job's records) and its config folder to every user but the runner's, mode 0700, before it unpacks anything.
+- One hosted credential may be bound to several roster Agents, as for a shared account; each Agent's binding serves all its Tasks.
 
 ## [0.41.0] - 2026-12-14
 

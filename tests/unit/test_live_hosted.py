@@ -27,7 +27,7 @@ from plural.project import detach as detaching
 from plural.project import runs as project_runs
 from plural.project.credential_scan import credential_problems
 from plural.project.layout import ProjectError
-from plural.project.live import refuse_unbound, start_live
+from plural.project.live import binding_payload, refuse_unbound, start_live
 from plural.sandbox.detached import SANDBOX_FILE, DetachedSandbox
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,6 +133,18 @@ def test_a_binding_off_the_roster_or_twice_is_refused(live_project: Path) -> Non
     twice = [CredentialBinding("quote-bot", "BROKER_KEY", name) for name in ("A", "B")]
     with pytest.raises(ProjectError, match="twice"):
         refuse_unbound(benchmark, twice)
+
+
+def test_one_hosted_credential_may_serve_several_roster_agents(live_project: Path) -> None:
+    benchmark = Workspace(Project.at(live_project)).get("benchmark", "quoting")
+    assert benchmark.live is not None
+    roster = [*benchmark.live.roster, "rival"]
+    shared = benchmark.model_copy(
+        update={"live": benchmark.live.model_copy(update={"roster": roster})}
+    )
+    bindings = [CredentialBinding(agent, "BROKER_KEY", "SHARED_ACCOUNT") for agent in roster]
+    refuse_unbound(shared, bindings)
+    assert {item["hosted"] for item in binding_payload(bindings)} == {"SHARED_ACCOUNT"}
 
 
 def test_starting_a_live_run_sends_names_and_a_bundle_without_them(

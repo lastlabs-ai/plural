@@ -63,8 +63,12 @@ App host's user, and Claude Code and Codex at the versions Plural pins."""
 PROJECT_FOLDER = "plural-project"
 """The project's folder in the sandbox user's home; the same for every Job and machine.
 The home is closed to every other user, so the Agent never reads the project."""
+LOCK = 'mkdir -p {remote}/config && chmod 700 "$HOME" {remote} {remote}/config'
+"""Close the runner's home, its folder in /workspace, and its config to every other
+user: they hold the project, the Job's records (the App host's ``steps.jsonl`` among
+them), the run's log, and the runner's credential store."""
 _SETUP = (
-    'set -e; chmod 700 "$HOME"; cd {remote}; mkdir -p config; mkdir -p {project}; '
+    "set -e; " + LOCK + "; cd {remote}; mkdir -p {project}; "
     "tar xzf project.tgz -C {project}; "
     "mkdir -p {venv} 2>/dev/null || sudo -n mkdir -p {venv}; "
     '[ -w {venv} ] || sudo -n chown "$(id -u):$(id -g)" {venv}; chmod 755 {venv}; '
@@ -256,7 +260,7 @@ LIVE_START = "start.sh"
 _LIVE_START = (
     'project="$HOME/{folder}"; '
     + _SETUP.format(remote=REMOTE, project='"$project"', wheel="{wheel}", venv=_VENV)
-    + '; export PATH={venv}/bin:"$PATH"; cd "$project" && '
+    + '; export PATH={venv}/bin:"$PATH" PLURAL_CONFIG_HOME={remote}/config; cd "$project" && '
     'setsid nohup plural run --live-run "$PLURAL_LIVE_RUN_ID" > {remote}/run.log 2>&1 '
     "< /dev/null & echo $!\n"
 )
