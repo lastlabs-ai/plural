@@ -692,8 +692,9 @@ class LiveRunner(JobRunner):
                 lane.rest_until = end_at
         if kind == "agent" or lane.paused_at is None:
             # An Agent that stopped on its own rests until the segment's end, and is
-            # paused from then.
-            lane.paused_at = lane.rest_until if lane.rest_until is not None else closed
+            # paused from then. One still winding down past the end (the close, say)
+            # stopped acting at the end.
+            lane.paused_at = lane.rest_until if lane.rest_until is not None else min(closed, end_at)
         if ended not in {"segment_end", "finished"}:
             lane.paused_reason = ended
         elif kind == "agent":
