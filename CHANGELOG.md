@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-15
+
 ### Added
 
 - `network: open` with a deny list: the open internet, minus the hosts you name. Write it as `network: {mode: open, deny: [...]}`, or `denied_hosts`. `network: {mode: allowlist, allow: [...]}` is the same as `allowlist` with `allowed_hosts`, and existing forms and Environment hashes are unchanged. Entries are hosts, which match their subdomains, wildcards, addresses, ranges, or `model_providers`, every model provider host Plural knows.
@@ -1330,7 +1332,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/lastlabs-ai/plural/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/lastlabs-ai/plural/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/lastlabs-ai/plural/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/lastlabs-ai/plural/compare/v0.38.0...v0.39.0
