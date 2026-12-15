@@ -38,6 +38,8 @@ class HarnessResume(ProtocolModel):
     memory: Any = None
     note: str = ""
     """A message a diagnostic fork adds after the history."""
+    gap: str = ""
+    """A resumed live segment's first line: how long the Agent was paused, and why."""
 
 
 class HarnessRunRequest(ProtocolModel):

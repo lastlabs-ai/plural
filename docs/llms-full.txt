@@ -1813,6 +1813,34 @@ the Agent acts, and never in the Agent's process. A `refresh()` that raises is r
 as a failed measurement, and that period gets no point. Read
 [Live Benchmarks](https://pluralintel.com/docs/project/live-benchmarks#measure-on-a-wall-clock-period).
 
+## Tell your own records apart with the Trial key
+
+An App that writes to an outside system, such as an order ledger at a broker, can tag
+what it writes with `self.trial_key`. A live Trial keeps one key for every segment
+and restart, even with no checkpoint left. The App can then
+find what it wrote before:
+
+```python
+from plural import App, State, action
+
+class Orders(State):
+    placed: int = 0
+
+class Broker(App[Orders]):
+    @action
+    def buy(self) -> str:
+        """Buy one share."""
+        self.state.placed += 1
+        client_order_id = f"{self.trial_key}-{self.state.placed}"
+        return f"placed {client_order_id}"
+```
+
+The key is set before `reset()` and `refresh()`. In a live run it comes from the run,
+the roster entry, and the Task. In any other Job it comes from the Job and the Trial.
+It is a keyed hash, `tk_` and 32 hex digits. It names no Agent, credential, or other
+Trial, and nobody can work it out from names they know. The Agent sees it only if your
+App puts it in an observation. Outside a Job it is empty.
+
 ## Credentials and secrets
 
 An App never holds the value of a credential. It declares the names it needs, and
@@ -5268,19 +5296,20 @@ live:
     timezone: America/New_York
     days: [mon, tue, wed, thu, fri]
     hours: "09:30-16:00"
+    calendar: XNYS
   segment: day
   budgets:
     daily_usd_per_agent: 5
     total_usd: 500
   public_delay_minutes: 15
+  credentials: [HELPDESK_KEY]
 ```
 
 ```bash
 plural benchmark validate support-triage
 ```
 
-Plural checks the settings and the rules on this page. In this version, nothing acts on
-the schedule, the segments, or the budgets yet.
+Plural checks the settings and the rules on this page.
 
 ## The settings
 
@@ -5288,11 +5317,14 @@ the schedule, the segments, or the budgets yet.
   each name once, without a version.
 - `schedule`: when the Agents run. `timezone` is an IANA time zone. `days` defaults to
   every day. `hours` is one window, such as `09:30-16:00`, that starts and ends on the
-  same day. Leave out `schedule` for all hours.
+  same day. `calendar: XNYS` also skips the New York Stock Exchange's holidays and ends
+  its early-close days at 13:00. Leave out `schedule` for all hours.
 - `segment`: how the run is cut up for storage and recovery: `day`, the default, or
   `{hours: N}` for up to 24 hours.
 - `budgets`: `daily_usd_per_agent` and `total_usd`, both required, both in USD.
 - `public_delay_minutes`: how far behind the run the public view is. The default is 15.
+- `credentials`: names of credentials every roster Agent must have bound before the run
+  starts, on top of the ones its Apps require. Names only, such as `HELPDESK_KEY`.
 
 ## What a live Benchmark refuses
 
@@ -5344,6 +5376,125 @@ so read each App through `step.apps`. Before each point, it calls
 [`refresh()`](https://pluralintel.com/docs/concepts/apps#refresh-state-from-the-outside-world) on each App that
 defines it. Each point records its wall time as `at`, in seconds since the epoch. A
 point comes from the App host only, never from the Agent.
+
+## Follow the run as it happens
+
+When a run records to the hosted platform, Plural sends its events while the episode
+runs instead of only when it ends. About once a second, it reads what is new in the
+episode and in the App host's steps, and sends each model call and action. It also
+sends each wall-clock point as a `measurement` event, with its metric, value, unit and
+time. A point that failed is sent too, with `ok: false` and its error.
+
+The events carry the same keys as the upload at the end of the episode, so the
+platform stores each one once. An action is sent once the App host has recorded it.
+Plural sends at most 20 events a second for each run, and holds the rest for the next
+second. Whatever is still held when the episode ends goes up with the final upload.
+
+A live run also sends a `status` event when an Agent pauses, resumes, or stops, or a
+credential is rebound. It sends a `version` event each time an Agent's memory is saved.
+
+On the platform, a live run's page shows only what is `public_delay_minutes` old.
+Members of the project see it live.
+
+## Run it
+
+A live run runs in the hosted project, which starts a sandbox shortly before each session
+opens and keeps it running until the session closes. Each roster Agent's Trial goes on
+from where it stopped, one segment a session.
+
+Save each credential's value in your account first, then bind it, by name, to each roster
+Agent when you start the run:
+
+```bash
+plural secret set HELPDESK_ACME --for agent
+plural run --benchmark support-triage \
+  --credential careful:HELPDESK_KEY=HELPDESK_ACME \
+  --credential concise:HELPDESK_KEY=HELPDESK_ACME
+```
+
+The run refuses to start until every credential is bound for every roster Agent, and
+names each one still missing. `--credential` takes names only. The value stays encrypted
+in your account until a segment starts. Then it goes only to the App host, which sends
+it to the App's service. It never reaches the Agent's user, its Harness, the model, a
+Volume, or any file in the workspace. `plural validate` refuses a project that writes a
+credential's value, or a binding, in any file.
+
+Each segment records the fingerprint of each value it used, never the value.
+
+## Sessions, nights, and restarts
+
+When a session closes, each Agent is told to stop, the App host takes a last measurement,
+and Plural saves each Trial's checkpoint. Then the sandbox stops. It starts again ten
+minutes before the next open, by the schedule and its calendar. Each Agent's first
+message says how long it was paused, such as "You were paused from 16:00 Fri to 09:30 Mon
+(market closed)."
+
+If the sandbox stops reporting for three minutes, Plural starts a new one from the latest
+checkpoints. They are saved every five minutes during a session. Each restart is a
+`status` event.
+
+## Apps with outside State
+
+An App whose State lives in an outside system, such as a brokerage account, sets
+`external_state = True`. Plural refreshes it at the start of each segment, and never
+resets or restores it. Only a live Benchmark takes such an App; any other Benchmark
+refuses it. Such an App can tag what it writes outside with `self.trial_key`. One run,
+roster entry, and Task keep one key across every segment and restart.
+Read [the Trial key](https://pluralintel.com/docs/concepts/apps#tell-your-own-records-apart-with-the-trial-key).
+
+## Budgets and credits
+
+Each Agent gets its own model key for each market day, capped at
+`daily_usd_per_agent`, and the run stops spending at `total_usd`. An Agent that spends its
+day's budget pauses until the next session, as `budget_reached`. Its episode ends with
+the stop reason `budget_exhausted`; read [Know what you spend](#know-what-you-spend).
+
+When your credits drop to the run's reserve, every Agent pauses as `low_balance`. The run
+then measures its Apps every 30 minutes until the reserve is spent. A gap after that is
+marked "not measured: out of credits". A top-up resumes the Agents at the next segment.
+
+## Pause, resume, stop, and rebind
+
+```bash
+plural job pause JOB --agent careful
+plural job resume JOB --agent careful
+plural job credentials JOB --credential careful:HELPDESK_KEY=HELPDESK_NEW
+plural job stop JOB
+```
+
+A paused Agent is still measured each session. A rebinding applies at that Agent's next
+segment. `stop` ends each Trial after a last measurement.
+
+## Try it offline
+
+`plural.live.run_offline` plays a live Benchmark on this machine, on the same loop the
+hosted run uses, with a simulated clock that skips the nights:
+
+```python
+from datetime import datetime
+from pathlib import Path
+
+from plural.live import SimClock, run_offline
+
+result = run_offline(
+    Path("."),
+    "support-triage",
+    days=3,
+    clock=SimClock(datetime.fromisoformat("2026-12-14T09:00:00-05:00"), speed=3600),
+    credentials={
+        "careful": {"HELPDESK_KEY": "test-value"},
+        "concise": {"HELPDESK_KEY": "test-value"},
+    },
+)
+```
+
+Its events go to `.plural/live/support-triage/live-events.jsonl`. The run's id goes to
+`run.json` there, so a later call carries on the same run. `SimClock(...,
+hold_segments=True)` stands still while each segment starts and winds down. A slow
+machine then plays the same run as a fast one. It suits one Agent at a time. `wallet=Wallet(...)`
+plays the credits, and `owner=[OwnerAction(...)]` plays pauses, resumes, stops, and
+rebindings at set times. Without a wallet, `PLURAL_BUDGET_LIMIT_USD` and
+`PLURAL_BUDGET_SPENT_USD` give each Agent's Harness its day's budget.
 
 ## Know what you spend
 
@@ -8622,14 +8773,37 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list     List Jobs, newest first, labeled local or hosted.                                       │
-│ show     Show a Job and its Trials (local first, then hosted).                                   │
-│ record   Record a finished local Job in the hosted project, with every Trial execution.          │
-│ rerun    Run a Job again with the exact inputs it used. Creates a new, linked Job.               │
-│ inspect  Find out why a Job's Trials failed: one Finding per failed dev Trial.                   │
-│ report   How an Agent performs, why it fails, what changed, and why to trust the numbers.        │
-│ export   Write one training record per Trial of a training Job: model turns, TITO tokens,        │
-│          rewards.                                                                                │
+│ list         List Jobs, newest first, labeled local or hosted.                                   │
+│ show         Show a Job and its Trials (local first, then hosted).                               │
+│ record       Record a finished local Job in the hosted project, with every Trial execution.      │
+│ pause        Pause a live run, or one roster Agent, until you resume it. Measuring goes on.      │
+│ resume       Resume a live run, or one roster Agent, you paused.                                 │
+│ stop         Stop a live run for good: each Trial finishes with a last measurement.              │
+│ credentials  Rebind a live run's credentials. Each applies at that Agent's next segment.         │
+│ rerun        Run a Job again with the exact inputs it used. Creates a new, linked Job.           │
+│ inspect      Find out why a Job's Trials failed: one Finding per failed dev Trial.               │
+│ report       How an Agent performs, why it fails, what changed, and why to trust the numbers.    │
+│ export       Write one training record per Trial of a training Job: model turns, TITO tokens,    │
+│              rewards.                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural job credentials`
+
+```text
+
+ Usage: plural job credentials [OPTIONS] {job_id}
+
+ Rebind a live run's credentials. Each applies at that Agent's next segment.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ *  --credential        <str>  AGENT:NAME=HOSTED_NAME, as for plural run. Repeat it; names only.  │
+│                               [required]                                                         │
+│    --json                     Print machine-readable JSON.                                       │
+│    --help                     Show this message and exit.                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -8713,6 +8887,24 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural job pause`
+
+```text
+
+ Usage: plural job pause [OPTIONS] {job_id}
+
+ Pause a live run, or one roster Agent, until you resume it. Measuring goes on.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --agent  -a      <str>  One roster Agent; by default the whole live run.                         │
+│ --json                  Print machine-readable JSON.                                             │
+│ --help                  Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural job record`
 
 ```text
@@ -8782,6 +8974,24 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural job resume`
+
+```text
+
+ Usage: plural job resume [OPTIONS] {job_id}
+
+ Resume a live run, or one roster Agent, you paused.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --agent  -a      <str>  One roster Agent; by default the whole live run.                         │
+│ --json                  Print machine-readable JSON.                                             │
+│ --help                  Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural job show`
 
 ```text
@@ -8797,6 +9007,23 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --follow          Stream progress until it finishes.                                             │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural job stop`
+
+```text
+
+ Usage: plural job stop [OPTIONS] {job_id}
+
+ Stop a live run for good: each Trial finishes with a last measurement.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --json          Print machine-readable JSON.                                                     │
+│ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -8999,6 +9226,12 @@ This section is generated from the Typer application. Run `uv run python scripts
 │                                                              sandbox for, on Plural's account or │
 │                                                              its own stored credentials. Needed  │
 │                                                              when it has several.                │
+│ --credential                           <str>                 For a live Benchmark:               │
+│                                                              AGENT:NAME=HOSTED_NAME binds a      │
+│                                                              roster Agent's credential to one    │
+│                                                              saved with `plural secret set       │
+│                                                              HOSTED_NAME --for agent`. Repeat    │
+│                                                              it; names only, never a value.      │
 │ --json                                                       Print machine-readable JSON.        │
 │ --help                                                       Show this message and exit.         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -16923,6 +17156,7 @@ One App inside an Environment.
 - **`has_snapshot`** — `boolean`; optional. Default: `false`.
 - **`control`** — `"owned" | "sandboxed" | "live" | "replayed"`; optional. Default: `"owned"`.
 - **`unrestorable`** — `string | null`; optional. Default: `null`.
+- **`external_state`** — `boolean`; optional. Default: `false`.
 
 ## BenchmarkCategory
 
@@ -17211,6 +17445,7 @@ The days and hours a live Benchmark's Agents run, in one time zone.
 - **`timezone`** — `string`; required. Constraints: `{"minLength": 1}`. An IANA time zone, such as America/New_York.
 - **`days`** — `array of "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"`; optional. Default: `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`. Constraints: `{"minItems": 1}`. The days the Agents run, such as [mon, tue, wed, thu, fri].
 - **`hours`** — `string`; optional. Default: `"00:00-24:00"`. The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.
+- **`calendar`** — `"XNYS" | null`; optional. Default: `null`. An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.
 
 ## LiveSegmentHours
 
@@ -17227,6 +17462,7 @@ How a Benchmark runs live: a fixed roster of Agents, measured on a schedule.
 - **`segment`** — `"day" | LiveSegmentHours`; optional. Default: `"day"`. How the run is cut up for storage and recovery: day, or {hours: N}.
 - **`budgets`** — `LiveBudgets`; required. The model-call budgets for the run.
 - **`public_delay_minutes`** — `integer`; optional. Default: `15`. Constraints: `{"minimum": 0}`. Minutes the public view lags behind the run. The owner sees it live.
+- **`credentials`** — `array of string`; optional. Default: `[]`. Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].
 
 ## NetworkMode
 

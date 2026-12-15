@@ -14,6 +14,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The built-in Harness starts each observation with the budget line when a limit applies, and ends the episode with the new stop reason `budget_exhausted` when the budget runs out. A Trial that ends that way without a score counts as an infrastructure error, never the Agent's failure. A class Harness that lets `BudgetExhausted` through ends the same way.
 - With no gateway budget, `PLURAL_BUDGET_LIMIT_USD`, `PLURAL_BUDGET_SPENT_USD`, and `PLURAL_BUDGET_PRICES` set a budget counted in the Harness process, priced from each response or the model catalog.
 - A tool kit tool can declare `cost_usd` per call. The built-in Harness records it on the step and counts it in the budget line; the gateway doesn't charge it yet.
+- A run that records to the hosted platform sends model calls and actions while the episode runs, about once a second, not only when it ends. Each action is sent once the App host has recorded it. The events use the same keys as the final upload, which skips the ones already sent, so nothing is stored twice. Read *Live Benchmarks*.
+- Each wall-clock point is sent as a `measurement` event: the metric, value, unit and time, or `ok: false` and the error when the point failed. A failed point now records its wall time as `at`.
+- `status`, `version` and `harness_fallback` are new event kinds for live runs. `plural.execution.report.live_event()` builds any of the four, and `HostedTracker.emit()` sends one from any thread.
+- `HostedTracker(events_per_second=...)` caps how many live events one run sends each second. The default is 20; the rest wait for the next second, and whatever is left goes up with the final upload.
+- Live runs. `plural run --benchmark NAME --credential AGENT:NAME=HOSTED_NAME` starts a live Benchmark in the hosted project, which runs each session and stops between them. It refuses to start, naming each one, until every roster Agent has every credential bound. Read *Live Benchmarks*.
+- `plural job pause|resume|stop JOB [--agent NAME]` steer a live run, and `plural job credentials JOB --credential ...` rebinds a credential from the Agent's next segment.
+- `plural.live.run_offline()` plays a live Benchmark on this machine with a simulated clock (`SimClock`), on the loop the hosted run uses, including credits (`Wallet`) and owner actions (`OwnerAction`).
+- `external_state = True` on an App: its state lives outside, so Plural refreshes it and never resets or restores it. Only a live Benchmark takes one.
+- `schedule.calendar: XNYS` skips the exchange's holidays and honors its early closes; `live.credentials` names credentials every roster Agent must have bound.
+- `plural validate` refuses a credential's value or a live binding written in any project file.
+- `HostedTracker.emit_live()` sends a live event about a local execution, addressed to its hosted execution.
+- `App.trial_key`: a stable, opaque key an App can tag its outside records with. In a live run it is the same for the run, roster entry and Task across every segment, restart and lost checkpoint; in any other Job it is drawn from the Job and Trial. It is set before `reset()` and `refresh()`, and the Agent sees it only if the App shows it. `run_offline` keeps its run's id in `run.json` in its state folder.
+- `SimClock(hold_segments=True)` stands still while each segment starts and winds down, so the time a machine takes to start a sandbox never counts as market time.
+
+### Changed
+
+- The native Harness treats a Task without `max_seconds` as open-ended, as a live Benchmark's Tasks are.
+- A detached or live run's sandbox closes `/workspace/detached` (the run's log, the project and the Job's records) and its config folder to every user but the runner's, mode 0700, before it unpacks anything.
+- One hosted credential may be bound to several roster Agents, as for a shared account; each Agent's binding serves all its Tasks.
+- A live segment ended for a pause records that pause as why it ended, even when the pause is over by the time the segment has wound down.
+- CI splits the tests into four shards and the examples into three, balanced by `.test_durations`. The weekly *Test durations* workflow times them on CI's runners and uploads a fresh file, `scripts/update_test_durations.py` does the same locally, and `scripts/run_examples.py` takes `--shard i/n`. A PR that changes only docs or Markdown skips the tests, the examples and the re-score image, and runs just the tests that read the docs.
+
+### Fixed
+
+- Two `plural run`s started at once in one project no longer fail with "Directory not
+  empty" while staging the same Environment or Harness package. Each stages into its own
+  folder and renames it into place, and a copy already there with the same content wins.
+  The cache of archived packages works the same way, and no longer repairs or removes a
+  cached package another process may be reading.
+- `plural validate` runs its probes on a project whose Verifiers declare only number checks, such as `examples/vending-sim`. The probes' internal Benchmark ranked on `score`, which such Tasks don't have, so it was refused before any probe ran. It now ranks on one of the number checks.
 
 ## [0.41.0] - 2026-12-14
 
