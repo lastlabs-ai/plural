@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CI splits the tests into four shards and the examples into three, balanced by `.test_durations`. The weekly *Test durations* workflow times them on CI's runners and uploads a fresh file, `scripts/update_test_durations.py` does the same locally, and `scripts/run_examples.py` takes `--shard i/n`. A PR that changes only docs or Markdown skips the tests, the examples and the re-score image, and runs just the tests that read the docs.
 
+### Fixed
+
+- Two `plural run`s started at once in one project no longer fail with "Directory not
+  empty" while staging the same Environment or Harness package. Each stages into its own
+  folder and renames it into place, and a copy already there with the same content wins.
+  The cache of archived packages works the same way, and no longer repairs or removes a
+  cached package another process may be reading.
+
 ## [0.41.0] - 2026-12-14
 
 ### Added
