@@ -146,6 +146,11 @@
             ],
             "default": null,
             "title": "Unrestorable"
+          },
+          "external_state": {
+            "default": false,
+            "title": "External State",
+            "type": "boolean"
           }
         },
         "required": [
@@ -488,6 +493,15 @@
             "title": "Allowed Hosts",
             "type": "array"
           },
+          "denied_hosts": {
+            "default": [],
+            "description": "Hosts the Agent may not reach when network is 'open': host names (which cover their subdomains), wildcards such as *.example.com, IP addresses or CIDR ranges, and groups such as model_providers. Enforced inside the sandbox, on the Agent's OS user only; best effort on an open network. In environment.yaml, write network: {mode: open, deny: [...]}.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Denied Hosts",
+            "type": "array"
+          },
           "compute": {
             "$ref": "#/$defs/ResourceRequirements",
             "description": "CPU, memory, storage, and process limits for the Runtime."
@@ -791,11 +805,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -974,6 +989,7 @@
           "resources",
           "network_none",
           "network_allowlist",
+          "network_denylist",
           "upload",
           "download",
           "timeout",
@@ -2045,11 +2061,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -2615,11 +2632,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -3067,11 +3085,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"
@@ -4102,6 +4121,12 @@
         "description": "How the Environment's tools are described to the model, by tool name: a new description, or hidden: true. The Environment itself is unchanged.",
         "title": "Tool Overrides",
         "type": "object"
+      },
+      "volume": {
+        "default": false,
+        "description": "Give the Agent a Volume: a persistent /memory folder, saved as a new version at the end of each segment of a live run.",
+        "title": "Volume",
+        "type": "boolean"
       },
       "metadata": {
         "additionalProperties": true,
@@ -5332,6 +5357,20 @@
             "description": "The hours the Agents run on those days, as HH:MM-HH:MM, such as 09:30-16:00.",
             "title": "Hours",
             "type": "string"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "const": "XNYS",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.",
+            "title": "Calendar"
           }
         },
         "required": [
@@ -5407,6 +5446,29 @@
             "minimum": 0,
             "title": "Public Delay Minutes",
             "type": "integer"
+          },
+          "credentials": {
+            "default": [],
+            "description": "Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].",
+            "items": {
+              "type": "string"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "const": "allowlist",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.",
+            "title": "Network"
           }
         },
         "required": [
@@ -5417,11 +5479,12 @@
         "type": "object"
       },
       "NetworkMode": {
-        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+        "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
         "enum": [
           "public",
           "no-network",
           "allowlist",
+          "open",
           "public",
           "no-network",
           "allowlist"

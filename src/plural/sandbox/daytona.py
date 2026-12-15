@@ -419,6 +419,7 @@ class DaytonaProvider(SandboxProvider):
                     SandboxCapability.RESOURCES,
                     SandboxCapability.NETWORK_NONE,
                     SandboxCapability.NETWORK_ALLOWLIST,
+                    SandboxCapability.NETWORK_DENYLIST,
                     SandboxCapability.UPLOAD,
                     SandboxCapability.DOWNLOAD,
                     SandboxCapability.TIMEOUT,

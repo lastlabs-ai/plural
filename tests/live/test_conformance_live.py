@@ -37,3 +37,6 @@ async def test_daytona_passes_every_check() -> None:
     report = await run_conformance(DaytonaProvider())
 
     assert report.passed, [(item.id, item.detail) for item in report.checks if not item.passed]
+    assert report.open_network_passed, [
+        (item.id, item.detail) for item in report.checks if not item.passed
+    ]

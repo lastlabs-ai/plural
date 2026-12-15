@@ -13,6 +13,7 @@ from fakes import FakeProvider
 from plural.sandbox import SandboxHandle, SandboxRequirements
 from plural.sandbox.conformance import (
     CHECKS,
+    OPEN_NETWORK_CHECKS,
     CheckResult,
     ConformanceReport,
     conformance_status,
@@ -68,11 +69,13 @@ def _summary(sandbox_id: str, owner: str, job: str) -> SandboxSummary:
 async def test_a_provider_that_cannot_start_a_sandbox_fails_every_check() -> None:
     seen: list[CheckResult] = []
     report = await run_conformance(_Broken("broken"), progress=seen.append)
-    assert [item.id for item in report.checks] == list(CHECKS)
+    # The fake claims a deny list, so the open-network checks run, and fail, too.
+    assert [item.id for item in report.checks] == [*CHECKS, *OPEN_NETWORK_CHECKS]
     assert not report.passed
+    assert not report.open_network_passed
     assert report.failures == tuple(CHECKS)
     assert report.summary == "0/14"
-    assert {item.id for item in seen} == set(CHECKS)
+    assert {item.id for item in seen} == {*CHECKS, *OPEN_NETWORK_CHECKS}
     assert "quota exceeded" in report.checks[0].detail
 
 

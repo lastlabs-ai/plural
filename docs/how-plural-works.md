@@ -79,6 +79,7 @@ The episode ends for one of the reasons in `plural.verifiers.STOP_REASONS`:
 | `max_turns`, `max_seconds`, `max_cost` | A limit ended it. |
 | `harness_timeout` | The Harness stopped answering. |
 | `horizon_reached` | A long-running Environment reached its horizon. |
+| `harness_reload`, `segment_ended` | A live segment ended early. The Agent reloaded its own Harness, or the runner asked the Harness to stop. |
 | `error` | Something failed. |
 
 **4. Grade it.** After the episode, each Verifier reads what happened, including the

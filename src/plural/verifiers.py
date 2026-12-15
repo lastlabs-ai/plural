@@ -160,6 +160,13 @@ StopReason = Literal[
     "harness_timeout",
     # The Environment's horizon came: its simulated time or step count ran out.
     "horizon_reached",
+    # A live run's segment ended early: the Agent reloaded its own Harness, or the
+    # runner asked the Harness to stop.
+    "harness_reload",
+    "segment_ended",
+    # The Agent's model budget, or its live run's, was spent: an infrastructure
+    # stop, never the Agent's failure.
+    "budget_exhausted",
 ]
 STOP_REASONS: tuple[str, ...] = get_args(StopReason)
 

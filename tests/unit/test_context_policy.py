@@ -72,7 +72,8 @@ def test_a_harness_refuses_a_strategy_it_does_not_carry_out() -> None:
     window = {"strategy": "window", "max_tokens": 4000}
     assert package_context_strategies(native_workspace_v1()) == ("window", "summarize", "none")
     for name, spec in BUILTIN_HARNESSES.items():
-        assert spec.context_strategies == ("none",), name
+        expected = ("window", "summarize", "none") if name == "self" else ("none",)
+        assert spec.context_strategies == expected, name
     claude = "anthropic/claude-haiku-4-5"
     with pytest.raises(ValueError, match="'claude-code' supports none"):
         Agent(model=claude, harness="claude-code", harness_config={"context": window})

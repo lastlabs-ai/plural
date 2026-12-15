@@ -97,7 +97,22 @@ def test_resource_groups_share_one_verb_set_and_nothing_publishes() -> None:
         (("auth",), {"login", "logout", "status", "scope"}),
         (("project",), {"push", "show"}),
         (("env", "app"), {"add", "list", "remove"}),
-        (("job",), {"show", "list", "rerun", "record", "inspect", "report", "export"}),
+        (
+            ("job",),
+            {
+                "show",
+                "list",
+                "rerun",
+                "record",
+                "inspect",
+                "report",
+                "export",
+                "pause",
+                "resume",
+                "stop",
+                "credentials",
+            },
+        ),
         (
             ("trial",),
             {"show", "rerun", "resume", "checkpoint", "fork", "ask", "review", "reward", "export"},

@@ -171,7 +171,12 @@ class HostedDaytonaAdapter:
                     "/compute/sandboxes",
                     json={
                         "runtime": self._runtime,
-                        "requirements": requirements.model_dump(mode="json"),
+                        "requirements": requirements.model_dump(
+                            mode="json",
+                            # Plural enforces a deny list inside the sandbox, so the
+                            # relay never needs it, and an older relay would refuse it.
+                            exclude={"network_denylist"},
+                        ),
                         **(
                             {"detached_job_id": self._detached_job_id}
                             if self._detached_job_id

@@ -1317,14 +1317,37 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list     List Jobs, newest first, labeled local or hosted.                                       │
-│ show     Show a Job and its Trials (local first, then hosted).                                   │
-│ record   Record a finished local Job in the hosted project, with every Trial execution.          │
-│ rerun    Run a Job again with the exact inputs it used. Creates a new, linked Job.               │
-│ inspect  Find out why a Job's Trials failed: one Finding per failed dev Trial.                   │
-│ report   How an Agent performs, why it fails, what changed, and why to trust the numbers.        │
-│ export   Write one training record per Trial of a training Job: model turns, TITO tokens,        │
-│          rewards.                                                                                │
+│ list         List Jobs, newest first, labeled local or hosted.                                   │
+│ show         Show a Job and its Trials (local first, then hosted).                               │
+│ record       Record a finished local Job in the hosted project, with every Trial execution.      │
+│ pause        Pause a live run, or one roster Agent, until you resume it. Measuring goes on.      │
+│ resume       Resume a live run, or one roster Agent, you paused.                                 │
+│ stop         Stop a live run for good: each Trial finishes with a last measurement.              │
+│ credentials  Rebind a live run's credentials. Each applies at that Agent's next segment.         │
+│ rerun        Run a Job again with the exact inputs it used. Creates a new, linked Job.           │
+│ inspect      Find out why a Job's Trials failed: one Finding per failed dev Trial.               │
+│ report       How an Agent performs, why it fails, what changed, and why to trust the numbers.    │
+│ export       Write one training record per Trial of a training Job: model turns, TITO tokens,    │
+│              rewards.                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural job credentials`
+
+```text
+
+ Usage: plural job credentials [OPTIONS] {job_id}
+
+ Rebind a live run's credentials. Each applies at that Agent's next segment.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ *  --credential        <str>  AGENT:NAME=HOSTED_NAME, as for plural run. Repeat it; names only.  │
+│                               [required]                                                         │
+│    --json                     Print machine-readable JSON.                                       │
+│    --help                     Show this message and exit.                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1408,6 +1431,24 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural job pause`
+
+```text
+
+ Usage: plural job pause [OPTIONS] {job_id}
+
+ Pause a live run, or one roster Agent, until you resume it. Measuring goes on.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --agent  -a      <str>  One roster Agent; by default the whole live run.                         │
+│ --json                  Print machine-readable JSON.                                             │
+│ --help                  Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural job record`
 
 ```text
@@ -1477,6 +1518,24 @@ This section is generated from the Typer application. Run `uv run python scripts
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+### `plural job resume`
+
+```text
+
+ Usage: plural job resume [OPTIONS] {job_id}
+
+ Resume a live run, or one roster Agent, you paused.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --agent  -a      <str>  One roster Agent; by default the whole live run.                         │
+│ --json                  Print machine-readable JSON.                                             │
+│ --help                  Show this message and exit.                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
 ### `plural job show`
 
 ```text
@@ -1492,6 +1551,23 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --follow          Stream progress until it finishes.                                             │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural job stop`
+
+```text
+
+ Usage: plural job stop [OPTIONS] {job_id}
+
+ Stop a live run for good: each Trial finishes with a last measurement.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    job_id      <str>  Live Job id. [required]                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --json          Print machine-readable JSON.                                                     │
+│ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1694,6 +1770,12 @@ This section is generated from the Typer application. Run `uv run python scripts
 │                                                              sandbox for, on Plural's account or │
 │                                                              its own stored credentials. Needed  │
 │                                                              when it has several.                │
+│ --credential                           <str>                 For a live Benchmark:               │
+│                                                              AGENT:NAME=HOSTED_NAME binds a      │
+│                                                              roster Agent's credential to one    │
+│                                                              saved with `plural secret set       │
+│                                                              HOSTED_NAME --for agent`. Repeat    │
+│                                                              it; names only, never a value.      │
 │ --json                                                       Print machine-readable JSON.        │
 │ --help                                                       Show this message and exit.         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

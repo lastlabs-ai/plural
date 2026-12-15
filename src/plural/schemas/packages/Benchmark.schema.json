@@ -1177,6 +1177,20 @@
       "additionalProperties": false,
       "description": "The days and hours a live Benchmark's Agents run, in one time zone.",
       "properties": {
+        "calendar": {
+          "anyOf": [
+            {
+              "const": "XNYS",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An exchange calendar whose holidays and early closes also apply: XNYS, the New York Stock Exchange.",
+          "title": "Calendar"
+        },
         "days": {
           "default": [
             "mon",
@@ -1249,6 +1263,29 @@
           "$ref": "#/$defs/LiveBudgets",
           "description": "The model-call budgets for the run."
         },
+        "credentials": {
+          "default": [],
+          "description": "Credentials every roster Agent must have bound to start the run, by name, even ones an App declares optional, such as [ALPACA_KEY].",
+          "items": {
+            "type": "string"
+          },
+          "title": "Credentials",
+          "type": "array"
+        },
+        "network": {
+          "anyOf": [
+            {
+              "const": "allowlist",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "allowlist requires every Task's Environment to set network: allowlist (or no-network). Left out, an open network with a deny list is accepted too.",
+          "title": "Network"
+        },
         "public_delay_minutes": {
           "default": 15,
           "description": "Minutes the public view lags behind the run. The owner sees it live.",
@@ -1300,11 +1337,12 @@
       "type": "object"
     },
     "NetworkMode": {
-      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access.",
+      "description": "Requested sandbox network policy.\n\nUse public, no-network, or allowlist to configure outbound access, or\nopen with a ``deny`` list: the open internet except the hosts it names.",
       "enum": [
         "public",
         "no-network",
         "allowlist",
+        "open",
         "public",
         "no-network",
         "allowlist"

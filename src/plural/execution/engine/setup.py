@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fnmatch
 import shlex
 import sys
@@ -18,6 +19,7 @@ from plural.execution.apps import (
     app_private_files,
     host_files,
     host_inputs,
+    trial_key,
     verifier_sources,
 )
 from plural.execution.bootstrap import (
@@ -52,12 +54,15 @@ from plural.harness.runner import HarnessRunner
 from plural.jobs import JobMode
 from plural.mcp import TASK_RESOURCES
 from plural.sandbox import (
+    AppIsolation,
     CapabilityError,
     FileUpload,
+    SandboxError,
     SandboxHandle,
     SandboxProvider,
 )
-from plural.sandbox.conformance import conformance_status
+from plural.sandbox.conformance import conformance_status, open_network_status
+from plural.sandbox.egress import enforce_deny_list
 from plural.snapshots import GitBundle
 from plural.tasks import validate_task_state
 
@@ -348,9 +353,26 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
     distribution = self._plural_distribution(provider, package)
     attempt.distribution = distribution
     self._hosted = self._wants_host()
+    external = [item.binding.name for item in players if item.binding.external is not None]
+    if requirements.network_denylist and external:
+        raise ExecutionFailure(
+            ErrorCode.CONFIGURATION,
+            f"Agent {external[0]!r} runs as its own service, so the Runtime's deny list "
+            "can't hold it. Use network: allowlist or public for an External Agent.",
+        )
     checkpoint = self.checkpoint
     if checkpoint is not None:
-        problem = task.environment.fork_problem or (
+        apps = task.environment.apps
+        # A live segment refreshes an App whose State lives outside instead of restoring it.
+        live_problem = "; ".join(
+            problem
+            for item in apps
+            if not item.external_state and (problem := item.restore_problem)
+        )
+        environment_problem = (
+            live_problem or None if self.live is not None else task.environment.fork_problem
+        )
+        problem = environment_problem or (
             None
             if self._hosted
             else "its Agent runs as its own service, with no App host to restore"
@@ -369,6 +391,8 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
     self._active[(provider.name, handle.sandbox_id)] = handle
     attempt.sandbox = handle
     attempt.conformance = await conformance_status(provider)
+    if requirements.network_denylist:
+        attempt.open_network_conformance = await open_network_status(provider)
     self.store.emit(
         self.spec.job_id,
         "environment_ready",
@@ -378,6 +402,32 @@ async def _provision(self: TrialRunner, attempt: _Attempt) -> SandboxHandle:
         data={"provider": provider.name, "image": handle.image_identity},
     )
     return handle
+
+
+async def _enforce_deny_list(
+    provider: SandboxProvider, handle: SandboxHandle, attempt: _Attempt, isolation: AppIsolation
+) -> None:
+    """Route every Agent user's traffic through the egress proxy, before any of it runs.
+
+    Raises:
+        ExecutionFailure: When the sandbox can't enforce the list, so the
+            Trial doesn't run with an Agent that could reach a denied host.
+    """
+    requirements = attempt.requirements
+    assert requirements is not None
+    users = [player.user for player in attempt.players]
+    if isolation.app_user is None or any(user == isolation.app_user for user in users):
+        raise ExecutionFailure(
+            ErrorCode.ENVIRONMENT_FAILED,
+            f"Runtime {provider.name} gave the Agent no OS user apart from the App host, so "
+            "it can't keep the deny list on the Agent alone. Use a Daytona Runtime whose "
+            "image has passwordless sudo and useradd, or use network: allowlist.",
+        )
+    try:
+        await enforce_deny_list(provider, handle, users=users, hosts=requirements.network_denylist)
+    except SandboxError as exc:
+        raise ExecutionFailure(ErrorCode.ENVIRONMENT_FAILED, str(exc)) from exc
+    attempt.egress_enforced = True
 
 
 async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
@@ -451,6 +501,8 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
                 attempt.seat_isolation = "os_user" if isolated else "none"
             else:
                 players[0].user = isolation.agent_user
+            if requirements.network_denylist:
+                await _enforce_deny_list(provider, handle, attempt, isolation)
             await self._restore_workspace(
                 provider,
                 handle,
@@ -469,10 +521,29 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
                 secrets=attempt.app_secrets,
                 inputs={
                     **host_inputs(task, seed=attempt.seed),
+                    "trial_key": trial_key(
+                        run_id=self.job_spec.run_id,
+                        job_id=self.spec.job_id,
+                        trial_id=self.spec.trial_id,
+                        agent=self.spec.agent_name,
+                        task=self.spec.task_id,
+                        live=self.live is not None,
+                    ),
                     "workspace": "/workspace",
                     "snapshot_mib": task.environment.limits.workspace_snapshot_mib,
                     "snapshot_ignore": self._snapshot_ignore(players),
                     **self._restore_inputs(),
+                    **(
+                        {
+                            "live": {
+                                "speed": self.live.speed,
+                                "origin": self.live.origin,
+                                "measure_every_seconds": self.live.measure_every_seconds,
+                            }
+                        }
+                        if self.live is not None
+                        else {}
+                    ),
                 },
                 seats={str(item.seat): str(item.token) for item in players if item.seat},
             )
@@ -515,10 +586,13 @@ async def _setup(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) ->
             else ""
         ),
     )
+    with contextlib.suppress(OSError):
+        self._open_stream(attempt, handle)
 
 
 async def _teardown(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
     provider = attempt.provider
+    await self._close_stream()
     self._active.pop((provider.name, handle.sandbox_id), None)
     async with attempt.phase("cleanup"):
         try:
