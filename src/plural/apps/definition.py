@@ -115,6 +115,9 @@ class AppDefinition(FrozenModel):
     control: AppControl = "owned"
     unrestorable: str | None = None
     """Why a checkpoint cannot put this App back, or ``None`` when it can."""
+    external_state: bool = False
+    """Whether the App's State lives outside the sandbox, such as a brokerage account.
+    Plural never resets or restores such an App; it refreshes it."""
 
     @model_validator(mode="before")
     @classmethod
@@ -167,7 +170,7 @@ class AppDefinition(FrozenModel):
     @property
     def reproducible(self) -> bool:
         """Whether every Trial starts this App from the same state."""
-        return self.control != "live"
+        return self.control != "live" and not self.external_state
 
     @property
     def restore_problem(self) -> str | None:

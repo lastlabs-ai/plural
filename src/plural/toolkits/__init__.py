@@ -63,6 +63,9 @@ def toolkit_tools(names: tuple[str, ...] | list[str]) -> tuple[HarnessTool, ...]
 def toolkit_payload(names: tuple[str, ...] | list[str]) -> list[dict[str, Any]]:
     """The kits as the native loop is told them: each tool's name, schema and command.
 
+    A tool that declares ``cost_usd`` charges that much per call to the
+    Agent's budget; a call may report its own ``cost_usd`` instead.
+
     Returns:
         One entry per tool.
     """
@@ -74,6 +77,7 @@ def toolkit_payload(names: tuple[str, ...] | list[str]) -> list[dict[str, Any]]:
             "description": item["description"],
             "parameters": item["parameters"],
             "command": [*toolkit_command(name, "python"), "call", item["name"]],
+            **({"cost_usd": item["cost_usd"]} if item.get("cost_usd") is not None else {}),
         }
         for name in names
         for item in toolkit_declarations(name)

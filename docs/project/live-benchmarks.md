@@ -2,11 +2,11 @@
 route: /docs/project/live-benchmarks
 title: "Live Benchmarks"
 order: 71
-description: A live Benchmark has a fixed roster of Agents, a schedule, and budgets. Declare one in benchmark.yaml, and measure its Apps on a wall-clock period.
+description: A live Benchmark has a fixed roster of Agents, a schedule, and budgets. Declare one in benchmark.yaml, run it in the hosted project with its credentials bound by name, and try it offline first.
 audience: all
 nav: true
 nav_group: Build
-outcome: You can declare a live Benchmark, let its Tasks run without a time limit, and measure an App on a wall-clock period.
+outcome: You can declare a live Benchmark, try it offline on a simulated clock, start it in the hosted project with its credentials bound, and pause, resume, or stop it.
 ---
 <!-- examples: first-project -->
 # Live Benchmarks
@@ -23,19 +23,20 @@ live:
     timezone: America/New_York
     days: [mon, tue, wed, thu, fri]
     hours: "09:30-16:00"
+    calendar: XNYS
   segment: day
   budgets:
     daily_usd_per_agent: 5
     total_usd: 500
   public_delay_minutes: 15
+  credentials: [HELPDESK_KEY]
 ```
 
 ```bash
 plural benchmark validate support-triage
 ```
 
-Plural checks the settings and the rules on this page. In this version, nothing acts on
-the schedule, the segments, or the budgets yet.
+Plural checks the settings and the rules on this page.
 
 ## The settings
 
@@ -43,11 +44,14 @@ the schedule, the segments, or the budgets yet.
   each name once, without a version.
 - `schedule`: when the Agents run. `timezone` is an IANA time zone. `days` defaults to
   every day. `hours` is one window, such as `09:30-16:00`, that starts and ends on the
-  same day. Leave out `schedule` for all hours.
+  same day. `calendar: XNYS` also skips the New York Stock Exchange's holidays and ends
+  its early-close days at 13:00. Leave out `schedule` for all hours.
 - `segment`: how the run is cut up for storage and recovery: `day`, the default, or
   `{hours: N}` for up to 24 hours.
 - `budgets`: `daily_usd_per_agent` and `total_usd`, both required, both in USD.
 - `public_delay_minutes`: how far behind the run the public view is. The default is 15.
+- `credentials`: names of credentials every roster Agent must have bound before the run
+  starts, on top of the ones its Apps require. Names only, such as `HELPDESK_KEY`.
 
 ## What a live Benchmark refuses
 
@@ -161,3 +165,183 @@ print(saved.version, saved.diff_summary)
 `HostedVolumeStore` keeps the versions in your hosted project instead. There, the
 project's members can list versions, browse files, compare two versions, and download
 one as a tar archive.
+## Follow the run as it happens
+
+When a run records to the hosted platform, Plural sends its events while the episode
+runs instead of only when it ends. About once a second, it reads what is new in the
+episode and in the App host's steps, and sends each model call and action. It also
+sends each wall-clock point as a `measurement` event, with its metric, value, unit and
+time. A point that failed is sent too, with `ok: false` and its error.
+
+The events carry the same keys as the upload at the end of the episode, so the
+platform stores each one once. An action is sent once the App host has recorded it.
+Plural sends at most 20 events a second for each run, and holds the rest for the next
+second. Whatever is still held when the episode ends goes up with the final upload.
+
+A live run also sends a `status` event when an Agent pauses, resumes, or stops, or a
+credential is rebound. It sends a `version` event each time an Agent's memory is saved.
+
+On the platform, a live run's page shows only what is `public_delay_minutes` old.
+Members of the project see it live.
+
+## Run it
+
+A live run runs in the hosted project, which starts a sandbox shortly before each session
+opens and keeps it running until the session closes. Each roster Agent's Trial goes on
+from where it stopped, one segment a session.
+
+Save each credential's value in your account first, then bind it, by name, to each roster
+Agent when you start the run:
+
+```bash
+plural secret set HELPDESK_ACME --for agent
+plural run --benchmark support-triage \
+  --credential careful:HELPDESK_KEY=HELPDESK_ACME \
+  --credential concise:HELPDESK_KEY=HELPDESK_ACME
+```
+
+The run refuses to start until every credential is bound for every roster Agent, and
+names each one still missing. `--credential` takes names only. The value stays encrypted
+in your account until a segment starts. Then it goes only to the App host, which sends
+it to the App's service. It never reaches the Agent's user, its Harness, the model, a
+Volume, or any file in the workspace. `plural validate` refuses a project that writes a
+credential's value, or a binding, in any file.
+
+Each segment records the fingerprint of each value it used, never the value.
+
+## Sessions, nights, and restarts
+
+When a session closes, each Agent is told to stop, the App host takes a last measurement,
+and Plural saves each Trial's checkpoint. Then the sandbox stops. It starts again ten
+minutes before the next open, by the schedule and its calendar. Each Agent's first
+message says how long it was paused, such as "You were paused from 16:00 Fri to 09:30 Mon
+(market closed)."
+
+If the sandbox stops reporting for three minutes, Plural starts a new one from the latest
+checkpoints. They are saved every five minutes during a session. Each restart is a
+`status` event.
+
+## Apps with outside State
+
+An App whose State lives in an outside system, such as a brokerage account, sets
+`external_state = True`. Plural refreshes it at the start of each segment, and never
+resets or restores it. Only a live Benchmark takes such an App; any other Benchmark
+refuses it. Such an App can tag what it writes outside with `self.trial_key`. One run,
+roster entry, and Task keep one key across every segment and restart.
+Read [the Trial key](../concepts/apps.md#tell-your-own-records-apart-with-the-trial-key).
+
+## Budgets and credits
+
+Each Agent gets its own model key for each market day, capped at
+`daily_usd_per_agent`, and the run stops spending at `total_usd`. An Agent that spends its
+day's budget pauses until the next session, as `budget_reached`. Its episode ends with
+the stop reason `budget_exhausted`; read [Know what you spend](#know-what-you-spend).
+
+When your credits drop to the run's reserve, every Agent pauses as `low_balance`. The run
+then measures its Apps every 30 minutes until the reserve is spent. A gap after that is
+marked "not measured: out of credits". A top-up resumes the Agents at the next segment.
+
+## Pause, resume, stop, and rebind
+
+```bash
+plural job pause JOB --agent careful
+plural job resume JOB --agent careful
+plural job credentials JOB --credential careful:HELPDESK_KEY=HELPDESK_NEW
+plural job stop JOB
+```
+
+A paused Agent is still measured each session. A rebinding applies at that Agent's next
+segment. `stop` ends each Trial after a last measurement.
+
+## Try it offline
+
+`plural.live.run_offline` plays a live Benchmark on this machine, on the same loop the
+hosted run uses, with a simulated clock that skips the nights:
+
+<!-- example: not run, it plays three market days of the roster's model calls -->
+```python
+from datetime import datetime
+from pathlib import Path
+
+from plural.live import SimClock, run_offline
+
+result = run_offline(
+    Path("."),
+    "support-triage",
+    days=3,
+    clock=SimClock(datetime.fromisoformat("2026-12-14T09:00:00-05:00"), speed=3600),
+    credentials={
+        "careful": {"HELPDESK_KEY": "test-value"},
+        "concise": {"HELPDESK_KEY": "test-value"},
+    },
+)
+```
+
+Its events go to `.plural/live/support-triage/live-events.jsonl`. The run's id goes to
+`run.json` there, so a later call carries on the same run. `SimClock(...,
+hold_segments=True)` stands still while each segment starts and winds down. A slow
+machine then plays the same run as a fast one. It suits one Agent at a time. `wallet=Wallet(...)`
+plays the credits, and `owner=[OwnerAction(...)]` plays pauses, resumes, stops, and
+rebindings at set times. Without a wallet, `PLURAL_BUDGET_LIMIT_USD` and
+`PLURAL_BUDGET_SPENT_USD` give each Agent's Harness its day's budget.
+
+## Know what you spend
+
+An Agent sees what it spends. On the Plural gateway, a key can carry a spend limit, and
+a key can draw on another key's budget. A sub-agent's key draws on its Agent's, so their
+spend counts against one limit. When the key, or a key above it, reaches its limit, the
+gateway refuses the next call with HTTP 402 and the error type `budget_exhausted`. That
+is a different error from `insufficient_credits`, and waiting doesn't clear it.
+
+Every completion reports the budget beside its cost:
+
+```json
+{"usage": {"cost": 0.0042,
+           "plural_budget": {"spent_usd": 1.82, "limit_usd": 5.0, "remaining_usd": 3.18}}}
+```
+
+`limit_usd` is the limit with the least left, among the key's own and those above it.
+With no limit, `limit_usd` and `remaining_usd` are `null`, and `spent_usd` is the key's
+spend today (UTC). `GET /v1/budget` returns the same block for the calling key.
+
+A call that is running when the limit is reached still finishes and is billed. So a
+key can go over its limit by what its calls in flight cost. For an Agent that calls one
+model at a time, that is one call.
+
+The built-in Harness starts each observation with one line when a limit applies:
+
+```text
+Budget: $1.82 of $5.00 used today.
+```
+
+The line is information about spend. It is never a reward or a score. When the budget
+runs out, the episode ends cleanly with the stop reason `budget_exhausted`. That is an
+infrastructure stop: a Trial that ends that way without a score is never counted as the
+Agent's failure.
+
+A class Harness reads the same facts. `agent.complete()` returns `cost_usd` and
+`budget`, and `agent.budget()` asks the gateway at any time. `budget.line()` gives the
+line above. A refused call raises `plural.budget.BudgetExhausted`, and Plural ends the
+episode with `budget_exhausted` if the Harness doesn't catch it. `agent.child("name")`
+gives a sub-agent its own key, minted with `POST /v1/budget/child-keys`, that draws on
+the Agent's budget.
+
+A Plural tool kit can declare `cost_usd` for each call. The built-in Harness records the
+cost on the step and adds it to the spend in the line. The gateway doesn't charge a tool
+kit's cost to the key. Calls the Agent makes on the open internet cost Plural nothing and
+are not counted.
+
+### Without the gateway
+
+With no gateway budget, such as offline or in a test, set these variables for the
+Harness process. Plural then counts spend there:
+
+- `PLURAL_BUDGET_LIMIT_USD`: the limit, in USD.
+- `PLURAL_BUDGET_SPENT_USD`: what was already spent against it.
+- `PLURAL_BUDGET_PRICES`: `{"prompt": usd_per_token, "completion": usd_per_token}`, for
+  a call whose response reports no cost.
+
+A call's cost comes from the response. Without one, `HarnessAgent` prices it from the
+model catalog, and the built-in Harness from `PLURAL_BUDGET_PRICES`. The line and
+`budget_exhausted` work the same way, and a sub-agent from `agent.child()` counts against
+a child of the Agent's budget.

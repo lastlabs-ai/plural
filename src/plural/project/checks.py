@@ -438,6 +438,7 @@ def run_checks(
                         version="0.0.0",
                         tasks=tuple(values),
                         verifiers=graders,
+                        primary_metric=_ranked_on(values, graders),
                     )
                 )
                 job = Job(
@@ -551,6 +552,25 @@ def saved_checks(workspace: Workspace, tasks: Iterable[str]) -> dict[str, TaskCh
         Checks by Task name.
     """
     return {name: load_check(workspace, name, benchmark_graders(workspace, name)) for name in tasks}
+
+
+def _ranked_on(tasks: Sequence[Any], graders: Sequence[Any]) -> str:
+    """What the probe's Benchmark ranks on.
+
+    Probes never rank, but a Benchmark whose Verifiers declare only number checks
+    has no score and must name one of them.
+
+    Returns:
+        ``score``, or a number check's name when no check is scored.
+    """
+    checks = [
+        check
+        for verifier in (*graders, *(item for task in tasks for item in task.verifiers))
+        for check in getattr(verifier, "checks", ())
+    ]
+    if not checks or any(check.scored for check in checks):
+        return "score"
+    return str(min(check.name for check in checks))
 
 
 def _probe_scan(store: Any, trial: TrialResult) -> Mapping[str, Any]:

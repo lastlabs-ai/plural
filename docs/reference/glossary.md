@@ -112,7 +112,8 @@ picture, read [Core concepts](../getting-started/concepts.md).
   `within_noise`, or `not_enough_data`. It comes from a paired bootstrap over the Tasks
   both results share.
 - **Stop reason:** how an episode ended, one of `plural.verifiers.STOP_REASONS`, such as
-  `environment_terminated`, `agent_finished`, or `max_turns`.
+  `environment_terminated`, `agent_finished`, or `max_turns`. `budget_exhausted` means
+  the Agent's model budget ran out, an infrastructure stop.
 
 ## Scores, rewards, and training
 

@@ -966,6 +966,68 @@ class JobsAPI:
         """Revoke a detached run's key, once the run has finished."""
         self._client.request("DELETE", f"/runner-keys/{quote(job_id)}")
 
+    def live(self, job_id: str) -> JsonObject:
+        """A live Job's run: its state, each Agent's, and its credential bindings by name."""
+        return cast(JsonObject, self._client.request("GET", f"/jobs/{quote(job_id)}/live"))
+
+    def live_bundle(self, job_id: str, archive: bytes) -> JsonObject:
+        """Store the project package each of the live run's sandboxes starts from."""
+        return cast(
+            JsonObject,
+            self._client.request(
+                "PUT",
+                f"/jobs/{quote(job_id)}/live/bundle",
+                content=archive,
+                content_type="application/gzip",
+                timeout=300,
+            ),
+        )
+
+    def live_start(
+        self,
+        job_id: str,
+        *,
+        run_id: str,
+        credentials: Sequence[Mapping[str, str]],
+        sandbox: Mapping[str, Any],
+    ) -> JsonObject:
+        """Start a live run; refused, naming them, while any credential is unbound.
+
+        ``sandbox`` is what each of its sandboxes is created with: the image,
+        and the network mode and allowlist.
+        """
+        return cast(
+            JsonObject,
+            self._client.request(
+                "POST",
+                f"/jobs/{quote(job_id)}/live/start",
+                json={
+                    "run_id": run_id,
+                    "credentials": [dict(item) for item in credentials],
+                    "sandbox": dict(sandbox),
+                },
+            ),
+        )
+
+    def live_control(self, job_id: str, action: str, *, agent: str | None = None) -> JsonObject:
+        """Pause, resume, or stop a live run, or one of its Agents."""
+        body = {} if action == "stop" else {"agent": agent}
+        return cast(
+            JsonObject,
+            self._client.request("POST", f"/jobs/{quote(job_id)}/live/{action}", json=body),
+        )
+
+    def live_credentials(self, job_id: str, credentials: Sequence[Mapping[str, str]]) -> JsonObject:
+        """Rebind credentials by name; each applies at the Agent's next segment."""
+        return cast(
+            JsonObject,
+            self._client.request(
+                "PUT",
+                f"/jobs/{quote(job_id)}/live/credentials",
+                json={"credentials": [dict(item) for item in credentials]},
+            ),
+        )
+
 
 class TrialsAPI:
     """Hosted Trial and TrialExecution operations."""

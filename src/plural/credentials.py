@@ -11,7 +11,8 @@ and a fingerprint of the value, so a run can be audited without storing it.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -167,12 +168,103 @@ def resolve(
     return {name: item.value for name, item in values.items()}, uses
 
 
+_BINDING = re.compile(
+    r"^(?P<agent>[^:=\s]+):(?P<name>[A-Z_][A-Z0-9_]*)=(?P<hosted>[A-Z_][A-Z0-9_]*)$"
+)
+
+
+@dataclass(frozen=True)
+class CredentialBinding:
+    """One roster Agent's credential, bound to a hosted credential by name. Never a value."""
+
+    agent: str
+    name: str
+    hosted: str
+
+    @classmethod
+    def parse(cls, text: str) -> CredentialBinding:
+        """Read ``AGENT:NAME=HOSTED_NAME``, such as ``claude-native:ALPACA_KEY=ALPACA_ARENA_01``.
+
+        Returns:
+            The binding.
+
+        Raises:
+            CredentialError: When ``text`` is not that shape.
+        """
+        match = _BINDING.match(text.strip())
+        if match is None:
+            raise CredentialError(
+                f"--credential {text!r} must be AGENT:NAME=HOSTED_NAME, such as "
+                "claude-native:ALPACA_KEY=ALPACA_ARENA_01. It names a credential saved with "
+                "`plural secret set NAME --for agent`; never pass its value."
+            )
+        return cls(match["agent"], match["name"], match["hosted"])
+
+
+def live_required(
+    environments: Iterable[EnvironmentDefinition], also: Iterable[str] = ()
+) -> list[str]:
+    """Every credential a live run needs bound for each roster Agent.
+
+    That is each credential an App needs, and each name in the Benchmark's
+    ``live.credentials``, which may make an optional one required.
+
+    Returns:
+        The names, sorted.
+    """
+    names = set(also)
+    for environment in environments:
+        names.update(needed(environment))
+    return sorted(names)
+
+
+def unbound(
+    roster: Iterable[str], required: Iterable[str], bindings: Iterable[CredentialBinding]
+) -> dict[str, list[str]]:
+    """Each roster Agent's required credentials that no binding covers.
+
+    Returns:
+        Agent name to missing names; empty when every one is bound.
+    """
+    bound = {(item.agent, item.name) for item in bindings}
+    wanted = sorted(set(required))
+    missing: dict[str, list[str]] = {}
+    for agent in roster:
+        lacking = [name for name in wanted if (agent, name) not in bound]
+        if lacking:
+            missing[agent] = lacking
+    return missing
+
+
+def describe_unbound(missing: Mapping[str, Sequence[str]]) -> str:
+    """A plain message naming every credential still to bind.
+
+    Returns:
+        One line per Agent and a hint, or ``""`` when nothing is missing.
+    """
+    if not missing:
+        return ""
+    lines = [f"  {agent}: {', '.join(names)}" for agent, names in missing.items()]
+    example = next(iter(missing.items()))
+    return (
+        "The live run cannot start until every credential is bound for every roster Agent. "
+        "Unbound:\n"
+        + "\n".join(lines)
+        + f"\nBind each with --credential {example[0]}:{example[1][0]}=HOSTED_NAME, naming a "
+        "credential saved with `plural secret set NAME --for agent`."
+    )
+
+
 __all__ = [
+    "CredentialBinding",
     "CredentialError",
     "CredentialSource",
     "CredentialUse",
     "CredentialValue",
+    "describe_unbound",
     "fingerprint",
+    "live_required",
     "needed",
     "resolve",
+    "unbound",
 ]

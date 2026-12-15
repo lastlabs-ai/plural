@@ -47,7 +47,14 @@ from plural.local_models import LocalModelError, LocalModelIdentity, Status
 from plural.metrics import MetricAggregate, MetricFailure
 from plural.rewards import RewardFailure
 from plural.sandbox.models import NetworkMode
-from plural.tasks import Benchmark, BenchmarkDefinition, Task, TaskDefinition, TaskPin
+from plural.tasks import (
+    Benchmark,
+    BenchmarkDefinition,
+    LiveSettings,
+    Task,
+    TaskDefinition,
+    TaskPin,
+)
 from plural.trust import TrustLabels
 from plural.volumes import VolumeVersion
 
@@ -719,7 +726,7 @@ class JobSpec(FrozenModel):
         unlimited = [
             task.task_id for task in self.tasks if task.environment.limits.max_seconds is None
         ]
-        if unlimited:
+        if unlimited and not self.live:
             raise ValueError(
                 f"Task {unlimited[0]!r} has no limits.max_seconds, so its episode would never "
                 "end and this Job would never finish. Set max_seconds to run it as a Job."
@@ -795,6 +802,13 @@ class JobSpec(FrozenModel):
     def tasks(self) -> tuple[TaskDefinition, ...]:
         """Selected Tasks in deterministic order."""
         return self.source.tasks
+
+    @property
+    def live(self) -> LiveSettings | None:
+        """The live settings of the Benchmark this Job runs, or ``None`` for an ordinary Job."""
+        if isinstance(self.source, BenchmarkJobSource):
+            return self.source.benchmark.live
+        return None
 
     @property
     def rotates(self) -> bool:

@@ -590,6 +590,7 @@ async def _collect(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
         attempt.secrets,
     )
     host = attempt.host
+    await self._close_stream(last=True)
     collection_started = datetime.now(timezone.utc)
     attempt.stdout = _redact_bytes(_joined(players, "stdout"), secrets)
     attempt.stderr = _redact_bytes(_joined(players, "stderr"), secrets)

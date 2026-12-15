@@ -192,9 +192,11 @@ def test_an_unset_ref_leaves_environment_hashes_unchanged(tmp_path: Path) -> Non
     for item in payload["apps"]:
         if not item["credentials"]:
             del item["credentials"]
-        if item["unrestorable"] is None:
-            del item["unrestorable"]
-    payload["source_digest"] = definition.source.digest if definition.source else None
+            if item["unrestorable"] is None:
+                del item["unrestorable"]
+            if not item["external_state"]:
+                del item["external_state"]
+        payload["source_digest"] = definition.source.digest if definition.source else None
     # Renamed Runtime fields hash under their original names.
     payload["runtime"] = runtime_hash_payload(payload["runtime"])
     assert "network_allowlist" in payload["runtime"] and "allowed_hosts" not in payload["runtime"]

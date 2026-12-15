@@ -269,6 +269,7 @@ def test_reserved_action_names_cover_every_public_app_method() -> None:
         "secrets",
         "credentials",
         "control",
+        "external_state",
         "snapshot_on_step",
         "restorable",
         "task_info",
