@@ -124,8 +124,8 @@ App host, such as `environment.step()`, also gives up after 10 minutes; set
 
 ### When a seat stops playing
 
-A seat leaves play, or **forfeits**, when its Harness stops, with an error or without
-one, or when it holds its turn longer than the party's `turn_seconds`:
+A seat leaves play, or **forfeits**, when its Harness stops, with or without an error.
+It also forfeits when it holds its turn longer than the party's `turn_seconds`:
 
 ```yaml
 # part of environments/market/environment.yaml
