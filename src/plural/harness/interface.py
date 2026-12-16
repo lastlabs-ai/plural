@@ -281,8 +281,17 @@ class SeatTurn(BaseModel):
         return self.terminated or self.truncated
 
 
+ACTION_TIMEOUT_SECONDS = 600.0
+"""How long one call to the App host (an action, a turn check) may take by default."""
+
+
 class HarnessEnvironment:
-    """Environment controls supplied to ``Harness.run``."""
+    """Environment controls supplied to ``Harness.run``.
+
+    Every call to the App host has a time limit, ``action_timeout_seconds``
+    (ten minutes unless set), so a hung action raises :class:`TimeoutError`
+    instead of holding the Harness, and every other seat, forever.
+    """
 
     def __init__(
         self,
@@ -304,9 +313,25 @@ class HarnessEnvironment:
             else ()
         )
         self._observation = payload.get("observation")
+        self.action_timeout_seconds: float | None = ACTION_TIMEOUT_SECONDS
         self.turns = 0
         self.terminated = False
         self.truncated = False
+
+    def _call_host(
+        self, what: str, args: list[str], **options: Any
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Run one App host command within ``action_timeout_seconds``.
+
+        Raises:
+            TimeoutError: When the host didn't answer in time.
+        """
+        try:
+            return subprocess.run(args, timeout=self.action_timeout_seconds, **options)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(
+                f"The App host didn't answer {what} within {self.action_timeout_seconds:g} s"
+            ) from exc
 
     @property
     def observation(self) -> Any:
@@ -365,7 +390,8 @@ class HarnessEnvironment:
             "background": background,
         }
         started = self._recorder.start() if self._recorder else None
-        completed = subprocess.run(
+        completed = self._call_host(
+            "the tool call",
             _local_command([*(str(item) for item in raw_command), name]),
             cwd=_workspace_path(self.workspace),
             env=_action_environment(self.raw),
@@ -519,7 +545,8 @@ class HarnessEnvironment:
         raw_command = self.raw.get("turn_command")
         if not isinstance(raw_command, list) or not raw_command:
             raise RuntimeError("This Task has no party, so there are no turns to wait for.")
-        completed = subprocess.run(
+        completed = self._call_host(
+            "whose turn it is",
             _local_command([str(item) for item in raw_command]),
             cwd=_workspace_path(self.workspace),
             env=_action_environment(self.raw),
@@ -575,7 +602,8 @@ class HarnessEnvironment:
             _workspace_path,
         )
 
-        completed = subprocess.run(
+        completed = self._call_host(
+            "the action",
             _local_command(list(command)),
             cwd=_workspace_path(self.workspace),
             env=_action_environment(self.raw),

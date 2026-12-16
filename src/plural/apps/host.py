@@ -296,6 +296,14 @@ class AppHost:
         self._scheduled_recorded: dict[str, Any] = {}
         self.lock = threading.RLock()
         """Held while a request changes or reads the Apps, and by each wall-clock tick."""
+        party = self.definition.party
+        self.turn_seconds: float | None = party.turn_seconds if party is not None else None
+        """How long a seat may hold its turn without acting before it forfeits."""
+        self.forfeited: dict[str, dict[str, str]] = {}
+        """Each seat taken out of play: why (``reason``) and in plain words (``detail``)."""
+        self.stalled = False
+        """Whether every seat whose turn it was had forfeited, so the party couldn't go on."""
+        self._turn_since: dict[str, float] = {}
         self._wall_stop = threading.Event()
         self._wall_thread: threading.Thread | None = None
         self.live = False
@@ -571,6 +579,8 @@ class AppHost:
             else {"now": self.now, "horizon_reached": self.horizon_reached},
             "run_checkpoints": list(self._run_checkpoints),
             "personas": list(self._persona_calls),
+            "forfeited": {seat: dict(why) for seat, why in self.forfeited.items()},
+            "stalled": self.stalled,
         }
 
     def finish(self) -> dict[str, Any]:
@@ -1629,12 +1639,7 @@ class AppHost:
         self._start_wall_clock()
         return self.opening
 
-    def turn(self) -> tuple[str, ...] | None:
-        """The seats that may act now: those every App that answers allows.
-
-        Returns:
-            The seats, in the Task's order, or ``None`` when any seat may act.
-        """
+    def _allowed(self) -> set[str] | None:
         allowed: set[str] | None = None
         for app in self.apps.values():
             answer = app.turn()
@@ -1642,9 +1647,85 @@ class AppHost:
                 continue
             named = {answer} if isinstance(answer, str) else {str(item) for item in answer}
             allowed = named if allowed is None else allowed & named
+        return allowed
+
+    def turn(self) -> tuple[str, ...] | None:
+        """The seats that may act now: those every App that answers allows.
+
+        A forfeited seat is never among them. A seat that has held its turn
+        longer than the party's ``turn_seconds`` forfeits here. When every seat
+        whose turn it is has forfeited, the episode is stalled and ends.
+
+        Returns:
+            The seats, in the Task's order, or ``None`` when any seat may act.
+        """
+        allowed = self._allowed()
         if allowed is None:
+            self._turn_since.clear()
             return None
-        return tuple(seat for seat in self.seats if seat in allowed)
+        if self.turn_seconds is not None and self.seats:
+            now = time.monotonic()
+            for seat in list(self._turn_since):
+                if seat not in allowed:
+                    del self._turn_since[seat]
+            late = [
+                seat
+                for seat in self.seats
+                if seat in allowed
+                and seat not in self.forfeited
+                and now - self._turn_since.setdefault(seat, now) > self.turn_seconds
+            ]
+            for seat in late:
+                self.forfeit(
+                    seat,
+                    "turn_timeout",
+                    f"held its turn {self.turn_seconds:g} s without acting",
+                )
+            if late:
+                allowed = self._allowed() or set()
+        playing = {seat for seat in allowed if seat not in self.forfeited}
+        if allowed and not playing and self.seats:
+            self.stalled = True
+        return tuple(seat for seat in self.seats if seat in playing)
+
+    def forfeit(self, seat: str, reason: str, detail: str) -> dict[str, Any]:
+        """Take ``seat`` out of play, once: its Apps' ``forfeit`` hook runs; it may not act.
+
+        Args:
+            seat: The seat.
+            reason: ``turn_timeout``, ``harness_failed``, or ``harness_stopped``.
+            detail: Why, in plain words.
+
+        Returns:
+            Every forfeited seat so far, and whether the party is stalled.
+
+        Raises:
+            KeyError: When ``seat`` is not one of the Task's seats.
+        """
+        if seat not in self.seats:
+            raise KeyError(f"no seat {seat!r}; seats: {', '.join(self.seats)}")
+        with self.lock:
+            if seat not in self.forfeited and not self.finished:
+                self.forfeited[seat] = {"reason": reason, "detail": detail}
+                self._turn_since.pop(seat, None)
+                for name, app in self.apps.items():
+                    try:
+                        app.forfeit(seat)
+                    except Exception:  # noqa: BLE001 - one App's hook never blocks the rest
+                        print(f"App {name} forfeit({seat}) failed:", file=sys.stderr)
+                        traceback.print_exc()
+            return {
+                "forfeited": {key: dict(value) for key, value in self.forfeited.items()},
+                "stalled": self.stalled,
+            }
+
+    def _cut(self) -> bool:
+        """Whether the Environment, or a stalled party, cut the episode short.
+
+        Returns:
+            True when the episode was cut short.
+        """
+        return bool(self.environment.truncated()) or self.stalled
 
     def seat_view(self, seat: str) -> dict[str, Any]:
         """What one seat may know before it acts: whether it may, and its own view.
@@ -1670,8 +1751,8 @@ class AppHost:
             }
         if not self.started:
             self.start()
-        ended = bool(self.environment.terminated()) or bool(self.environment.truncated())
         allowed = self.turn()
+        ended = bool(self.environment.terminated()) or self._cut()
         observed = {
             name: payload
             for name, app in self.apps.items()
@@ -1686,7 +1767,7 @@ class AppHost:
                     "your_turn": not ended and (allowed is None or seat in allowed),
                     "waiting_for": [] if ended or allowed is None else list(allowed),
                     "terminated": bool(self.environment.terminated()),
-                    "truncated": bool(self.environment.truncated()),
+                    "truncated": self._cut(),
                     "observation": observation,
                 }
             ),
@@ -1723,12 +1804,16 @@ class AppHost:
             return None
         if seat not in self.seats:
             return "This action names no seat of the episode."
-        if self.environment.terminated() or self.environment.truncated():
-            return "The episode has ended."
+        if seat in self.forfeited:
+            return f"You have forfeited: you {self.forfeited[seat]['detail']}."
         allowed = self.turn()
+        if self.environment.terminated() or self._cut():
+            return "The episode has ended."
         if allowed is not None and seat not in allowed:
             waiting = ", ".join(allowed) or "nobody yet"
             return f"It is not your turn. Waiting for: {waiting}."
+        # Acting on its turn is the seat's proof of life.
+        self._turn_since.pop(seat, None)
         return None
 
     def snapshot(self) -> dict[str, Any]:
@@ -2120,7 +2205,7 @@ class AppHost:
             "reward": reward,
             "rewards": rewards or [],
             "terminated": bool(self.environment.terminated()),
-            "truncated": bool(self.environment.truncated()) or self.horizon_reached,
+            "truncated": self._cut() or self.horizon_reached,
             "info": info or {},
             "view": view,
         }

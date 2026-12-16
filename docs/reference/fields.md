@@ -593,6 +593,7 @@ How many Agents may share one episode of the Environment, such as 2 to 8 at poke
 - **`min`** — `integer`; optional. Default: `2`. Constraints: `{"maximum": 100, "minimum": 2}`.
 - **`max`** — `integer`; optional. Default: `2`. Constraints: `{"maximum": 100, "minimum": 2}`.
 - **`isolation`** — `"isolated" | "shared"`; optional. Default: `"isolated"`. ``isolated``: each seat's Harness runs as its own OS user, and the Apps are the only thing the seats share; needs Docker or Daytona. ``shared``: every seat runs as one user and can read and write the others' files and the Environment's, for a team that works on the same files, or to try a party on the local Runtime. A shared seat could also act for another seat.
+- **`turn_seconds`** — `number | null`; optional. Default: `null`. Seconds a seat may hold its turn without acting before it forfeits. A forfeited seat leaves the turn order, its Apps' ``forfeit`` hook runs, and the Trial reports it. Unset, the default, waits until the episode's ``max_seconds``.
 
 ## ResourceRequirements
 

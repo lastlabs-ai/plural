@@ -118,7 +118,42 @@ class Player(Harness):
 waiting, and `environment.seated` says whether the Harness is in a party. A seat never calls
 `environment.reset()`. `wait_for_turn()` gives up after 10 minutes and raises
 `TimeoutError`, naming the seats the episode waits for. Pass `timeout_seconds` to wait
-longer, or `None` to wait until the Harness's own time limit.
+longer, or `None` to wait until the Harness's own time limit. Every other call to the
+App host, such as `environment.step()`, also gives up after 10 minutes; set
+`environment.action_timeout_seconds` to change that.
+
+### When a seat stops playing
+
+A seat leaves play, or **forfeits**, when its Harness stops, with an error or without
+one, or when it holds its turn longer than the party's `turn_seconds`:
+
+```yaml
+# part of environments/market/environment.yaml
+party: {min: 2, max: 4, turn_seconds: 300}
+```
+
+A forfeited seat's actions are refused, and `turn()` never names it. Plural calls
+`forfeit(seat)` on each App once, so the game can go on without it:
+
+```python
+from plural import App, State
+
+
+class Table(State):
+    to_act: int = 0
+
+
+class Poker(App[Table]):
+    def turn(self) -> str:
+        return self.seats[self.state.to_act % len(self.seats)]
+
+    def forfeit(self, seat: str) -> None:
+        if self.turn() == seat:
+            self.state.to_act += 1  # its hand folds; the next seat acts
+```
+
+If no App moves on, and every seat whose turn it is has forfeited, the episode ends as
+`seat_forfeited`. A seat that sat on its turn counts as its Agent's failure, as below.
 
 :::details A Harness that is not written in Python
 The run request's `environment` holds a `turn_command`. Run from the Environment
@@ -171,7 +206,8 @@ under the Agent in `seat_1`.
 
 ### When a seat fails
 
-A seat whose Harness crashes or runs out of time fails the Trial. Its status is
+A seat whose Harness crashes, runs out of time, or forfeits by sitting on its turn
+fails the Trial. Its status is
 `failed`, with error code `HARNESS_FAILED` and a message that names each failed seat
 and why. The failed seat has no score, so it counts as its
 Agent's failure. The other seats keep the scores their Verifiers gave them. The

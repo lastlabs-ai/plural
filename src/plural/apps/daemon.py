@@ -82,7 +82,9 @@ SEAT_TOKEN = "PLURAL_SEAT_TOKEN"
 SOCKET_NAME = "host.sock"
 _MAX_MESSAGE = 64 * 1024 * 1024
 _BOOTSTRAP_STDIN = "PLURAL_APPS_BOOTSTRAP_STDIN"
-_CONTROLLED = frozenset({"hello", "query", "progress", "finish", "stop", "end_segment", "wall"})
+_CONTROLLED = frozenset(
+    {"hello", "query", "progress", "finish", "stop", "end_segment", "wall", "forfeit"}
+)
 _PR_SET_DUMPABLE = 4
 
 
@@ -502,6 +504,13 @@ def _handle(
         return {"ok": True, "result": report}, False
     if operation == "end_segment":
         return {"ok": True, "result": host.end_segment(str(request.get("message") or ""))}, False
+    if operation == "forfeit":
+        result = host.forfeit(
+            str(request.get("seat")),
+            str(request.get("reason") or "harness_stopped"),
+            str(request.get("detail") or "stopped playing"),
+        )
+        return {"ok": True, "result": result}, False
     if operation == "wall":
         result = host.set_wall(float(request["at"]), float(request["speed"]))
         return {"ok": True, "result": result}, False
