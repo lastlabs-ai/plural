@@ -102,6 +102,65 @@ def test_a_seat_acts_only_on_its_turn_and_a_refusal_is_not_a_step() -> None:
     assert "ended" in ended["info"]["error"]
 
 
+class Patient(HeadsUp):
+    """Moves the turn past a seat that forfeits, so the game goes on."""
+
+    def forfeit(self, seat: str) -> None:
+        if self.turn() == seat:
+            self.state.to_act += 1
+
+
+def _timed(app: App[Any], seconds: float = 0.2) -> AppHost:
+    environment = Environment(
+        apps=[app],
+        runtime=Runtime.local(),
+        party={"min": 2, "max": 2, "isolation": "shared", "turn_seconds": seconds},
+    )
+    host = AppHost(environment, seats=SEATS)
+    host.start(initial_state=HANDS)
+    return host
+
+
+def test_a_seat_that_holds_its_turn_too_long_forfeits_and_the_game_goes_on() -> None:
+    host = _timed(Patient())
+    assert host.turn() == ("seat_1",)
+    time.sleep(0.3)
+    # seat_1 sat on its turn: it forfeits, and the App moves the turn on.
+    assert host.turn() == ("seat_2",)
+    assert host.forfeited["seat_1"]["reason"] == "turn_timeout"
+    refused = host.step("bet", {"chips": 5}, seat="seat_1")
+    assert "forfeited" in refused["info"]["error"]
+    assert host.step("bet", {"chips": 5}, seat="seat_2")["info"].get("error") is None
+    report = host.report()
+    assert report["forfeited"]["seat_1"]["detail"] == "held its turn 0.2 s without acting"
+    assert report["stalled"] is False
+
+
+def test_acting_on_its_turn_keeps_a_seat_in_play() -> None:
+    host = _timed(Patient(), seconds=0.5)
+    for seat in ("seat_1", "seat_2", "seat_1"):
+        assert host.turn() == (seat,)
+        time.sleep(0.3)
+        host.step("bet", {"chips": 1}, seat=seat)
+    assert host.forfeited == {}
+
+
+def test_a_party_stalls_when_every_turn_waits_on_a_forfeited_seat() -> None:
+    host = _timed(HeadsUp())  # no forfeit hook: the turn never moves past seat_1
+    host.forfeit("seat_1", "harness_failed", "stopped with an error")
+    assert host.turn() == ()
+    assert host.stalled
+    view = host.seat_view("seat_2")
+    assert view["truncated"] is True and view["your_turn"] is False
+    assert "ended" in host.step("bet", {"chips": 1}, seat="seat_2")["info"]["error"]
+    assert host.report()["stalled"] is True
+
+
+def test_a_turn_limit_leaves_older_parties_hash_alone() -> None:
+    assert "turn_seconds" not in Party(min=2, max=2).model_dump()
+    assert Party(min=2, max=2, turn_seconds=30).model_dump()["turn_seconds"] == 30
+
+
 def test_an_action_without_a_seat_is_refused() -> None:
     host = _table()
     refused = host.step("bet", {"chips": 5})
@@ -561,10 +620,44 @@ async def test_a_failed_seat_fails_the_trial_and_counts_as_its_agents_failure(
     assert rows["alice"].mean_score == 0.0
     assert rows["bob"].mean_score == 0.0
     assert result.status == "failed"
+    # The seat left play the moment its Harness failed, so seat_2 never waited on it.
+    forfeits = [item for item in provider.control_requests if item["op"] == "forfeit"]
+    assert {(item["seat"], item["reason"]) for item in forfeits} == {
+        ("seat_1", "harness_failed"),
+        ("seat_2", "harness_stopped"),
+    }
 
     _print_result(result.job_id, result)
     err = capsys.readouterr().err
     assert "seat seat_1 (alice) failed, which counts as alice's failure" in err
+
+
+async def test_a_seat_that_sat_on_its_turn_is_its_agents_failure(tmp_path: Path) -> None:
+    from plural.common import ErrorCode
+
+    spec = JobSpec(
+        source=TaskJobSource(task=_seated_task(scored_by_seat)), agents=_agents("alice", "bob")
+    )
+    provider = SeatedProvider()
+    provider.host_steps = [_seat_step(1, "seat_1", [])]
+    provider.host_report_extra = {
+        "forfeited": {
+            "seat_2": {"reason": "turn_timeout", "detail": "held its turn 300 s without acting"}
+        },
+        "stalled": True,
+    }
+    result = await JobRunner(spec, provider=provider, store=JobStore(tmp_path / "j")).run()
+
+    (trial,) = result.trials
+    assert trial.status == "failed"
+    assert trial.error_code is ErrorCode.HARNESS_FAILED
+    assert "Seat seat_2 (bob) failed: Forfeited: it held its turn 300 s" in (
+        trial.error_message or ""
+    )
+    assert trial.stop_reason == "seat_forfeited"
+    by_seat = {item.seat: item for item in trial.seats}
+    assert by_seat["seat_2"].score is None
+    assert by_seat["seat_1"].error_message is None
 
 
 async def test_a_verifier_scoring_a_seat_the_task_lacks_fails(tmp_path: Path) -> None:

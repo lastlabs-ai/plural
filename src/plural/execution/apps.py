@@ -449,6 +449,10 @@ class HostReport:
     """The run checkpoints ``checkpoint_every`` marked: each one's step, turn, and time."""
     personas: list[dict[str, Any]] = field(default_factory=list)
     """Every persona call the Apps made, with its answer and cost."""
+    forfeited: dict[str, Any] = field(default_factory=dict)
+    """Each seat taken out of play: its ``reason`` and ``detail``."""
+    stalled: bool = False
+    """Whether every seat whose turn it was had forfeited, ending the episode."""
 
     @classmethod
     def parse(cls, value: Any) -> HostReport:
@@ -482,6 +486,8 @@ class HostReport:
             clock=mapping("clock"),
             run_checkpoints=rows("run_checkpoints"),
             personas=rows("personas"),
+            forfeited=mapping("forfeited"),
+            stalled=value.get("stalled") is True,
         )
 
 

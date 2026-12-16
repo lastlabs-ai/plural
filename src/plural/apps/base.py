@@ -42,6 +42,7 @@ RESERVED_ACTION_NAMES = frozenset(
         "terminated",
         "truncated",
         "turn",
+        "forfeit",
         "observe",
         "step_info",
         "sim_time",
@@ -312,6 +313,17 @@ class App(Generic[StateT]):
 
         Returns:
             The seats that may act, or ``None`` for any.
+        """
+        return None
+
+    def forfeit(self, seat: str) -> None:
+        """Take ``seat`` out of play: its Agent stopped, or held its turn too long.
+
+        Plural calls this once per seat, then refuses that seat's actions and
+        leaves it out of :meth:`turn`. Override it to move the turn on, fold
+        its hand, or close its firm, so the other seats keep playing. The
+        default does nothing, and an episode whose every turn waits on a
+        forfeited seat ends as ``seat_forfeited``.
         """
         return None
 

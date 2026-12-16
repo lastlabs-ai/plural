@@ -181,3 +181,24 @@ def test_wait_for_turn_gives_up_after_its_timeout(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(TimeoutError, match="Seat seat_1 waited 0.1 s .* waiting for seat_2"):
         environment.wait_for_turn(poll_seconds=0.01, timeout_seconds=0.1)
     assert time.monotonic() - started < 2
+
+
+def test_a_harness_gives_up_on_a_host_that_never_answers(tmp_path: Path) -> None:
+    # A host stuck behind another seat's lock must not hold this Harness forever.
+    hung = [sys.executable, "-c", "import time; time.sleep(30)"]
+    environment = HarnessEnvironment(
+        {
+            "workspace": str(tmp_path),
+            "action_command": hung,
+            "turn_command": hung,
+            "reset_command": hung,
+        }
+    )
+    environment.action_timeout_seconds = 0.3
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="didn't answer the action within 0.3 s"):
+        environment.reset()
+    with pytest.raises(TimeoutError, match="whose turn it is"):
+        environment.turn()
+    assert time.monotonic() - started < 10
+    assert HarnessEnvironment({}).action_timeout_seconds == 600

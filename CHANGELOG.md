@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A party's `turn_seconds` is how long a seat may hold its turn without acting. Past it, the seat forfeits.
+- A seat also forfeits as soon as its Harness stops. A forfeited seat's actions are refused, `turn()` never names it, and each App's new `forfeit(seat)` hook runs once, so the game can go on without it. When every seat whose turn it is has forfeited, the episode ends with the new stop reason `seat_forfeited`. A seat that sat on its turn fails the Trial as its Agent's failure, like a seat whose Harness crashed.
+- Every call a Harness makes to the App host, such as `environment.step()`, gives up after `environment.action_timeout_seconds` (10 minutes by default) and raises `TimeoutError`.
+
 ## [0.43.0] - 2026-12-15
 
 ### Added

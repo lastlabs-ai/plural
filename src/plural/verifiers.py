@@ -164,6 +164,8 @@ StopReason = Literal[
     # runner asked the Harness to stop.
     "harness_reload",
     "segment_ended",
+    # Every seat whose turn it was had forfeited, so the party could not go on.
+    "seat_forfeited",
     # The Agent's model budget, or its live run's, was spent: an infrastructure
     # stop, never the Agent's failure.
     "budget_exhausted",

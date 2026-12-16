@@ -523,6 +523,11 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
         hindsight=not awaiting,
     )
     artifacts = attempt.artifacts
+    for player in players:
+        why = host_report.forfeited.get(str(player.seat)) if player.seat else None
+        # A seat that held its turn too long stopped playing: its Agent's failure.
+        if isinstance(why, dict) and why.get("reason") == "turn_timeout" and not player.error:
+            player.error = f"Forfeited: it {why.get('detail') or 'held its turn too long'}"
     if self.seat_names:
         attempt.seats_out = self._seat_results(
             players,
@@ -578,6 +583,8 @@ async def _scored(self: TrialRunner, attempt: _Attempt) -> TrialResult:
     totals["turns"] = self._carried_turns(totals["turns"])
     if host_report.clock.get("horizon_reached"):
         totals["stop_reason"] = "horizon_reached"
+    elif host_report.stalled:
+        totals["stop_reason"] = "seat_forfeited"
     attempt.cost_usd = self._carried_cost(attempt.cost_usd)
     receipt = self._receipt(
         execution_id=execution_id,

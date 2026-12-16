@@ -909,6 +909,21 @@ class Party(FrozenModel):
         "Environment's, for a team that works on the same files, or to try a party on "
         "the local Runtime. A shared seat could also act for another seat.",
     )
+    turn_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description="Seconds a seat may hold its turn without acting before it forfeits. "
+        "A forfeited seat leaves the turn order, its Apps' ``forfeit`` hook runs, and the "
+        "Trial reports it. Unset, the default, waits until the episode's ``max_seconds``.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_turn_limit(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        # A party without a turn limit serializes, and hashes, as it did before it.
+        if isinstance(data, dict) and self.turn_seconds is None:
+            data.pop("turn_seconds", None)
+        return data
 
     @model_validator(mode="before")
     @classmethod

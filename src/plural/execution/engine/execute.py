@@ -473,6 +473,40 @@ async def _measure_segment(self: TrialRunner, attempt: _Attempt) -> None:
     live.ended = True
 
 
+async def _seated(
+    self: TrialRunner,
+    attempt: _Attempt,
+    provider: SandboxProvider,
+    handle: SandboxHandle,
+    task: TaskDefinition,
+    player: _Player,
+    secrets: dict[str, str],
+) -> HarnessExecution:
+    """Run one player; when a seat's Harness stops, take the seat out of play at once.
+
+    Otherwise the other seats would wait on its turn until ``max_seconds``.
+
+    Returns:
+        The player's execution.
+    """
+    try:
+        execution = await self._run_player(provider, handle, task, player, secrets)
+    except Exception:
+        await _forfeit(attempt, player, "harness_failed", "stopped with an error")
+        raise
+    await _forfeit(attempt, player, "harness_stopped", "stopped playing")
+    return execution
+
+
+async def _forfeit(attempt: _Attempt, player: _Player, reason: str, detail: str) -> None:
+    if player.seat is None or attempt.host is None:
+        return
+    with contextlib.suppress(Exception):
+        await attempt.host.request(
+            "forfeit", timeout=30, seat=str(player.seat), reason=reason, detail=detail
+        )
+
+
 async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) -> None:
     task, players, provider, secrets = (
         attempt.task,
@@ -494,7 +528,7 @@ async def _execute(self: TrialRunner, attempt: _Attempt, handle: SandboxHandle) 
             harness = asyncio.ensure_future(
                 asyncio.gather(
                     *(
-                        self._run_player(provider, handle, task, player, secrets)
+                        _seated(self, attempt, provider, handle, task, player, secrets)
                         for player in players
                     ),
                     return_exceptions=True,

@@ -845,6 +845,20 @@
             ],
             "title": "Isolation",
             "type": "string"
+          },
+          "turn_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seconds a seat may hold its turn without acting before it forfeits. A forfeited seat leaves the turn order, its Apps' ``forfeit`` hook runs, and the Trial reports it. Unset, the default, waits until the episode's ``max_seconds``.",
+            "title": "Turn Seconds"
           }
         },
         "title": "Party",
