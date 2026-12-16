@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-15
+
 ### Added
 
 - The seed loop of `harness: self` offers `web_fetch`, which reads a web page or API as text, with HTML turned into its readable text. `harness_config: {tools: minimal}` leaves it out, for an Agent that should build the tools it needs. The seed loop is version 1.1.0.
@@ -1344,7 +1346,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/lastlabs-ai/plural/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/lastlabs-ai/plural/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/lastlabs-ai/plural/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/lastlabs-ai/plural/compare/v0.39.0...v0.40.0
