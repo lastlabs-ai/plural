@@ -110,21 +110,34 @@ class Patient(HeadsUp):
             self.state.to_act += 1
 
 
-def _timed(app: App[Any], seconds: float = 0.2) -> AppHost:
+class Clock:
+    """A clock that moves only when a test says, so turn limits never race CI's load."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _timed(app: App[Any], seconds: float = 0.2, clock: Clock | None = None) -> AppHost:
     environment = Environment(
         apps=[app],
         runtime=Runtime.local(),
         party={"min": 2, "max": 2, "isolation": "shared", "turn_seconds": seconds},
     )
     host = AppHost(environment, seats=SEATS)
+    if clock is not None:
+        host._turn_clock = clock
     host.start(initial_state=HANDS)
     return host
 
 
 def test_a_seat_that_holds_its_turn_too_long_forfeits_and_the_game_goes_on() -> None:
-    host = _timed(Patient())
+    clock = Clock()
+    host = _timed(Patient(), clock=clock)
     assert host.turn() == ("seat_1",)
-    time.sleep(0.3)
+    clock.now += 0.3
     # seat_1 sat on its turn: it forfeits, and the App moves the turn on.
     assert host.turn() == ("seat_2",)
     assert host.forfeited["seat_1"]["reason"] == "turn_timeout"
@@ -137,10 +150,11 @@ def test_a_seat_that_holds_its_turn_too_long_forfeits_and_the_game_goes_on() -> 
 
 
 def test_acting_on_its_turn_keeps_a_seat_in_play() -> None:
-    host = _timed(Patient(), seconds=0.5)
+    clock = Clock()
+    host = _timed(Patient(), seconds=0.5, clock=clock)
     for seat in ("seat_1", "seat_2", "seat_1"):
         assert host.turn() == (seat,)
-        time.sleep(0.3)
+        clock.now += 0.4
         host.step("bet", {"chips": 1}, seat=seat)
     assert host.forfeited == {}
 
