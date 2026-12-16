@@ -304,6 +304,8 @@ class AppHost:
         self.stalled = False
         """Whether every seat whose turn it was had forfeited, so the party couldn't go on."""
         self._turn_since: dict[str, float] = {}
+        self._turn_clock = time.monotonic
+        """What turn limits are timed by; tests swap in their own."""
         self._wall_stop = threading.Event()
         self._wall_thread: threading.Thread | None = None
         self.live = False
@@ -1664,7 +1666,7 @@ class AppHost:
             self._turn_since.clear()
             return None
         if self.turn_seconds is not None and self.seats:
-            now = time.monotonic()
+            now = self._turn_clock()
             for seat in list(self._turn_since):
                 if seat not in allowed:
                     del self._turn_since[seat]

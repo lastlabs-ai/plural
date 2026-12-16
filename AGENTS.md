@@ -46,6 +46,13 @@ every test; only the shards' balance suffers. A PR that changes only `docs/**`, 
 the docs job then runs the test files that read `docs/`, listed in `ci.yml`. A new test
 that reads `docs/` belongs in that list.
 
+PR and `main` CI must be deterministic: a test there passes or fails the same way on
+every run, however loaded the runner. A test whose outcome depends on real elapsed
+time, such as a sped-up live run, real sleeps raced against a deadline, or several
+processes racing, is marked `@pytest.mark.slow` and runs nightly. Better, give the
+code a clock the test controls (as `AppHost._turn_clock` does for turn limits) and keep
+the test fast.
+
 ## Vocabulary
 
 The core vocabulary (Task, Verifier, score, reward, App, Environment, Harness, Agent,

@@ -3,7 +3,10 @@
 The short one plays the shared arena for four simulated days with a scripted model and
 restarts the runner halfway. It runs too fast for measurements to keep to the minute,
 so it leaves that check out. The long one, at a minute a second with short sessions,
-plays both arenas and checks everything the script checks; it is ``slow``.
+plays both arenas and checks everything the script checks.
+
+Both run real processes against a sped-up wall clock, so the order of events depends
+on how busy the machine is. They are ``slow`` and run nightly, never on a PR.
 """
 
 from __future__ import annotations
@@ -43,6 +46,8 @@ def _rehearse(arena: str, out: Path, *, speed: float, hours: str = "09:30-16:00"
     return report
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(1800)
 def test_a_short_rehearsal_shows_what_a_live_run_must(tmp_path: Path) -> None:
     report = _rehearse("arena-shared-sim", tmp_path, speed=1500.0)
     improvement = report["self_improvement"]
