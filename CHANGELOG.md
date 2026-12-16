@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `plural validate` no longer fails on a project with live Tasks. A Task that only a live Benchmark can run is listed as not checked, instead of failing the probes. Such a Task either leaves out `max_seconds` or uses an App whose State is kept outside the sandbox.
+
 ## [0.44.0] - 2026-12-16
 
 ### Added

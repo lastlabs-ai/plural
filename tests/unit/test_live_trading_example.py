@@ -921,6 +921,21 @@ def test_the_project_validates_and_the_arenas_are_live(workspace: Workspace) -> 
     assert environment.apps[0].allocation_usd == 10_000
 
 
+def test_validate_leaves_the_live_only_tasks_to_their_live_runs(workspace: Workspace) -> None:
+    from plural.project.checks import plan_checks
+
+    plan = plan_checks(workspace)
+    live = {"make-money", "make-money-shared", "bollinger-rsi-shared"}
+    assert {name: plan.skipped[name] for name in live} == dict.fromkeys(
+        live, "only live Benchmarks can run them"
+    )
+    assert set(plan.tasks) == {
+        "make-money-sim",
+        "make-money-shared-sim",
+        "bollinger-rsi-shared-sim",
+    }
+
+
 def test_the_live_tasks_run_on_the_open_web_with_alpaca_denied(workspace: Workspace) -> None:
     environment = workspace.load(ResourceRef("environment", "alpaca-live")).value
     runtime = environment.runtime

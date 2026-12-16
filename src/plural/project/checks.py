@@ -27,6 +27,7 @@ from typing import Any, Literal
 from plural.blobs import read_blob
 from plural.calibration import Calibration
 from plural.common import FrozenModel, content_hash
+from plural.environments.definition import EnvironmentDefinition
 from plural.files import refusal as file_refusal
 from plural.harness.probes import PROBE_KINDS, SCAN_KEY, ProbeKind, probe_package
 from plural.integrity.checks import ProbeResult, TaskCheck, judge_probe
@@ -181,8 +182,13 @@ def plan_checks(
     )
     for name in names:
         task = workspace.load(ResourceRef(TASK.name, name)).value
-        if task._environment_definition().party is not None:
+        environment = task._environment_definition()
+        if environment.party is not None:
             plan.skipped[name] = "played by a party of Agents, which probes can't fill yet"
+            continue
+        live_only = _live_only(name, environment)
+        if live_only is not None:
+            plan.skipped[name] = live_only
             continue
         plan.graders[name] = (
             graders if benchmark is not None else benchmark_graders(workspace, name)
@@ -195,6 +201,21 @@ def plan_checks(
         if reference is not None:
             plan.references[name] = reference
     return plan
+
+
+def _live_only(name: str, environment: EnvironmentDefinition) -> str | None:
+    """Why only a live Benchmark can run this Task, so no probe can, if so.
+
+    Returns:
+        The reason, or None when a probe can run the Task.
+    """
+    from plural.tasks import live_app_problems
+
+    if environment.limits.max_seconds is None or (
+        live_app_problems(name, environment) and not live_app_problems(name, environment, live=True)
+    ):
+        return "only live Benchmarks can run them"
+    return None
 
 
 def task_reference(workspace: Workspace, task: str) -> str | None:
