@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-16
+
 ### Added
 
 - A party's `turn_seconds` is how long a seat may hold its turn without acting. Past it, the seat forfeits.
 - A seat also forfeits as soon as its Harness stops. A forfeited seat's actions are refused, `turn()` never names it, and each App's new `forfeit(seat)` hook runs once, so the game can go on without it. When every seat whose turn it is has forfeited, the episode ends with the new stop reason `seat_forfeited`. A seat that sat on its turn fails the Trial as its Agent's failure, like a seat whose Harness crashed.
 - Every call a Harness makes to the App host, such as `environment.step()`, gives up after `environment.action_timeout_seconds` (10 minutes by default) and raises `TimeoutError`.
+
+### Changed
+
+- The short live-trading rehearsal runs nightly with the long one, because its result depends on how busy the machine is. PR and `main` CI run only tests that pass or fail the same way every time.
 
 ## [0.43.0] - 2026-12-15
 
@@ -1352,7 +1358,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/lastlabs-ai/plural/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/lastlabs-ai/plural/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/lastlabs-ai/plural/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/lastlabs-ai/plural/compare/v0.40.0...v0.41.0
