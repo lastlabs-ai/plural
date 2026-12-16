@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.1] - 2026-12-16
+
 ### Fixed
 
 - `plural validate` no longer fails on a project with live Tasks. A Task that only a live Benchmark can run is listed as not checked, instead of failing the probes. Such a Task either leaves out `max_seconds` or uses an App whose State is kept outside the sandbox.
@@ -1362,7 +1364,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.1...HEAD
+[0.44.1]: https://github.com/lastlabs-ai/plural/compare/v0.44.0...v0.44.1
 [0.44.0]: https://github.com/lastlabs-ai/plural/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/lastlabs-ai/plural/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/lastlabs-ai/plural/compare/v0.41.0...v0.42.0
