@@ -196,10 +196,57 @@ jobs:
       - name: The image runs the release
         run: python3 scripts/check_rescore_image.py dist/*.whl --image plural-sandbox:check
 
+  # The hosted platform (pluralintel) built against this commit of Plural. Its server
+  # rebuilds and hashes what the CLI pushes, so a change on one side can break the
+  # other: 0.44.1 dropped a meaningful null, and 0.44.3 made `init --push` prompt in
+  # scripts. A PR runs the tests that drive this Plural against the server; main runs
+  # the whole backend suite. Needs PLURALINTEL_READ_TOKEN (contents: read on
+  # lastlabs-ai/pluralintel); without it, as on a fork, the job says so and passes.
+  pluralintel:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: ${{ secrets.PLURALINTEL_READ_TOKEN }}
+    steps:
+      - name: Skip without the pluralintel token
+        if: env.TOKEN == ''
+        run: echo "::notice::PLURALINTEL_READ_TOKEN is not set, so the platform tests didn't run."
+      - uses: actions/checkout@v4
+        if: env.TOKEN != ''
+        with:
+          path: plural
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        if: env.TOKEN != ''
+        with:
+          repository: lastlabs-ai/pluralintel
+          ref: main
+          path: pluralintel
+          token: ${{ env.TOKEN }}
+      - uses: astral-sh/setup-uv@v5
+        if: env.TOKEN != ''
+      - name: Install the platform against this Plural
+        if: env.TOKEN != ''
+        working-directory: pluralintel/backend
+        run: uv sync --frozen
+      - name: The tests that drive this Plural against the server
+        if: env.TOKEN != '' && github.event_name == 'pull_request'
+        working-directory: pluralintel/backend
+        run: >-
+          uv run pytest -n auto
+          tests/test_push_contract.py tests/test_push.py tests/test_plural_cli.py
+          tests/test_plural_report.py tests/test_live_runs.py tests/test_live_page.py
+          tests/test_live_agent.py
+      - name: The whole platform backend
+        if: env.TOKEN != '' && github.event_name != 'pull_request'
+        working-directory: pluralintel/backend
+        run: uv run pytest -n auto
+
   # One stable check name for branch protection, whatever the matrix holds.
   required:
     if: always()
-    needs: [changes, lint, test, examples, docs, docs-examples, rescore-image]
+    needs: [changes, lint, test, examples, docs, docs-examples, rescore-image, pluralintel]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped
