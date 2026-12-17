@@ -561,6 +561,7 @@ def _commit(
             if dependency in resolved
             else f"{PUSH_REFERENCE_PREFIX}{dependency}"
             for dependency in resources[item].dependencies
+            if not _loop_only(workspace, dependency)
         ]
         body = _api(client, item).batch_item(
             prepared[item].value,
@@ -840,6 +841,19 @@ class ProjectPushPlan:
         return [step for step in self.steps if step.action != "unchanged"]
 
 
+def _loop_only(workspace: Workspace, ref: ResourceRef) -> bool:
+    """Whether ``ref`` is a Harness that only names a built-in loop (``loop:``).
+
+    Returns:
+        True for such a Harness, which is never pushed.
+    """
+    if ref.kind != HARNESS.name:
+        return False
+    from plural.harness.builtins import LoopHarness
+
+    return isinstance(workspace.load(ref).value, LoopHarness)
+
+
 def local_refs(project: Project) -> list[ResourceRef]:
     """Every resource directory in the project, in kind order.
 
@@ -886,7 +900,9 @@ def plan_project_push(
         raise ProjectError(
             "This project has no resources to push yet. Create one with `plural env init <name>`."
         )
-    order = workspace.dependency_order(roots)
+    # A Harness that only names a built-in loop has no code, so it is never pushed:
+    # each Agent that names it carries its loop and options.
+    order = [item for item in workspace.dependency_order(roots) if not _loop_only(workspace, item)]
     hosted: dict[ResourceRef, tuple[dict[str, Any] | None, list[HostedRevision]]] = (
         dict(zip(order, _parallel(lambda item: _hosted_state(client, item), order), strict=True))
         if client is not None
@@ -1131,7 +1147,7 @@ def resolve_pinned(
         job = job_id or "JOB"
         raise ProjectError(
             "The hosted project must hold the exact revisions a Job ran. Push them with "
-            "`plural project push`; if the files changed since the run, "
+            "`plural push`; if the files changed since the run, "
             f"`plural job record {job} --push-pinned` pushes the copies the Job ran, "
             "without touching your files.",
             problems,
@@ -1371,17 +1387,52 @@ def _hash_mismatch(
         f"{server_hash}, but this Plural {client_plural} computed {local_hash}"
     )
     text += f"; these fields differ: {', '.join(fields)}." if fields else "."
+    return f"{text} {_version_advice(server_plural, client_plural)}"
+
+
+_RELEASE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(.*)$")
+
+
+def _version_advice(server_plural: str | None, client_plural: str) -> str:
+    """Which side to upgrade when the two Plurals hash a resource differently.
+
+    Returns:
+        One or two sentences, with a command that works when one applies.
+    """
     if not server_plural:
         return (
-            f"{text} This server does not report its Plural version, so it is older than "
-            f"this one; upgrade the server's Plural to {client_plural}."
+            "This server does not report its Plural version, so it is older than this one; "
+            f"ask its admin to upgrade it to {client_plural}."
         )
-    if server_plural != client_plural:
+    if server_plural.strip().removeprefix("v") == client_plural.strip().removeprefix("v"):
+        return "Both run the same Plural, so this is a Plural bug; report it with this message."
+    server = _RELEASE.match(server_plural.strip())
+    client = _RELEASE.match(client_plural.strip())
+    if server is None or client is None:
         return (
-            f"{text} Run the server's version here with `uv add plural=={server_plural}`, "
-            f"or upgrade the server's Plural to {client_plural}."
+            f"The two Plurals differ ({server_plural} on the server, {client_plural} here); "
+            "run the same release on both."
         )
-    return f"{text} Both run the same Plural, so this is a Plural bug; report it with this message."
+    server_release = tuple(int(part) for part in server.groups()[:3])
+    client_release = tuple(int(part) for part in client.groups()[:3])
+    label = ".".join(str(part) for part in server_release)
+    if server.group(4):
+        return (
+            f"The server runs an unreleased build of Plural ({server_plural}). Push from the "
+            f"same build, or run a released Plural on the server, such as {label}."
+        )
+    if server_release > client_release:
+        return (
+            f"This Plural ({client_plural}) is older than the server's ({label}), and the "
+            f"server's has the fix. Upgrade it here: `uv add plural=={label}`."
+        )
+    if server_release < client_release:
+        return (
+            f"The server's Plural ({label}) is older than this one ({client_plural}). Ask its "
+            f"admin to upgrade it to {client_plural}, or match it here: "
+            f"`uv add plural=={label}`."
+        )
+    return "Both run the same Plural, so this is a Plural bug; report it with this message."
 
 
 def _saved(

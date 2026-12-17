@@ -194,13 +194,20 @@ def test_project_init_push_registers_an_existing_project_without_overwriting(
 
     code, output = cli("init", "support-desk", "--push")
     assert code == 1
-    assert "leaving its files as they are" in output
+    assert "its files stay as they are" in output
     assert "--connect" in output
     assert list(fake.projects) == [existing["id"]]
     assert project.read_binding() is None
 
-    code, output = cli("init", "support-desk", "--push", "--connect")
+    pushed: list[tuple[str, bool]] = []
+    monkeypatch.setattr(
+        "plural.cli.project_commands._push_all",
+        lambda space, binding, **options: pushed.append((binding.project_id, options["yes"])),
+    )
+    code, output = cli("init", "support-desk", "--push", "--connect", "--yes")
     assert code == 0, output
+    # Registering an existing project pushes every resource in it, as `plural push` does.
+    assert pushed == [(existing["id"], True)]
     assert list(fake.projects) == [existing["id"]]
     assert (project.root / "README.md").read_text() == readme
     binding = project.read_binding()

@@ -952,8 +952,8 @@ plural run --benchmark support-triage --agent scripted
 `plural auth login` signs you in with your browser. It stores an API key for 30 days,
 outside the project.
 
-`init --push` registers the existing project without changing any local file. It
-stores the connection in `.plural/project.json`. If your own hosted project already
+`init --push` registers the existing project and pushes every resource in it, without
+changing any local file. It stores the connection in `.plural/project.json`. If your own hosted project already
 has the name, add `--connect`.
 
 In a connected project that you're signed in to, `plural run` records the Job as each
@@ -962,8 +962,10 @@ Trial runs. The Job still runs on your machine. `--no-record` keeps a run local.
 [Long runs](https://pluralintel.com/docs/running/jobs#long-runs-detach-interrupt-and-resume). Nothing becomes
 public until you list it on the Hub.
 
-To push without running, use `plural benchmark push support-triage --with-deps`. The
-`--with-deps` option also pushes the Benchmark's Tasks, Verifier, and Environment.
+To push again after a change, run `plural push`: it pushes whatever changed, and
+reuses the revision of anything that didn't. To push one Benchmark, use
+`plural benchmark push support-triage --with-deps`, which also pushes its Tasks,
+Verifier, and Environment.
 
 **How pushing behaves**
 - A push validates first, and uploads nothing unless the whole push can succeed.
@@ -7492,8 +7494,8 @@ never makes anything public ([Publish to the Hub](https://pluralintel.com/docs/p
 
 ## Bind a checkout to a hosted project
 
-`plural init NAME --push` registers the local project as it is, and overwrites no local
-file. If a hosted project with that name
+`plural init NAME --push` registers the local project and pushes every resource in it,
+as `plural push` does. It overwrites no local file. If a hosted project with that name
 exists, pass `--connect` to bind to it, or `--name` to create another.
 
 The binding is in `.plural/project.json`, which you don't commit. The project
@@ -7505,12 +7507,12 @@ your credential doesn't have.
 ## Push
 
 ```bash
-plural project push
+plural push
 plural benchmark push support-triage --with-deps
 plural agent push careful
 ```
 
-`plural project push` pushes every local resource, dependencies first. It prints the
+`plural push` pushes every local resource, dependencies first. It prints the
 plan and asks first, unless you pass `--yes`. Changed content becomes the next revision
 number, such as `#4`, which the hosted project gives. Unchanged content uses the
 revision that already holds it. Old revisions stay, and so do hosted resources not
@@ -7539,7 +7541,7 @@ plural benchmark release support-triage 1.2.0
 revision that version, forever. You must release a Benchmark before you publish it.
 
 A `version:` line in a manifest asks for that version on the next push. If another
-revision has it, the revision gets none, and the push names the command to label it. `plural project push --bump
+revision has it, the revision gets none, and the push names the command to label it. `plural push --bump
 patch` gives each such revision the next patch version instead.
 
 ## What a push uploads
@@ -7585,6 +7587,27 @@ Revisions created in the web app, or pushed before Plural 0.15, have no source p
 A pull writes a Task, Agent, or Benchmark from its stored definition. Its directory is
 the hosted slug, such as `tasks/ui-task/`, and `title:` keeps the display name. An Environment, Verifier, or Harness has code, so you can't pull it without a
 package. Push it again from its source. Read [Migrate to 0.15](https://pluralintel.com/docs/migration/projects).
+
+## Upgrade Plural
+
+Your project and the hosted platform each run a Plural release. They don't need to
+match: the platform accepts pushes from older releases. Upgrade when you want a new
+feature, or when a release fixes a bug you hit.
+
+`plural init` asks for this release's patch series in `pyproject.toml`, such as
+`plural[mcp]>=0.44.3,<0.45`. Take every bug fix in it with:
+
+```bash
+uv lock --upgrade-package plural
+```
+
+Before 1.0, a new minor release such as 0.45 may change behavior. Move to one on
+purpose: edit the requirement, run `uv lock`, and run your Benchmarks again. To record
+exactly which release produced a result you publish, pin one instead:
+`plural==0.44.3`.
+
+If a push fails because the two releases hash a resource differently, the message names
+the side to upgrade and gives the command.
 
 ## Record a finished Job
 
@@ -7964,6 +7987,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ init       Create a project in ./<name>, or register the project you are in.                     │
 │ run        Run one Task or Benchmark with a model or a saved Agent. Every run is a new Job.      │
 │ validate   Check every Environment, Verifier, Harness, Task, Agent and Benchmark in the project. │
+│ push       Push every local resource to the bound hosted project.                                │
 │ job        List, inspect, rerun, and export Jobs.                                                │
 │ trial      Inspect, rerun, checkpoint, fork, review, and export Trials.                          │
 │ agent      Create, validate, push, pull, and inspect Agents.                                     │
@@ -9177,19 +9201,22 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Create a project in ./<name>, or register the project you are in.
 
- Without --push this works offline. With --push, an existing local project
- is registered as it is; no local file is overwritten. A hosted project
- that already has this name is left alone unless --connect is set.
+ Without --push this works offline. With --push, the project is registered
+ and every resource in it is pushed, dependencies first, as `plural push`
+ does; no local file is overwritten. A hosted project that already has this
+ name is left alone unless --connect is set.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    name      <str>  Project name: lowercase letters, digits, and hyphens. [required]           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --push                  Create a hosted project with this name and select it as your scope.      │
-│ --connect               Bind to the hosted project that already has this name. Requires --push.  │
-│ --name           <str>  Hosted project name, when it should differ from the local project.       │
-│                         Requires --push.                                                         │
-│ --help                  Show this message and exit.                                              │
+│ --push                    Create a hosted project with this name and select it as your scope.    │
+│ --connect                 Bind to the hosted project that already has this name. Requires        │
+│                           --push.                                                                │
+│ --name             <str>  Hosted project name, when it should differ from the local project.     │
+│                           Requires --push.                                                       │
+│ --yes      -y             With --push, push the resources without asking.                        │
+│ --help                    Show this message and exit.                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -9554,6 +9581,31 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --hosted          Only look at the hosted project.                                               │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural push`
+
+```text
+
+ Usage: plural push [OPTIONS]
+
+ Push every local resource to the bound hosted project.
+
+ Each changed resource becomes a new numbered revision, dependencies first.
+ Existing revisions are never overwritten or deleted, and versions never
+ block a push. Label a revision with `plural <kind> release NAME VERSION`.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --yes      -y             Push without asking.                                                   │
+│ --bump             <str>  patch: when a manifest's version already names a revision, label the   │
+│                           new revision with the next free patch version instead of none.         │
+│ --force                   Add revisions even if the hosted copy changed since this checkout last │
+│                           synced.                                                                │
+│ --connect                 Bind to the hosted project that already has this name.                 │
+│ --name             <str>  Hosted project name, when this checkout is not bound yet.              │
+│ --json                    Print machine-readable JSON.                                           │
+│ --help                    Show this message and exit.                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

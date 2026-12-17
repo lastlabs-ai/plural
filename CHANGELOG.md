@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `plural push` pushes every resource in the project, dependencies first, as the hidden `plural project push` did; it now shows in `plural --help`. `plural init NAME --push` pushes them too, so a project that already has its files is hosted in full in one step. Add `--yes` to skip the question.
+- `plural init` in a folder that already holds the project says it found it, and suggests `plural env init` only for a new project.
+- A new project asks for its release's patch series, such as `plural[mcp]>=0.44.3,<0.45`, so `uv lock --upgrade-package plural` takes bug fixes but no new minor release. It asked for `>=0.21` before. "Upgrade Plural" in the hosted sync guide explains the choice and when to pin one release instead.
+- When a push fails because the two Plurals hash a resource differently, the message says which side to upgrade, with a command that works. It used to offer `uv add plural==v0.44.2`, which isn't a valid requirement, and to suggest downgrading the server.
+
+### Fixed
+
+- Pushing a project with a Harness that only names a built-in loop (`loop: native`) no longer fails. Such a Harness has no code to push: each Agent that names it carries the loop and its options.
+
+### Tests
+
+- Every resource of every example project is checked to push without losing a value. Anything the push body leaves out must equal its field's default, including with every field that may be null set to null where its default isn't. These checks catch the bug fixed in 0.44.2, and the loop Harness one above.
+
 ## [0.44.2] - 2026-12-16
 
 ### Fixed

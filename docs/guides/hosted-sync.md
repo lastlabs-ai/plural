@@ -27,8 +27,8 @@ never makes anything public ([Publish to the Hub](../platform/publish.md)).
 
 ## Bind a checkout to a hosted project
 
-`plural init NAME --push` registers the local project as it is, and overwrites no local
-file. If a hosted project with that name
+`plural init NAME --push` registers the local project and pushes every resource in it,
+as `plural push` does. It overwrites no local file. If a hosted project with that name
 exists, pass `--connect` to bind to it, or `--name` to create another.
 
 The binding is in `.plural/project.json`, which you don't commit. The project
@@ -40,12 +40,12 @@ your credential doesn't have.
 ## Push
 
 ```bash
-plural project push
+plural push
 plural benchmark push support-triage --with-deps
 plural agent push careful
 ```
 
-`plural project push` pushes every local resource, dependencies first. It prints the
+`plural push` pushes every local resource, dependencies first. It prints the
 plan and asks first, unless you pass `--yes`. Changed content becomes the next revision
 number, such as `#4`, which the hosted project gives. Unchanged content uses the
 revision that already holds it. Old revisions stay, and so do hosted resources not
@@ -74,7 +74,7 @@ plural benchmark release support-triage 1.2.0
 revision that version, forever. You must release a Benchmark before you publish it.
 
 A `version:` line in a manifest asks for that version on the next push. If another
-revision has it, the revision gets none, and the push names the command to label it. `plural project push --bump
+revision has it, the revision gets none, and the push names the command to label it. `plural push --bump
 patch` gives each such revision the next patch version instead.
 
 ## What a push uploads
@@ -121,6 +121,27 @@ A pull writes a Task, Agent, or Benchmark from its stored definition. Its direct
 the hosted slug, such as `tasks/ui-task/`, and `title:` keeps the display name. An Environment, Verifier, or Harness has code, so you can't pull it without a
 package. Push it again from its source. Read [Migrate to 0.15](../migration/projects.md).
 :::
+
+## Upgrade Plural
+
+Your project and the hosted platform each run a Plural release. They don't need to
+match: the platform accepts pushes from older releases. Upgrade when you want a new
+feature, or when a release fixes a bug you hit.
+
+`plural init` asks for this release's patch series in `pyproject.toml`, such as
+`plural[mcp]>=0.44.3,<0.45`. Take every bug fix in it with:
+
+```bash
+uv lock --upgrade-package plural
+```
+
+Before 1.0, a new minor release such as 0.45 may change behavior. Move to one on
+purpose: edit the requirement, run `uv lock`, and run your Benchmarks again. To record
+exactly which release produced a result you publish, pin one instead:
+`plural==0.44.3`.
+
+If a push fails because the two releases hash a resource differently, the message names
+the side to upgrade and gives the command.
 
 ## Record a finished Job
 

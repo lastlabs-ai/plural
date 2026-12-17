@@ -212,6 +212,27 @@ def test_a_hash_mismatch_on_the_same_plural_does_not_suggest_upgrading() -> None
     assert "uv add" not in text
 
 
+@pytest.mark.parametrize(
+    ("server", "client", "says", "never"),
+    [
+        # Tonight's case: the client had the bug, and the server's release had the fix.
+        ("v0.44.2", "0.44.1", "Upgrade it here: `uv add plural==0.44.2`", "upgrade it to"),
+        ("0.43.0", "0.44.1", "Ask its admin to upgrade it to 0.44.1", "Upgrade it here"),
+        ("v0.44.0-2-gd98d6414-dirty", "0.44.1", "unreleased build", "uv add"),
+        (None, "0.44.1", "does not report its Plural version", "uv add"),
+        ("0.44.1", "0.44.1", "Plural bug", "uv add"),
+    ],
+)
+def test_a_hash_mismatch_says_which_side_to_upgrade(
+    server: str | None, client: str, says: str, never: str
+) -> None:
+    from plural.project.sync import _version_advice
+
+    advice = _version_advice(server, client)
+    assert says in advice and never not in advice
+    assert "plural==v" not in advice
+
+
 def test_a_hash_mismatch_names_the_fields_that_differ() -> None:
     from plural.environments.definition import EnvironmentDefinition
     from plural.project.sync import _differing_fields
@@ -516,7 +537,7 @@ def test_tracked_model_run_records_an_agent_named_after_the_model(
 
 
 def test_project_push_uploads_every_resource_and_repeats_as_unchanged(hosted: Hosted) -> None:
-    code, output = hosted.cli("project", "push", "--yes", "--json")
+    code, output = hosted.cli("push", "--yes", "--json")
     assert code == 0, output
     steps = json.loads(output)["steps"]
     assert steps

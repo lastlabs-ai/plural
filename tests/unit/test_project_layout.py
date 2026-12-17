@@ -295,7 +295,8 @@ def test_project_init_leaves_an_existing_project_untouched(
     monkeypatch.chdir(project.root / "tasks")
     code, output = invoke("init", "support-desk")
     assert code == 0, output
-    assert "already exists" in output
+    assert "Found project support-desk" in output and "its files stay as they are" in output
+    assert "plural env init" not in output
     after = {p: p.read_bytes() for p in project.root.rglob("*") if p.is_file()}
     assert after == before
 
@@ -348,3 +349,18 @@ def test_plural_validate_checks_every_resource_in_the_project(
     # The Task that depends on it is listed with the reason, and the rest still pass.
     assert "✗ task/refund" in output and "depends on environment 'queue'" in output
     assert "resources with problems" in output
+
+
+def test_a_new_project_takes_this_releases_patch_fixes_and_no_minor_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import plural
+    from plural.project.templates import plural_requirement
+
+    for version, wanted in {
+        "0.44.3": "plural[mcp]>=0.44.3,<0.45",
+        "1.2.0": "plural[mcp]>=1.2.0,<1.3",
+        "0.44.4.dev3+g1234": "plural[mcp]>=0.44.3,<0.45",
+    }.items():
+        monkeypatch.setattr(plural, "__version__", version)
+        assert plural_requirement() == wanted
