@@ -374,9 +374,10 @@ credentials or private State.
 
 ## Run it
 
-A live run runs in the hosted project, which starts a sandbox shortly before each session
-opens and keeps it running until the session closes. Each roster Agent's Trial goes on
-from where it stopped, one segment a session.
+A live run runs in the hosted project. It starts a Daytona sandbox shortly before each
+session opens, and keeps it running until the session closes. Each roster Agent's Trial
+goes on from where it stopped, one segment a session. Give the Environments
+`runtime: daytona`: the Agents run in that session's sandbox.
 
 Save each credential's value in your account first, then bind it, by name, to each roster
 Agent when you start the run:

@@ -12,7 +12,10 @@ outcome: You can set up a Runtime, run an Environment on it, and, as an admin, c
 
 # Runtimes
 
-A **Runtime** is where an [Environment](environments.md) runs. A **project Runtime**
+A **Runtime** is where an [Environment](environments.md) runs: where its Agent runs,
+however the Job is started. `runtime: daytona` means a Daytona sandbox, whether you run
+the Job from your machine, [detach it](../running/jobs.md#long-runs-detach-interrupt-and-resume),
+or run a [live Benchmark](live-benchmarks.md). A **project Runtime**
 sets one up once, for many Environments to reuse:
 
 ```bash

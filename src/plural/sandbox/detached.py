@@ -1,7 +1,9 @@
-"""The local Runtime inside a detached run's sandbox, with the App host kept apart.
+"""The Runtime inside a detached or live run's sandbox, with the App host kept apart.
 
-A detached run (``plural run --detach``) plays every Trial on the local Runtime,
-inside one sandbox. There, unlike on a person's machine, Plural can make OS
+A detached run (``plural run --detach``) and a live run play every Trial inside
+one Daytona sandbox. An Environment there says ``runtime: daytona``, where its
+Agent runs, and the Trial runs in that sandbox rather than starting another; one
+that says ``local`` runs there too. There, unlike on a person's machine, Plural can make OS
 users: the App host runs as one and the Agent as another, as in any Daytona
 sandbox, so the Agent can't read the Apps, their secrets, or the Verifiers. The
 sandbox's network was enforced and its image chosen when it was created, so a
@@ -336,10 +338,13 @@ def sandbox_json(sandbox: DetachedSandbox) -> bytes:
 
 
 def install(sandbox: DetachedSandbox, environ: Mapping[str, str] | None = None) -> DetachedProvider:
-    """Run the local Runtime as this sandbox's, and keep the launcher's conformance report.
+    """Run Trials in this sandbox, and keep the launcher's conformance report.
+
+    An Environment naming the sandbox's own provider, such as ``daytona``, and
+    one naming ``local`` both run here: the sandbox is already that provider's.
 
     Returns:
-        The provider, registered as ``local``.
+        The provider, registered as ``local`` and as the sandbox's provider.
     """
     from plural.sandbox import default_registry
     from plural.sandbox.conformance import ConformanceReport, save_report
@@ -348,6 +353,7 @@ def install(sandbox: DetachedSandbox, environ: Mapping[str, str] | None = None) 
         save_report(ConformanceReport.model_validate(sandbox.conformance), environ)
     provider = DetachedProvider(sandbox)
     default_registry.register(provider, replace=True)
+    default_registry.register(provider, replace=True, name=sandbox.provider)
     return provider
 
 

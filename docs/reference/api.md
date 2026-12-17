@@ -3152,10 +3152,10 @@ plural.sandbox.ProviderRegistry() -> 'None'
 ### plural.sandbox.ProviderRegistry.register
 
 ```python
-register(self, provider: 'SandboxProvider', *, replace: 'bool' = False) -> 'None'
+register(self, provider: 'SandboxProvider', *, replace: 'bool' = False, name: 'str | None' = None) -> 'None'
 ```
 
-Register one concrete provider.
+Register one concrete provider, under its own name or ``name``.
 
 ### plural.sandbox.ProviderRegistry.get
 

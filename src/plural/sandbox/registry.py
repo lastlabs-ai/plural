@@ -25,11 +25,14 @@ class ProviderRegistry:
         }
         self._plugins_loaded = False
 
-    def register(self, provider: SandboxProvider, *, replace: bool = False) -> None:
-        """Register one concrete provider."""
-        if provider.name in self._providers and not replace:
-            raise ValueError(f"sandbox provider {provider.name!r} is already registered")
-        self._providers[provider.name] = provider
+    def register(
+        self, provider: SandboxProvider, *, replace: bool = False, name: str | None = None
+    ) -> None:
+        """Register one concrete provider, under its own name or ``name``."""
+        key = name or provider.name
+        if key in self._providers and not replace:
+            raise ValueError(f"sandbox provider {key!r} is already registered")
+        self._providers[key] = provider
 
     def _load_plugins(self) -> None:
         if self._plugins_loaded:

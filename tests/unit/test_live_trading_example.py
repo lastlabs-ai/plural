@@ -1185,3 +1185,45 @@ def test_an_offline_job_shares_one_simulated_account_across_trials(
     for trial in trials:
         assert trial["gates"] == {"traded": True}
         assert trial["metrics"]["portfolio_usd"] == 10_000.0
+
+
+@pytest.mark.parametrize("name", ["arena", "arena-shared"])
+def test_a_live_arena_starts_with_its_agents_on_daytona(workspace: Workspace, name: str) -> None:
+    from plural.project import detach
+    from plural.project.live import plan_live
+
+    plan = plan_live(workspace, name)
+    assert {task.environment.runtime.provider for task in plan.spec.tasks} == {"daytona"}
+    detach.refuse_runtimes(plan)
+
+
+async def test_the_live_environment_runs_in_the_sessions_sandbox(
+    workspace: Workspace, tmp_path: Path
+) -> None:
+    # A live session's sandbox runs the alpaca-live Environment, runtime daytona, itself:
+    # its open network and deny list pass the policy, with Alpaca's hosts denied.
+    from plural.execution.policy import ProjectPolicy, resolve_effective_policy
+    from plural.project import detach
+    from plural.project.live import plan_live
+    from plural.sandbox.detached import DetachedProvider, DetachedSandbox
+    from plural.sandbox.models import NetworkMode
+
+    plan = plan_live(workspace, "arena")
+    sandbox = DetachedSandbox(
+        provider="daytona",
+        provider_version="live",
+        network=NetworkMode.PUBLIC,
+        network_denylist=detach.sandbox_denylist(plan),
+    )
+    provider = DetachedProvider(sandbox, base_dir=tmp_path)
+    task = plan.spec.tasks[0]
+    policy = resolve_effective_policy(
+        environment=task.environment,
+        agent=plan.spec.agents[0].agent,
+        grant=None,
+        project=ProjectPolicy.permissive(),
+        provider=await provider.capabilities(),
+        requested_target=task.environment.runtime.requested_target,
+    )
+    assert policy.requirements.network is NetworkMode.OPEN
+    assert "paper-api.alpaca.markets" in policy.requirements.network_denylist

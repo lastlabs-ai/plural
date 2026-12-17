@@ -289,3 +289,17 @@ async def test_a_sandbox_that_cannot_keep_agents_apart_leaves_the_user_unchanged
     assert await made.isolate_agent(handle, "live-1", without_host) == without_host
     shared = AppIsolation(app_user=APP_USER, agent_user=AGENT_USER)
     assert (await made.isolate_agent(handle, "live-1", shared)).agent_user == AGENT_USER
+
+
+def test_an_environment_on_daytona_runs_in_the_sandbox_it_is_already_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plural.sandbox import default_registry
+    from plural.sandbox.detached import install
+
+    monkeypatch.setattr(default_registry, "_providers", dict(default_registry._providers))
+    provider = install(OPEN)
+    # Never a second sandbox: daytona and local both name the one Plural is running in.
+    assert default_registry.get("daytona") is provider
+    assert default_registry.get("local") is provider
+    assert provider.sandbox_provider == "daytona"
