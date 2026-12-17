@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.6] - 2026-12-17
+
+### Fixed
+
+- A live Benchmark whose roster has `harness: self` Agents starts. Starting it rebuilt each roster Agent to record the Job and left out `volume`, so the run failed with "harness: self keeps the Agent's own loop in its Volume. Add volume: true." even though every Agent had it.
+- A live run records its roster's saved Agents by their own names and revisions. It pushed copies under made-up names, such as `anthropic-claude-haiku-4-5-self`, and the platform then refused the credential bindings: "haiku, luna is not on this live run's roster".
+- Recording a `--model` run, or a Fork, keeps an Agent's `tool_overrides`, `volume` and context policy. An Agent with a context policy failed with "cannot be recorded exactly as it ran".
+
 ## [0.44.5] - 2026-12-17
 
 ### Changed

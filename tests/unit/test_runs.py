@@ -456,3 +456,33 @@ def test_an_agents_harness_config_is_merged_into_the_harness_config(project: Pro
     assert code == 0, output
     scores = {item["task"]: item["score"] for item in job["trials"]}
     assert scores == {"refund": 0.0, "deny": 1.0}
+
+
+_EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+_EXAMPLE_AGENTS = sorted(
+    (path.parents[2], path.parent.name) for path in _EXAMPLES.glob("*/agents/*/agent.yaml")
+)
+
+
+@pytest.mark.parametrize(
+    ("root", "name"), _EXAMPLE_AGENTS, ids=lambda item: getattr(item, "name", item)
+)
+def test_every_example_agent_is_recorded_exactly_as_it_runs(
+    root: Path, name: str, tmp_path: Path
+) -> None:
+    # Recording a Job rebuilds each roster Agent from what ran. A field it drops, as
+    # volume was for harness: self Agents in a live run, fails the run or changes the hash.
+    import shutil
+
+    from plural.project.runs import _agent_value
+
+    copy = tmp_path / root.name
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns(".plural", "__pycache__"))
+    space = Workspace(Project.at(copy))
+    agent = space.load(ResourceRef("agent", name)).value
+    definition = agent._definition()
+    if definition.harness_package is not None and not isinstance(agent.harness, str):
+        pytest.skip("a project Harness is recorded through its saved Agent")
+    rebuilt = _agent_value(space, definition)
+    assert rebuilt.content_hash == agent.content_hash
+    assert rebuilt.volume == agent.volume
