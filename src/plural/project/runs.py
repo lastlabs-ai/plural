@@ -36,7 +36,7 @@ from typing import Any, Literal, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from plural.agents import Agent
-from plural.agents.models import AgentDefinition
+from plural.agents.models import AgentDefinition, with_context
 from plural.common import HarnessPackage, PackageSource
 from plural.credentials import CredentialValue
 from plural.environments.definition import EnvironmentDefinition
@@ -1175,13 +1175,19 @@ def _agent_value(workspace: Workspace, definition: AgentDefinition) -> Agent:
             "instructions": definition.instructions,
             **definition.routing.model_dump(),
             "harness": harness,
-            "harness_config": definition.harness_config,
+            # The definition keeps the context policy apart; the Agent keeps it here.
+            "harness_config": with_context(
+                definition.harness_config,
+                definition.context.model_dump(mode="json") if definition.context else None,
+            ),
             "auth": definition.auth,
             "secrets": definition.secrets,
             "endpoint": definition.endpoint,
             "endpoint_key": definition.endpoint_key,
             "external": definition.external,
             "credentials": definition.credentials,
+            "tool_overrides": definition.tool_overrides,
+            "volume": definition.volume,
             "metadata": definition.metadata,
         },
         context={"catalog": workspace.catalog, "root": workspace.project.root},
@@ -1212,6 +1218,12 @@ def _submit(
         agent_revision_ids.append(resolved[agent_ref].revision_id)
     else:
         for ranked in spec.agents[: len(spec.agents) - len(spec.opponents)]:
+            saved = resolved.get(ResourceRef(AGENT.name, ranked.name))
+            if saved is not None and saved.content_hash == ranked.agent.content_hash:
+                # A saved Agent, such as a live roster's: record its revision by its name.
+                agents[ranked.content_hash] = (ranked.name, ranked.agent.content_hash)
+                agent_revision_ids.append(saved.revision_id)
+                continue
             agent = _agent_value(workspace, ranked.agent)
             renamed = agent.model_copy(update={"name": _hosted_name(agent)})
             pushed = client.agents.push(
