@@ -27,6 +27,7 @@ from plural.cli.common import (
     workspace,
 )
 from plural.project import (
+    Workspace,
     KINDS,
     Project,
     ProjectBinding,
@@ -67,15 +68,20 @@ def init(
         "--name",
         help="Hosted project name, when it should differ from the local project. Requires --push.",
     ),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="With --push, push the resources without asking."
+    ),
 ) -> None:
     """Create a project in ./<name>, or register the project you are in.
 
-    Without --push this works offline. With --push, an existing local project
-    is registered as it is; no local file is overwritten. A hosted project
-    that already has this name is left alone unless --connect is set.
+    Without --push this works offline. With --push, the project is registered
+    and every resource in it is pushed, dependencies first, as `plural push`
+    does; no local file is overwritten. A hosted project that already has this
+    name is left alone unless --connect is set.
     """
     check_name(name, "project")
     project = _existing(name)
+    created = project is None
     if project is None:
         root = Path.cwd() / name
         if root.exists() and any(root.iterdir()):
@@ -89,9 +95,7 @@ def init(
         for path in written:
             typer.echo(f"  {relative(path, root)}")
     else:
-        typer.echo(
-            f"Project {name} already exists in {project.root}; leaving its files as they are."
-        )
+        typer.echo(f"Found project {name} in {project.root}; its files stay as they are.")
     if connect and not push:
         raise ProjectError("--connect needs --push.")
     if hosted_name and not push:
@@ -100,9 +104,12 @@ def init(
         binding = _register(project, signed_in(session()), connect=connect, hosted_name=hosted_name)
         success(f"Registered with hosted project {binding.project_slug} (private).")
         details([("Scope", binding.project_slug)])
+        typer.echo("")
+        _push_all(Workspace(project), binding, yes=yes, bump=None, force=False, as_json=False)
     if project.root != Path.cwd().resolve():
         typer.echo(f"Next: cd {relative(project.root, Path.cwd().resolve())}")
-    typer.echo("Next: plural env init <name>")
+    if created:
+        typer.echo("Next: plural env init <name>")
 
 
 @project_app.command("show")
@@ -168,10 +175,24 @@ def push(
     Existing revisions are never overwritten or deleted, and versions never
     block a push. Label a revision with `plural <kind> release NAME VERSION`.
     """
-    bumped = bump_option(bump)
     space = workspace()
-    project = space.project
-    binding = _register(project, signed_in(session()), connect=connect, hosted_name=hosted_name)
+    binding = _register(
+        space.project, signed_in(session()), connect=connect, hosted_name=hosted_name
+    )
+    _push_all(space, binding, yes=yes, bump=bump, force=force, as_json=as_json)
+
+
+def _push_all(
+    space: Workspace,
+    binding: ProjectBinding,
+    *,
+    yes: bool,
+    bump: str | None,
+    force: bool,
+    as_json: bool,
+) -> None:
+    """Plan, confirm, and push every changed resource, dependencies first."""
+    bumped = bump_option(bump)
     client = session().client(project=binding.project_id)
     plan = plan_project_push(space, client, binding.project_id, force=force)
     payload = _push_payload(binding, plan)
