@@ -516,7 +516,7 @@ def test_tracked_model_run_records_an_agent_named_after_the_model(
 
 
 def test_project_push_uploads_every_resource_and_repeats_as_unchanged(hosted: Hosted) -> None:
-    code, output = hosted.cli("project", "push", "--yes", "--json")
+    code, output = hosted.cli("push", "--yes", "--json")
     assert code == 0, output
     steps = json.loads(output)["steps"]
     assert steps

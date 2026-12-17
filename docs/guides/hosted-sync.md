@@ -27,8 +27,8 @@ never makes anything public ([Publish to the Hub](../platform/publish.md)).
 
 ## Bind a checkout to a hosted project
 
-`plural init NAME --push` registers the local project as it is, and overwrites no local
-file. If a hosted project with that name
+`plural init NAME --push` registers the local project and pushes every resource in it,
+as `plural push` does. It overwrites no local file. If a hosted project with that name
 exists, pass `--connect` to bind to it, or `--name` to create another.
 
 The binding is in `.plural/project.json`, which you don't commit. The project
@@ -40,12 +40,12 @@ your credential doesn't have.
 ## Push
 
 ```bash
-plural project push
+plural push
 plural benchmark push support-triage --with-deps
 plural agent push careful
 ```
 
-`plural project push` pushes every local resource, dependencies first. It prints the
+`plural push` pushes every local resource, dependencies first. It prints the
 plan and asks first, unless you pass `--yes`. Changed content becomes the next revision
 number, such as `#4`, which the hosted project gives. Unchanged content uses the
 revision that already holds it. Old revisions stay, and so do hosted resources not
@@ -74,7 +74,7 @@ plural benchmark release support-triage 1.2.0
 revision that version, forever. You must release a Benchmark before you publish it.
 
 A `version:` line in a manifest asks for that version on the next push. If another
-revision has it, the revision gets none, and the push names the command to label it. `plural project push --bump
+revision has it, the revision gets none, and the push names the command to label it. `plural push --bump
 patch` gives each such revision the next patch version instead.
 
 ## What a push uploads

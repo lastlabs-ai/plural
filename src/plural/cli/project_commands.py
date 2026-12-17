@@ -27,11 +27,11 @@ from plural.cli.common import (
     workspace,
 )
 from plural.project import (
-    Workspace,
     KINDS,
     Project,
     ProjectBinding,
     ProjectError,
+    Workspace,
     check_name,
     find_project_root,
 )
@@ -40,6 +40,7 @@ from plural.project.sync import (
     ProjectPushStep,
     apply_project_push,
     dropped_versions,
+    local_refs,
     plan_project_push,
 )
 from plural.project.templates import project_scaffold
@@ -104,8 +105,9 @@ def init(
         binding = _register(project, signed_in(session()), connect=connect, hosted_name=hosted_name)
         success(f"Registered with hosted project {binding.project_slug} (private).")
         details([("Scope", binding.project_slug)])
-        typer.echo("")
-        _push_all(Workspace(project), binding, yes=yes, bump=None, force=False, as_json=False)
+        if local_refs(project):
+            typer.echo("")
+            _push_all(Workspace(project), binding, yes=yes, bump=None, force=False, as_json=False)
     if project.root != Path.cwd().resolve():
         typer.echo(f"Next: cd {relative(project.root, Path.cwd().resolve())}")
     if created:

@@ -1131,7 +1131,7 @@ def resolve_pinned(
         job = job_id or "JOB"
         raise ProjectError(
             "The hosted project must hold the exact revisions a Job ran. Push them with "
-            "`plural project push`; if the files changed since the run, "
+            "`plural push`; if the files changed since the run, "
             f"`plural job record {job} --push-pinned` pushes the copies the Job ran, "
             "without touching your files.",
             problems,

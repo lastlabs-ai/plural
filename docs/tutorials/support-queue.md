@@ -387,8 +387,8 @@ plural run --benchmark support-triage --agent scripted
 `plural auth login` signs you in with your browser. It stores an API key for 30 days,
 outside the project.
 
-`init --push` registers the existing project without changing any local file. It
-stores the connection in `.plural/project.json`. If your own hosted project already
+`init --push` registers the existing project and pushes every resource in it, without
+changing any local file. It stores the connection in `.plural/project.json`. If your own hosted project already
 has the name, add `--connect`.
 
 In a connected project that you're signed in to, `plural run` records the Job as each
@@ -397,8 +397,10 @@ Trial runs. The Job still runs on your machine. `--no-record` keeps a run local.
 [Long runs](../running/jobs.md#long-runs-detach-interrupt-and-resume). Nothing becomes
 public until you list it on the Hub.
 
-To push without running, use `plural benchmark push support-triage --with-deps`. The
-`--with-deps` option also pushes the Benchmark's Tasks, Verifier, and Environment.
+To push again after a change, run `plural push`: it pushes whatever changed, and
+reuses the revision of anything that didn't. To push one Benchmark, use
+`plural benchmark push support-triage --with-deps`, which also pushes its Tasks,
+Verifier, and Environment.
 
 :::details How pushing behaves
 - A push validates first, and uploads nothing unless the whole push can succeed.

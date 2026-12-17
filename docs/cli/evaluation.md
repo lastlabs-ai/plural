@@ -76,6 +76,7 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ init       Create a project in ./<name>, or register the project you are in.                     │
 │ run        Run one Task or Benchmark with a model or a saved Agent. Every run is a new Job.      │
 │ validate   Check every Environment, Verifier, Harness, Task, Agent and Benchmark in the project. │
+│ push       Push every local resource to the bound hosted project.                                │
 │ job        List, inspect, rerun, and export Jobs.                                                │
 │ trial      Inspect, rerun, checkpoint, fork, review, and export Trials.                          │
 │ agent      Create, validate, push, pull, and inspect Agents.                                     │
@@ -1289,19 +1290,22 @@ This section is generated from the Typer application. Run `uv run python scripts
 
  Create a project in ./<name>, or register the project you are in.
 
- Without --push this works offline. With --push, an existing local project
- is registered as it is; no local file is overwritten. A hosted project
- that already has this name is left alone unless --connect is set.
+ Without --push this works offline. With --push, the project is registered
+ and every resource in it is pushed, dependencies first, as `plural push`
+ does; no local file is overwritten. A hosted project that already has this
+ name is left alone unless --connect is set.
 
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    name      <str>  Project name: lowercase letters, digits, and hyphens. [required]           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --push                  Create a hosted project with this name and select it as your scope.      │
-│ --connect               Bind to the hosted project that already has this name. Requires --push.  │
-│ --name           <str>  Hosted project name, when it should differ from the local project.       │
-│                         Requires --push.                                                         │
-│ --help                  Show this message and exit.                                              │
+│ --push                    Create a hosted project with this name and select it as your scope.    │
+│ --connect                 Bind to the hosted project that already has this name. Requires        │
+│                           --push.                                                                │
+│ --name             <str>  Hosted project name, when it should differ from the local project.     │
+│                           Requires --push.                                                       │
+│ --yes      -y             With --push, push the resources without asking.                        │
+│ --help                    Show this message and exit.                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -1666,6 +1670,31 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ --hosted          Only look at the hosted project.                                               │
 │ --json            Print machine-readable JSON.                                                   │
 │ --help            Show this message and exit.                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+### `plural push`
+
+```text
+
+ Usage: plural push [OPTIONS]
+
+ Push every local resource to the bound hosted project.
+
+ Each changed resource becomes a new numbered revision, dependencies first.
+ Existing revisions are never overwritten or deleted, and versions never
+ block a push. Label a revision with `plural <kind> release NAME VERSION`.
+
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --yes      -y             Push without asking.                                                   │
+│ --bump             <str>  patch: when a manifest's version already names a revision, label the   │
+│                           new revision with the next free patch version instead of none.         │
+│ --force                   Add revisions even if the hosted copy changed since this checkout last │
+│                           synced.                                                                │
+│ --connect                 Bind to the hosted project that already has this name.                 │
+│ --name             <str>  Hosted project name, when this checkout is not bound yet.              │
+│ --json                    Print machine-readable JSON.                                           │
+│ --help                    Show this message and exit.                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
