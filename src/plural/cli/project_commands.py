@@ -70,7 +70,11 @@ def init(
         help="Hosted project name, when it should differ from the local project. Requires --push.",
     ),
     yes: bool = typer.Option(
-        False, "--yes", "-y", help="With --push, push the resources without asking."
+        False,
+        "--yes",
+        "-y",
+        hidden=True,
+        help="Accepted for scripts; --push already pushes without asking.",
     ),
 ) -> None:
     """Create a project in ./<name>, or register the project you are in.
@@ -107,7 +111,8 @@ def init(
         details([("Scope", binding.project_slug)])
         if local_refs(project):
             typer.echo("")
-            _push_all(Workspace(project), binding, yes=yes, bump=None, force=False, as_json=False)
+            # --push is the consent: init never stops to ask, so scripts and CI keep working.
+            _push_all(Workspace(project), binding, yes=True, bump=None, force=False, as_json=False)
     if project.root != Path.cwd().resolve():
         typer.echo(f"Next: cd {relative(project.root, Path.cwd().resolve())}")
     if created:

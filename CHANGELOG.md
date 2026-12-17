@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.4] - 2026-12-16
+
+### Fixed
+
+- `plural init NAME --push` no longer stops to ask before pushing the project's resources. In 0.44.3 it asked, so a script or CI job with no terminal failed with "Pass --yes to push without a prompt". `--push` is the consent.
+
 ## [0.44.3] - 2026-12-16
 
 ### Changed
@@ -1387,7 +1393,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.3...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.4...HEAD
+[0.44.4]: https://github.com/lastlabs-ai/plural/compare/v0.44.3...v0.44.4
 [0.44.3]: https://github.com/lastlabs-ai/plural/compare/v0.44.2...v0.44.3
 [0.44.2]: https://github.com/lastlabs-ai/plural/compare/v0.44.1...v0.44.2
 [0.44.1]: https://github.com/lastlabs-ai/plural/compare/v0.44.0...v0.44.1
