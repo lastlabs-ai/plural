@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.3] - 2026-12-16
+
 ### Changed
 
 - `plural push` pushes every resource in the project, dependencies first, as the hidden `plural project push` did; it now shows in `plural --help`. `plural init NAME --push` pushes them too, so a project that already has its files is hosted in full in one step. Add `--yes` to skip the question.
@@ -1385,7 +1387,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.2...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.3...HEAD
+[0.44.3]: https://github.com/lastlabs-ai/plural/compare/v0.44.2...v0.44.3
 [0.44.2]: https://github.com/lastlabs-ai/plural/compare/v0.44.1...v0.44.2
 [0.44.1]: https://github.com/lastlabs-ai/plural/compare/v0.44.0...v0.44.1
 [0.44.0]: https://github.com/lastlabs-ai/plural/compare/v0.43.0...v0.44.0
