@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel
+from pydantic_core import PydanticUndefined
 
 from plural.agents import Agent
 from plural.blobs import blob_digest
@@ -104,7 +105,40 @@ def _items(response: Any) -> JsonList:
 def _dump(value: Any, *, exclude: set[str] | dict[str, Any] | None = None) -> JsonObject:
     if not isinstance(value, BaseModel):
         raise InvalidRequestError("canonical SDK object must be a Pydantic model")
-    return value.model_dump(mode="json", exclude_none=True, exclude=exclude or set())
+    data = value.model_dump(mode="json", exclude_none=True, exclude=exclude or set())
+    _keep_meaningful_nulls(value, data)
+    return data
+
+
+def _keep_meaningful_nulls(model: BaseModel, data: dict[str, Any]) -> None:
+    """Put back each null that differs from its field's default.
+
+    Most nulls mean "unset" and are left out, so the server fills the same
+    default. A null whose default is not null means something of its own, such
+    as ``limits.max_seconds: null`` (no time limit, against the default 600).
+    Dropping it would make the server store the default, and hash differently.
+    """
+    for name, field in type(model).model_fields.items():
+        key = field.serialization_alias or field.alias or name
+        current = getattr(model, name, None)
+        if current is None:
+            if (
+                key not in data
+                and name in model.model_fields_set
+                and field.default_factory is None
+                and field.default is not None
+                and field.default is not PydanticUndefined
+                and not field.exclude
+            ):
+                data[key] = None
+            continue
+        nested = data.get(key)
+        if isinstance(current, BaseModel) and isinstance(nested, dict):
+            _keep_meaningful_nulls(current, nested)
+        elif isinstance(current, (list, tuple)) and isinstance(nested, list):
+            for item, dumped in zip(current, nested, strict=False):
+                if isinstance(item, BaseModel) and isinstance(dumped, dict):
+                    _keep_meaningful_nulls(item, dumped)
 
 
 class RevisionResourceAPI(Generic[T]):

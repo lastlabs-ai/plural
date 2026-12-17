@@ -291,3 +291,23 @@ def test_watch_events_and_submit_human_review(tmp_path: Path) -> None:
     payload = json.loads(submission.calls.last.request.content)
     assert payload["checks"] == {"correct": 1}
     assert payload["idempotency_key"] == "review-submit-1"
+
+
+def test_a_pushed_environment_keeps_a_null_that_means_no_time_limit(tmp_path: Path) -> None:
+    # max_seconds defaults to 600; null means no limit, for a live Benchmark. Dropping
+    # the null would make the server store 600 and refuse the push's content hash.
+    unlimited = EnvironmentDefinition(
+        name="market", overview="A market", limits={"max_turns": 400, "max_seconds": None}
+    )
+    body = _client(tmp_path).environments.batch_item(unlimited, ref="environment/market", slug="m")
+    limits = body["revision"]["limits"]
+    assert limits["max_seconds"] is None and limits["max_turns"] == 400
+    assert "max_cost_usd" not in limits  # a null that is the default stays out
+    rebuilt = EnvironmentDefinition(name="market", overview="A market", limits=limits)
+    assert rebuilt.content_hash == unlimited.content_hash
+
+    ordinary = EnvironmentDefinition(name="world", overview="A world")
+    plain = _client(tmp_path).environments.batch_item(ordinary, ref="environment/world", slug="w")
+    assert "max_seconds" not in plain["revision"].get("limits", {}) or (
+        plain["revision"]["limits"]["max_seconds"] == 600
+    )
