@@ -9210,13 +9210,11 @@ This section is generated from the Typer application. Run `uv run python scripts
 │ *    name      <str>  Project name: lowercase letters, digits, and hyphens. [required]           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --push                    Create a hosted project with this name and select it as your scope.    │
-│ --connect                 Bind to the hosted project that already has this name. Requires        │
-│                           --push.                                                                │
-│ --name             <str>  Hosted project name, when it should differ from the local project.     │
-│                           Requires --push.                                                       │
-│ --yes      -y             With --push, push the resources without asking.                        │
-│ --help                    Show this message and exit.                                            │
+│ --push                  Create a hosted project with this name and select it as your scope.      │
+│ --connect               Bind to the hosted project that already has this name. Requires --push.  │
+│ --name           <str>  Hosted project name, when it should differ from the local project.       │
+│                         Requires --push.                                                         │
+│ --help                  Show this message and exit.                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

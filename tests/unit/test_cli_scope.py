@@ -204,9 +204,10 @@ def test_project_init_push_registers_an_existing_project_without_overwriting(
         "plural.cli.project_commands._push_all",
         lambda space, binding, **options: pushed.append((binding.project_id, options["yes"])),
     )
-    code, output = cli("init", "support-desk", "--push", "--connect", "--yes")
+    code, output = cli("init", "support-desk", "--push", "--connect")
     assert code == 0, output
-    # Registering an existing project pushes every resource in it, as `plural push` does.
+    # Registering an existing project pushes every resource in it, as `plural push` does,
+    # without a prompt: --push is the consent, and scripts have no terminal to answer.
     assert pushed == [(existing["id"], True)]
     assert list(fake.projects) == [existing["id"]]
     assert (project.root / "README.md").read_text() == readme
