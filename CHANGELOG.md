@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.5] - 2026-12-17
+
+### Changed
+
+- `runtime` says where an Environment's Agent runs, however the Job is started. A live Benchmark and `plural run --detach` already run in a Daytona sandbox, and now take Environments with `runtime: daytona`: their Trials run in that sandbox rather than starting another. They used to refuse `daytona` and ask for `local`, so `plural run --benchmark arena` in the live-trading example failed at start. An Environment on `local` still runs there too; any other Runtime is told to use `daytona`.
+
 ## [0.44.4] - 2026-12-16
 
 ### Fixed
