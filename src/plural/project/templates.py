@@ -8,6 +8,7 @@ released, or recorded as finished work.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,7 +73,28 @@ def title(name: str) -> str:
 
 
 MIN_SDK_VERSION = "0.21"
-"""The oldest SDK that reads this project layout; new projects require it."""
+"""The oldest SDK that reads this project layout; the fallback requirement."""
+
+
+def plural_requirement() -> str:
+    """What a new project's pyproject.toml asks for: this release's patch series.
+
+    ``>=0.44.3,<0.45`` takes every bug fix with ``uv lock --upgrade-package plural`` and
+    never a new minor release, which may change behavior before 1.0.
+
+    Returns:
+        The requirement, such as ``plural[mcp]>=0.44.3,<0.45``.
+    """
+    from plural import __version__
+
+    found = re.match(r"^(\d+)\.(\d+)\.(\d+)", __version__)
+    if found is None:
+        return f"plural[mcp]>={MIN_SDK_VERSION}"
+    major, minor, patch = (int(part) for part in found.groups())
+    # A development build names the release it comes after: require that one.
+    if ".dev" in __version__ and patch > 0:
+        patch -= 1
+    return f"plural[mcp]>={major}.{minor}.{patch},<{major}.{minor + 1}"
 
 
 def project_scaffold(name: str) -> Scaffold:
@@ -99,7 +121,7 @@ def project_scaffold(name: str) -> Scaffold:
                 f'name = "{name}"\n'
                 'version = "0.1.0"\n'
                 'requires-python = ">=3.11"\n'
-                f'dependencies = ["plural[mcp]>={MIN_SDK_VERSION}"]\n'
+                f'dependencies = ["{plural_requirement()}"]\n'
             ),
             "README.md": _PROJECT_README.format(name=name),
             ".gitignore": ".plural/\n__pycache__/\n.venv/\n",

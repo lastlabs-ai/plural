@@ -122,6 +122,27 @@ the hosted slug, such as `tasks/ui-task/`, and `title:` keeps the display name. 
 package. Push it again from its source. Read [Migrate to 0.15](../migration/projects.md).
 :::
 
+## Upgrade Plural
+
+Your project and the hosted platform each run a Plural release. They don't need to
+match: the platform accepts pushes from older releases. Upgrade when you want a new
+feature, or when a release fixes a bug you hit.
+
+`plural init` asks for this release's patch series in `pyproject.toml`, such as
+`plural[mcp]>=0.44.3,<0.45`. Take every bug fix in it with:
+
+```bash
+uv lock --upgrade-package plural
+```
+
+Before 1.0, a new minor release such as 0.45 may change behavior. Move to one on
+purpose: edit the requirement, run `uv lock`, and run your Benchmarks again. To record
+exactly which release produced a result you publish, pin one instead:
+`plural==0.44.3`.
+
+If a push fails because the two releases hash a resource differently, the message names
+the side to upgrade and gives the command.
+
 ## Record a finished Job
 
 `plural job record JOB_ID` needs the Job's revisions to be on the hosted project
