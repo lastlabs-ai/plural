@@ -46,6 +46,12 @@ every test; only the shards' balance suffers. A PR that changes only `docs/**`, 
 the docs job then runs the test files that read `docs/`, listed in `ci.yml`. A new test
 that reads `docs/` belongs in that list.
 
+CI's `pluralintel` job builds the hosted platform against the commit under test and
+runs the backend tests that drive this Plural against the server (all of them on
+`main`). The server rebuilds and hashes what the CLI pushes, so a change to a model's
+serialization, a CLI prompt or a push can break the platform without failing a test
+here. It needs the `PLURALINTEL_READ_TOKEN` secret and is skipped without it.
+
 PR and `main` CI must be deterministic: a test there passes or fails the same way on
 every run, however loaded the runner. A test whose outcome depends on real elapsed
 time, such as a sped-up live run, real sleeps raced against a deadline, or several
