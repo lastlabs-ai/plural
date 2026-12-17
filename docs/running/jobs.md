@@ -195,7 +195,8 @@ is used as it is.
 
 A Job runs from your machine, or with
 [`--detach`](#long-runs-detach-interrupt-and-resume) from a cloud sandbox. The Environment's
-`runtime.provider` decides where each Trial runs, not the command:
+`runtime.provider` decides where each Trial runs, not the command. It names where the
+Agent runs, so it means the same thing however you start the Job:
 
 - `local` runs resource code as child processes under your user account: a trusted
   subprocess, not a sandbox.
@@ -254,9 +255,10 @@ plural job show JOB_ID
 ```
 
 `plural job show` copies the Job back while it runs. The project must be bound to a
-hosted project, and its Environments must use the `local` Runtime, which then runs
-inside the sandbox. Plural pushes the inputs as with `--record` and uploads the
-project. The Job then runs in the sandbox as it would locally.
+hosted project. Its Environments use `runtime: daytona`, as they would from your
+machine; the Trials run in the Job's sandbox rather than each starting another. An
+Environment on `local` runs there too. Plural pushes the inputs as with `--record` and
+uploads the project.
 
 The hosted project starts the sandbox for one of its Daytona Runtimes, and `--runtime`
 selects one. A Runtime on Plural's account bills the sandbox to your credits as

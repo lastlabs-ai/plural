@@ -137,24 +137,31 @@ def calls_models(plan: RunPlan) -> bool:
     return any(binding.agent.auth != "none" for binding in plan.spec.agents)
 
 
+SANDBOX_RUNTIMES = frozenset({"daytona", "local"})
+"""The Runtimes a detached or live run's Daytona sandbox plays its Trials on.
+
+``daytona`` says where the Agent runs, and the Trial runs in that sandbox rather
+than starting another. ``local`` runs there too."""
+
+
 def refuse_runtimes(plan: RunPlan) -> None:
-    """Refuse a Job whose Environments don't run in the sandbox itself.
+    """Refuse a Job whose Environments can't run in its Daytona sandbox.
 
     Raises:
-        ProjectError: When an Environment names a Runtime other than local.
+        ProjectError: When an Environment names a Runtime other than daytona or local.
     """
     other = sorted(
         {
             f"{task.environment.name} ({task.environment.runtime.provider})"
             for task in plan.spec.tasks
-            if task.environment.runtime.provider != "local"
+            if task.environment.runtime.provider not in SANDBOX_RUNTIMES
         }
     )
     if other:
         raise ProjectError(
-            "A detached run plays every Trial inside its own sandbox, on the local Runtime "
-            f"there, and these Environments name another: {', '.join(other)}. Give them "
-            "runtime: local, or run without --detach."
+            "A detached or live run plays every Trial in one Daytona sandbox, and these "
+            f"Environments name another Runtime: {', '.join(other)}. Give them "
+            "runtime: daytona, or run without --detach."
         )
 
 

@@ -2978,7 +2978,10 @@ You have a Benchmark, `memory`, that you can run again on any model with
 
 Source: https://pluralintel.com/docs/project/runtimes
 
-A **Runtime** is where an [Environment](https://pluralintel.com/docs/project/environments) runs. A **project Runtime**
+A **Runtime** is where an [Environment](https://pluralintel.com/docs/project/environments) runs: where its Agent runs,
+however the Job is started. `runtime: daytona` means a Daytona sandbox, whether you run
+the Job from your machine, [detach it](https://pluralintel.com/docs/running/jobs#long-runs-detach-interrupt-and-resume),
+or run a [live Benchmark](https://pluralintel.com/docs/project/live-benchmarks). A **project Runtime**
 sets one up once, for many Environments to reuse:
 
 ```bash
@@ -5783,9 +5786,10 @@ credentials or private State.
 
 ## Run it
 
-A live run runs in the hosted project, which starts a sandbox shortly before each session
-opens and keeps it running until the session closes. Each roster Agent's Trial goes on
-from where it stopped, one segment a session.
+A live run runs in the hosted project. It starts a Daytona sandbox shortly before each
+session opens, and keeps it running until the session closes. Each roster Agent's Trial
+goes on from where it stopped, one segment a session. Give the Environments
+`runtime: daytona`: the Agents run in that session's sandbox.
 
 Save each credential's value in your account first, then bind it, by name, to each roster
 Agent when you start the run:
@@ -6411,7 +6415,8 @@ is used as it is.
 
 A Job runs from your machine, or with
 [`--detach`](#long-runs-detach-interrupt-and-resume) from a cloud sandbox. The Environment's
-`runtime.provider` decides where each Trial runs, not the command:
+`runtime.provider` decides where each Trial runs, not the command. It names where the
+Agent runs, so it means the same thing however you start the Job:
 
 - `local` runs resource code as child processes under your user account: a trusted
   subprocess, not a sandbox.
@@ -6470,9 +6475,10 @@ plural job show JOB_ID
 ```
 
 `plural job show` copies the Job back while it runs. The project must be bound to a
-hosted project, and its Environments must use the `local` Runtime, which then runs
-inside the sandbox. Plural pushes the inputs as with `--record` and uploads the
-project. The Job then runs in the sandbox as it would locally.
+hosted project. Its Environments use `runtime: daytona`, as they would from your
+machine; the Trials run in the Job's sandbox rather than each starting another. An
+Environment on `local` runs there too. Plural pushes the inputs as with `--record` and
+uploads the project.
 
 The hosted project starts the sandbox for one of its Daytona Runtimes, and `--runtime`
 selects one. A Runtime on Plural's account bills the sandbox to your credits as
@@ -14240,10 +14246,10 @@ plural.sandbox.ProviderRegistry() -> 'None'
 ### plural.sandbox.ProviderRegistry.register
 
 ```python
-register(self, provider: 'SandboxProvider', *, replace: 'bool' = False) -> 'None'
+register(self, provider: 'SandboxProvider', *, replace: 'bool' = False, name: 'str | None' = None) -> 'None'
 ```
 
-Register one concrete provider.
+Register one concrete provider, under its own name or ``name``.
 
 ### plural.sandbox.ProviderRegistry.get
 

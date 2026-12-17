@@ -450,3 +450,26 @@ def test_a_detached_sandbox_denies_every_open_environments_hosts() -> None:
     assert len(hosts) == len(set(hosts))
     plan.spec.tasks = plan.spec.tasks[2:]
     assert detach.sandbox_denylist(plan) == ()
+
+
+def test_a_detached_or_live_run_takes_environments_on_daytona_or_local() -> None:
+    def plan(*runtimes: tuple[str, str]) -> Any:
+        return SimpleNamespace(
+            spec=SimpleNamespace(
+                tasks=[
+                    SimpleNamespace(
+                        environment=SimpleNamespace(
+                            name=name, runtime=SimpleNamespace(provider=provider)
+                        )
+                    )
+                    for name, provider in runtimes
+                ]
+            )
+        )
+
+    # runtime says where the Agent runs: in Daytona, which is where this run already is.
+    detach.refuse_runtimes(plan(("trading", "daytona"), ("sim", "local")))
+    with pytest.raises(
+        ProjectError, match=r"one Daytona sandbox.*box \(docker\).*runtime: daytona"
+    ):
+        detach.refuse_runtimes(plan(("trading", "daytona"), ("box", "docker")))
