@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.2] - 2026-12-16
+
 ### Fixed
 
 - Pushing an Environment with `limits.max_seconds: null`, as a live Benchmark's needs, no longer fails with a content hash mismatch. The client left the null out of the push, so the server stored the 600-second default. A null that differs from its field's default is now always sent.
@@ -1368,7 +1370,8 @@ command and API and how to move a project.
 - Environments (tasks, tools, scorers), versioned datasets, and benchmark reports.
 - Docs site (MkDocs) and cookbook-style routing examples.
 
-[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.1...HEAD
+[Unreleased]: https://github.com/lastlabs-ai/plural/compare/v0.44.2...HEAD
+[0.44.2]: https://github.com/lastlabs-ai/plural/compare/v0.44.1...v0.44.2
 [0.44.1]: https://github.com/lastlabs-ai/plural/compare/v0.44.0...v0.44.1
 [0.44.0]: https://github.com/lastlabs-ai/plural/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/lastlabs-ai/plural/compare/v0.42.0...v0.43.0
