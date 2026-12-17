@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `plural push` pushes every resource in the project, dependencies first, as the hidden `plural project push` did; it now shows in `plural --help`. `plural init NAME --push` pushes them too, so a project that already has its files is hosted in full in one step. Add `--yes` to skip the question.
+- `plural init` in a folder that already holds the project says it found it, and suggests `plural env init` only for a new project.
+
 ## [0.44.2] - 2026-12-16
 
 ### Fixed
