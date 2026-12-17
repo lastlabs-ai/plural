@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Pushing an Environment with `limits.max_seconds: null`, as a live Benchmark's needs, no longer fails with a content hash mismatch. The client left the null out of the push, so the server stored the 600-second default. A null that differs from its field's default is now always sent.
+
 ## [0.44.1] - 2026-12-16
 
 ### Fixed
