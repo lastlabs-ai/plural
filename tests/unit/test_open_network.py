@@ -239,6 +239,10 @@ def test_a_provider_key_in_the_agents_environment_is_found_by_name() -> None:
 # --- Enforcement -------------------------------------------------------------------------
 
 
+def rejects_at(script: str) -> int:
+    return script.index(f"iptables -A {CHAIN} -p tcp -j REJECT")
+
+
 def test_the_rules_redirect_and_limit_only_the_agent_users() -> None:
     script = setup_script(["agent", "seat-0"])
     assert "for name in agent seat-0; do" in script
@@ -250,6 +254,13 @@ def test_the_rules_redirect_and_limit_only_the_agent_users() -> None:
     assert f"iptables -t nat -A {CHAIN} -d 127.0.0.0/8 -j RETURN" in script
     assert f'-m owner --uid-owner "$uid" -j {CHAIN}' in script
     assert f"iptables -A {CHAIN} -o lo -j ACCEPT" in script
+    # A redirected connection still shows its first route's interface in the filter
+    # table, so it is let through to the proxy by destination; a sandbox whose rules
+    # lack this is rebuilt, not kept (seen on Daytona, 18 Dec 2026).
+    to_proxy = f"-d 127.0.0.0/8 -p tcp --dport {PROXY_PORT} -j ACCEPT"
+    assert f"iptables -A {CHAIN} {to_proxy}" in script
+    assert f"iptables -C {CHAIN} {to_proxy}" in script
+    assert script.index(f"iptables -A {CHAIN} {to_proxy}") < rejects_at(script)
     assert '-d "$ns" -p udp --dport 53 -j ACCEPT' in script
     rejects = script.index(f"iptables -A {CHAIN} -j REJECT")
     assert script.index("--dport 53 -j ACCEPT") < rejects
