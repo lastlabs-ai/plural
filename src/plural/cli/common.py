@@ -190,11 +190,17 @@ def signed_in(current: Session) -> Session:
     return current
 
 
-def project_client(space: Workspace, current: Session) -> tuple[Client, ProjectBinding]:
+def project_client(
+    space: Workspace, current: Session, *, platform_url: bool = False
+) -> tuple[Client, ProjectBinding]:
     """Hosted access to the project this directory is bound to.
 
     The active scope must agree with the binding. Account scope may reach any
     project the credential can; a project scope must name this project.
+
+    ``platform_url`` is for a sandbox the hosted project started: the address it
+    gave, ``PLURAL_API_URL``, is right even where the binding the project was
+    packaged with names another, such as the ``localhost`` its CLI used.
 
     Raises:
         ProjectError: When the directory is unbound or the scope disagrees.
@@ -207,7 +213,7 @@ def project_client(space: Workspace, current: Session) -> tuple[Client, ProjectB
             f"This directory is not registered with a hosted project. Run "
             f"`plural init {name} --push` in {space.project.root}."
         )
-    if binding.api_url.rstrip("/") != current.api_url.rstrip("/"):
+    if not platform_url and binding.api_url.rstrip("/") != current.api_url.rstrip("/"):
         raise ProjectError(
             f"This directory is bound to {binding.api_url}, but you are signed in to "
             f"{current.api_url}. Set PLURAL_API_URL={binding.api_url} or sign in there."
