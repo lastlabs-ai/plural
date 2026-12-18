@@ -328,3 +328,30 @@ def test_a_live_run_on_the_open_internet_records_its_deny_list_for_the_sandbox(
     # Without it, every Trial that denies a host would be refused by the sandbox.
     assert recorded.network is NetworkMode.PUBLIC
     assert recorded.network_denylist == ("api.openai.com",)
+
+
+def test_a_live_sandbox_reports_to_the_address_its_platform_gave(
+    live_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The project was started from a CLI signed in to http://localhost:3001; its
+    # sandbox reaches the platform at the public address the platform gave it.
+    Project.at(live_project).write_binding(
+        ProjectBinding(api_url="http://localhost:3001", project_id="prj_q", project_slug="quoting")
+    )
+    monkeypatch.setenv("PLURAL_API_URL", "https://abc.trycloudflare.com")
+    monkeypatch.setenv("PLURAL_API_KEY", "runner-key")
+    ran: list[str] = []
+
+    def run_hosted_live(space: Any, client: Any, live_run: str, *, environ: Any) -> None:
+        assert client.project == "prj_q"
+        ran.append(live_run)
+
+    monkeypatch.setattr("plural.project.live.run_hosted_live", run_hosted_live)
+    result = runner.invoke(app, ["run", "--live-run", "lr_1"])
+    assert result.exit_code == 0, result.output
+    assert ran == ["lr_1"]
+    # Anywhere else, a binding to another address is still refused.
+    from plural.cli.common import project_client, session
+
+    with pytest.raises(ProjectError, match="bound to http://localhost:3001"):
+        project_client(Workspace(Project.at(live_project)), session())

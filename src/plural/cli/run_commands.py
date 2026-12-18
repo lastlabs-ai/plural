@@ -666,7 +666,8 @@ def _run_live_sandbox(
     from plural.execution.engine import ExecutionFailure
     from plural.project.live import run_hosted_live
 
-    client, _ = project_client(space, current)
+    # The hosted project started this sandbox and gave it its own address.
+    client, _ = project_client(space, current, platform_url=True)
     try:
         run_hosted_live(space, client, live_run, environ=environ)
     except ExecutionFailure as exc:

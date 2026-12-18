@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.7] - 2026-12-18
+
+### Fixed
+
+- A live run started from a CLI signed in to one address, such as a local backend's `http://localhost:3001`, runs in its sandbox. The sandbox reports to the address the hosted project gives it, and refused to start because the project's binding named the CLI's: "This directory is bound to http://localhost:3001, but you are signed in to https://….trycloudflare.com". Plural replaced the sandbox every three minutes and no Agent started. Everywhere else, a binding to another address is still refused.
+
 ## [0.44.6] - 2026-12-17
 
 ### Fixed
