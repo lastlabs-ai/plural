@@ -95,6 +95,23 @@ jobs:
           uv run pytest -n auto -m "not live and not slow"
           --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration
 
+  sandbox-kernel:
+    # The deny-list rules on a real kernel, as root: what a Daytona sandbox installs.
+    # No network is needed; the tests skip in the unprivileged test job.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --group dev
+      - name: Pytest as root
+        run: sudo env "PATH=$PATH" .venv/bin/python -m pytest tests/system -p no:cacheprovider -q
+
   examples:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -246,7 +263,7 @@ jobs:
   # One stable check name for branch protection, whatever the matrix holds.
   required:
     if: always()
-    needs: [changes, lint, test, examples, docs, docs-examples, rescore-image, pluralintel]
+    needs: [changes, lint, test, sandbox-kernel, examples, docs, docs-examples, rescore-image, pluralintel]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

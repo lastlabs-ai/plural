@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.8] - 2026-12-18
+
+### Fixed
+
+- An Agent on an open network with a deny list reaches the web. Its connections were redirected to Plural's egress proxy and then reset before reaching it, because the filter rules let loopback through by interface and a redirected connection still shows its first one. Every Harness call failed with "Network is unreachable", so in a live run on Daytona no Agent ever acted, and open-network Trials on Daytona failed the same way. A sandbox whose rules lack the fix gets it when its rules are next installed.
+
+### Changed
+
+- CI runs the deny-list rules on a real kernel as root on every pull request.
+
 ## [0.44.7] - 2026-12-18
 
 ### Fixed

@@ -79,6 +79,10 @@ def _users_block(users: Sequence[str | int]) -> str:
     )
 
 
+_TO_PROXY = "-d 127.0.0.0/8 -p tcp --dport {port}"
+"""A redirected connection, as the filter table sees it: to the proxy's port on loopback."""
+
+
 def egress_rules(port: int = PROXY_PORT, *, table: str = "iptables") -> list[str]:
     """The iptables commands that build the chains the Agent users' traffic jumps to, in order.
 
@@ -99,6 +103,9 @@ def egress_rules(port: int = PROXY_PORT, *, table: str = "iptables") -> list[str
         f"iptables -t nat -A {CHAIN} -p tcp --dport 443 -j REDIRECT --to-ports {port}",
         f"iptables -N {CHAIN} 2>/dev/null || iptables -F {CHAIN}",
         f"iptables -A {CHAIN} -o lo -j ACCEPT",
+        # A connection the nat rules redirected to the proxy still shows its first
+        # route's interface here, not lo, so it is let through by where it now goes.
+        f"iptables -A {CHAIN} {_TO_PROXY.format(port=port)} -j ACCEPT",
     ]
 
 
@@ -133,6 +140,7 @@ def setup_script(
     rules = "\n".join(egress_rules(port))
     rules6 = "\n".join(egress_rules(port, table="ip6tables"))
     directory = shlex.quote(egress_dir)
+    to_proxy = _TO_PROXY.format(port=port)
     return f"""set -eu
 stage=$1
 dir={directory}
@@ -187,6 +195,7 @@ else
     echo proxy=started
 fi
 if iptables -t nat -C {CHAIN} -p tcp --dport 443 -j REDIRECT --to-ports {port} 2>/dev/null \\
+    && iptables -C {CHAIN} {to_proxy} -j ACCEPT 2>/dev/null \\
     && iptables -C {CHAIN} -j REJECT 2>/dev/null; then
     echo rules=kept
 else
