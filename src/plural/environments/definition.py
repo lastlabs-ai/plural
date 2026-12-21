@@ -885,6 +885,151 @@ def wait_action(clock: Clock) -> ExposedAction:
     )
 
 
+WAKE_ME_ACTION = "wake_me"
+NEED_ACTION = "need"
+_CLOCK_TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+class Wake(FrozenModel):
+    """When an Agent in a real-time Environment is woken, besides its own reasons.
+
+    An Environment with ``wake`` runs in real time: the built-in ``wait``
+    sleeps on the wall clock until something wakes the Agent. That is an App's
+    event, such as an order filling; one of these scheduled times; a
+    ``wake_me`` the Agent set itself; or the end of its session.
+
+    Examples:
+        >>> Wake.model_validate(
+        ...     {"every": "30m", "at": ["09:35"], "timezone": "America/New_York"}
+        ... ).every_seconds
+        1800.0
+    """
+
+    every: str | None = Field(
+        default=None, description="Wake the Agent this often, such as 30m or 1h."
+    )
+    at: list[str] = Field(
+        default_factory=list,
+        description="Clock times to wake the Agent each day, such as 09:35, in timezone.",
+    )
+    timezone: str = Field(
+        default="UTC", description="The time zone of at, such as America/New_York."
+    )
+
+    @field_validator("every")
+    @classmethod
+    def _every(cls, value: str | None) -> str | None:
+        if value is not None:
+            wall_duration(value)
+        return value
+
+    @field_validator("at")
+    @classmethod
+    def _at(cls, value: list[str]) -> list[str]:
+        for item in value:
+            if not _CLOCK_TIME.match(item):
+                raise ValueError(f"wake.at takes clock times such as 09:35; got {item!r}")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(
+                f"wake.timezone {value!r} is not a time zone, such as America/New_York"
+            ) from None
+        return value
+
+    @property
+    def every_seconds(self) -> float | None:
+        """``every`` in seconds, or ``None`` when unset."""
+        return None if self.every is None else wall_duration(self.every)
+
+
+def real_time_actions(wake: Wake) -> tuple[ExposedAction, ...]:
+    """The built-in actions of a real-time Environment: ``wait``, ``wake_me``, and ``need``.
+
+    Returns:
+        The actions, owned by no App.
+    """
+    zone = wake.timezone
+    return (
+        ExposedAction(
+            name=WAIT_ACTION,
+            app="",
+            action=WAIT_ACTION,
+            description=(
+                "Sleep until something needs you: an event, such as an order filling; your "
+                "schedule; a wake_me you set; or the end of the session. Give minutes, or "
+                f"until, a clock time such as 14:30 ({zone}), to wake by then at the latest. "
+                "Returns why you woke and what happened meanwhile. Replying without an "
+                "action also waits."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "minutes": {"type": "number", "description": "Wake within this many minutes."},
+                    "until": {
+                        "type": "string",
+                        "description": f"Wake by this clock time, such as 14:30 ({zone}).",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            mutates_state=False,
+            # A real wait lasts as long as it must; the session's end cuts it short.
+            timeout_seconds=24 * 60 * 60,
+        ),
+        ExposedAction(
+            name=WAKE_ME_ACTION,
+            app="",
+            action=WAKE_ME_ACTION,
+            description=(
+                "Set a reminder that wakes you later, with a note to yourself, such as "
+                '"recheck the SPY order". Give minutes from now, or at, a clock time '
+                f"such as 15:45 ({zone}). It returns at once; wait to sleep until then."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "minutes": {"type": "number", "description": "Wake in this many minutes."},
+                    "at": {"type": "string", "description": f"Wake at this clock time ({zone})."},
+                    "note": {"type": "string", "description": "What to do when you wake."},
+                },
+                "required": ["note"],
+                "additionalProperties": False,
+            },
+            mutates_state=False,
+            timeout_seconds=30,
+        ),
+        ExposedAction(
+            name=NEED_ACTION,
+            app="",
+            action=NEED_ACTION,
+            description=(
+                "Tell the run's owner about something you lack that would help, such as a "
+                "data source, a tool, or access. Say what, and why it would change your "
+                "decisions. It returns at once."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "what": {"type": "string", "description": "What you need."},
+                    "why": {"type": "string", "description": "How it would change what you do."},
+                },
+                "required": ["what", "why"],
+                "additionalProperties": False,
+            },
+            mutates_state=False,
+            timeout_seconds=30,
+        ),
+    )
+
+
 MAX_PARTY = 100
 
 
@@ -1014,6 +1159,12 @@ class EnvironmentDefinition(FrozenModel):
         description="The Agent runs until the horizon: a reply with no tool call waits "
         "rather than ending the episode. Needs a clock.",
     )
+    wake: Wake | None = Field(
+        default=None,
+        description="Run in real time: the built-in wait sleeps on the wall clock until "
+        "an App's event, these scheduled times, the Agent's own wake_me, or the session's "
+        "end wakes it. Adds wait, wake_me, and need.",
+    )
     allow_finish: bool | None = Field(
         default=None,
         description="Whether the Agent may end the episode itself. Unset, it may unless "
@@ -1035,7 +1186,7 @@ class EnvironmentDefinition(FrozenModel):
         data = handler(self)
         # An Environment without these serializes, and hashes, as it did before them.
         if isinstance(data, dict):
-            for key in ("party", "clock", "horizon", "allow_finish", "checkpoint_every"):
+            for key in ("party", "clock", "wake", "horizon", "allow_finish", "checkpoint_every"):
                 if getattr(self, key) is None:
                     data.pop(key, None)
             if not self.autonomous:
@@ -1114,6 +1265,13 @@ class EnvironmentDefinition(FrozenModel):
         exposed = [item.name for item in self.actions]
         clashes = sorted({name for name in exposed if exposed.count(name) > 1})
         if clashes:
+            built_in = {WAIT_ACTION, WAKE_ME_ACTION, NEED_ACTION} & set(clashes)
+            if self.wake is not None and built_in:
+                raise ValueError(
+                    f"Environment {self.name!r} runs in real time, which offers "
+                    f"{', '.join(sorted(built_in))}, and an App offers the same. Rename the "
+                    "App's action; the built-in wait already sleeps until the App's events."
+                )
             if self.clock is not None and WAIT_ACTION in clashes:
                 raise ValueError(
                     f"Environment {self.name!r} has a clock, which offers the wait action, "
@@ -1121,11 +1279,21 @@ class EnvironmentDefinition(FrozenModel):
                     "clock's wait move time and the App's advance() run the day."
                 )
             raise ValueError(f"Environment exposes duplicate action names: {clashes}")
+        if self.wake is not None and self.clock is not None:
+            raise ValueError(
+                f"Environment {self.name!r} sets both clock and wake. A clock is simulated "
+                "time and wake is real time; give one."
+            )
+        if self.wake is not None and self.party is not None:
+            raise ValueError(
+                f"Environment {self.name!r} sets wake and a party. Real time is for one "
+                "Agent for now."
+            )
         if self.clock is None:
             needs = [
                 name
                 for name, value in (
-                    ("autonomous", self.autonomous),
+                    ("autonomous", self.autonomous and self.wake is None),
                     ("horizon.sim_time", self.horizon is not None and self.horizon.sim_time),
                     (
                         "checkpoint_every.sim_time",
@@ -1137,7 +1305,7 @@ class EnvironmentDefinition(FrozenModel):
             if needs:
                 raise ValueError(
                     f"Environment {self.name!r} sets {', '.join(needs)}, which needs a clock, "
-                    "such as clock: {unit: day}."
+                    "such as clock: {unit: day}, or, for real time, wake."
                 )
         if self.checkpoint_every is not None and self.checkpoint_every.wall_seconds is not None:
             raise ValueError(
@@ -1185,6 +1353,8 @@ class EnvironmentDefinition(FrozenModel):
         built-in ``wait``, which belongs to no App.
         """
         actions = exposed_actions(self.apps)
+        if self.wake is not None:
+            return (*actions, *real_time_actions(self.wake))
         if self.clock is None:
             return actions
         return (*actions, wait_action(self.clock))
@@ -1281,10 +1451,13 @@ Secret = SecretReference
 __all__ = [
     "network_fields",
     "UNIT_SECONDS",
+    "NEED_ACTION",
     "WAIT_ACTION",
+    "WAKE_ME_ACTION",
     "WALL_UNITS",
     "Clock",
     "Every",
+    "Wake",
     "Horizon",
     "EnvironmentIdentity",
     "EnvironmentDefinition",

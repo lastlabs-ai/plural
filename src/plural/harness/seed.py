@@ -495,7 +495,14 @@ class _Session:
         """
         actions = ", ".join(sorted(self.actions)) or "none"
         ending = (
-            "Replying without a tool call lets time pass until something happens."
+            (
+                "You run for the whole session in real time and never need to end it. "
+                "Replying without a tool call sleeps until something needs you: an event "
+                "such as an order filling, your schedule, a wake_me you set, or the "
+                "session's end. When you wake, you're told why."
+            )
+            if self.autonomous and self.environment.raw.get("wake")
+            else "Replying without a tool call lets time pass until something happens."
             if self.autonomous
             else (
                 "Call finish(summary) when the task is done."

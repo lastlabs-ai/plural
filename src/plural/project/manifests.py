@@ -31,6 +31,7 @@ from plural.environments.definition import (
     HarnessPolicy,
     Horizon,
     Party,
+    Wake,
 )
 from plural.tasks import BenchmarkRelease, without_reset_options
 
@@ -132,9 +133,17 @@ class EnvironmentManifest(ManifestModel):
         default=None,
         description="When the episode ends on its own, such as {sim_time: 365}.",
     )
+    wake: Wake | None = Field(
+        default=None,
+        description=(
+            "Run in real time, such as {every: 30m, at: ['09:35'], timezone: "
+            "America/New_York}. The built-in wait sleeps until an App's event, these times, "
+            "the Agent's own wake_me, or the session's end."
+        ),
+    )
     autonomous: bool = Field(
         default=False,
-        description="Run until the horizon: a reply with no tool call waits. Needs a clock.",
+        description="Keep the Agent going: a reply with no tool call waits. Needs a clock or wake.",
     )
     allow_finish: bool | None = Field(
         default=None,

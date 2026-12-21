@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Real-time Environments. An Environment with `wake:` runs in real time: the built-in `wait` sleeps on the wall clock until something needs the Agent, and `autonomous: true` keeps it going all session. It wakes on an App's events, the Environment's schedule (`wake: {every: 30m, at: ["09:35"], timezone: ...}`), a `wake_me` the Agent set, or the end of its live segment, and is told why. Plural adds `wait`, `wake_me` and `need` (what the Agent lacks, for the run's owner).
+- `@action(read_only=True, every="30s")`: the App host also calls the action on its own while the Agent sleeps, and each `plural.Event` it returns goes to the Agent's inbox and wakes it, once per `key`.
+
+### Fixed
+
+- A live or detached sandbox finds each hosted Agent by its Agent id. A seed-harness Agent's binding hash includes the project's folder, so the sandbox never matched its Trials and the run's record never reached the platform: the Job stayed queued with no traces. Reporting errors now go to the sandbox's log instead of being kept silently.
+
 ## [0.44.8] - 2026-12-18
 
 ### Fixed

@@ -26,6 +26,7 @@ from plural.environments.definition import (
     HarnessPolicy,
     Horizon,
     Party,
+    Wake,
 )
 
 if TYPE_CHECKING:
@@ -85,6 +86,7 @@ class Environment:
     metadata: dict[str, Any] = {}
     party: Party | int | Mapping[str, int] | None = None
     clock: Clock | Mapping[str, Any] | None = None
+    wake: Wake | Mapping[str, Any] | None = None
     horizon: Horizon | Mapping[str, Any] | None = None
     autonomous: bool = False
     allow_finish: bool | None = None
@@ -106,6 +108,7 @@ class Environment:
         limits: ExecutionLimits | None = None,
         party: Party | int | Mapping[str, int] | None = None,
         clock: Clock | Mapping[str, Any] | None = None,
+        wake: Wake | Mapping[str, Any] | None = None,
         horizon: Horizon | Mapping[str, Any] | None = None,
         autonomous: bool | None = None,
         allow_finish: bool | None = None,
@@ -146,6 +149,8 @@ class Environment:
         self.party = None if chosen is None else Party.model_validate(chosen)
         given_clock = type(self).clock if clock is None else clock
         self.clock = None if given_clock is None else Clock.model_validate(given_clock)
+        given_wake = type(self).wake if wake is None else wake
+        self.wake = None if given_wake is None else Wake.model_validate(given_wake)
         given_horizon = type(self).horizon if horizon is None else horizon
         self.horizon = None if given_horizon is None else Horizon.model_validate(given_horizon)
         self.autonomous = type(self).autonomous if autonomous is None else autonomous
@@ -273,6 +278,7 @@ class Environment:
             limits=self.limits,
             party=None if self.party is None else Party.model_validate(self.party),
             clock=None if self.clock is None else Clock.model_validate(self.clock),
+            wake=None if self.wake is None else Wake.model_validate(self.wake),
             horizon=None if self.horizon is None else Horizon.model_validate(self.horizon),
             autonomous=self.autonomous,
             allow_finish=self.allow_finish,
@@ -323,6 +329,7 @@ class Environment:
             limits=definition.limits,
             party=definition.party,
             clock=definition.clock,
+            wake=definition.wake,
             horizon=definition.horizon,
             autonomous=definition.autonomous,
             allow_finish=definition.allow_finish,

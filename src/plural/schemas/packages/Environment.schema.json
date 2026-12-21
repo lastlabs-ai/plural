@@ -1050,6 +1050,41 @@
       ],
       "title": "SecretReference",
       "type": "object"
+    },
+    "Wake": {
+      "additionalProperties": false,
+      "description": "When an Agent in a real-time Environment is woken, besides its own reasons.\n\nAn Environment with ``wake`` runs in real time: the built-in ``wait``\nsleeps on the wall clock until something wakes the Agent. That is an App's\nevent, such as an order filling; one of these scheduled times; a\n``wake_me`` the Agent set itself; or the end of its session.\n\nExamples:\n    >>> Wake.model_validate(\n    ...     {\"every\": \"30m\", \"at\": [\"09:35\"], \"timezone\": \"America/New_York\"}\n    ... ).every_seconds\n    1800.0",
+      "properties": {
+        "at": {
+          "description": "Clock times to wake the Agent each day, such as 09:35, in timezone.",
+          "items": {
+            "type": "string"
+          },
+          "title": "At",
+          "type": "array"
+        },
+        "every": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Wake the Agent this often, such as 30m or 1h.",
+          "title": "Every"
+        },
+        "timezone": {
+          "default": "UTC",
+          "description": "The time zone of at, such as America/New_York.",
+          "title": "Timezone",
+          "type": "string"
+        }
+      },
+      "title": "Wake",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -1196,6 +1231,18 @@
       "default": "0.1.0",
       "title": "Version",
       "type": "string"
+    },
+    "wake": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Wake"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Run in real time: the built-in wait sleeps on the wall clock until an App's event, these scheduled times, the Agent's own wake_me, or the session's end wakes it. Adds wait, wake_me, and need."
     }
   },
   "required": [

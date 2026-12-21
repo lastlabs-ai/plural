@@ -125,6 +125,14 @@ def environment_payload(task: TaskDefinition, *, hosted: bool | None = None) -> 
             if environment.clock is not None
             else {}
         ),
+        **(
+            {
+                "wake": environment.wake.model_dump(mode="json"),
+                "autonomous": environment.autonomous,
+            }
+            if environment.wake is not None
+            else {}
+        ),
         **({} if environment.finish_allowed else {"allow_finish": False}),
         **(
             {"turn_command": list((*HOST_COMMAND, "turn"))}

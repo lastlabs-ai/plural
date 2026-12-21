@@ -25,6 +25,7 @@ from plural.environments.definition import (
     Secret,
     SecretReference,
 )
+from plural.environments.events import Event
 from plural.environments.types import Observation, State, initial
 
 if TYPE_CHECKING:
@@ -54,6 +55,7 @@ __all__ = [
     "EnvironmentDefinition",
     "EnvironmentResource",
     "EnvironmentRuntime",
+    "Event",
     "ExecutionLimits",
     "Party",
     "Guardrail",

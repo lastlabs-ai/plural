@@ -407,6 +407,7 @@ def _build_environment(
             limits=manifest.limits,
             party=manifest.party,
             clock=manifest.clock,
+            wake=manifest.wake,
             horizon=manifest.horizon,
             autonomous=manifest.autonomous,
             allow_finish=manifest.allow_finish,

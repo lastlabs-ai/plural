@@ -27,6 +27,7 @@ TOP_LEVEL = {
     "State",
     "action",
     "initial",
+    "Event",
     "Environment",
     "Runtime",
     "Task",

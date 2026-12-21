@@ -403,6 +403,30 @@ class _Control:
         return {**payload, "mac": _mac(self.token, str(request.get("nonce") or ""), payload)}
 
 
+WAKE_POLL_SECONDS = 0.5
+"""How often a sleeping real-time wait looks for a reason to wake."""
+
+
+def _sleeps(host: AppHost, request: Mapping[str, Any]) -> bool:
+    """Plan a real-time wait for ``request``, when it is one, so the server can sleep it.
+
+    Returns:
+        True when the caller should sleep until :meth:`AppHost.woken`.
+    """
+    from plural.environments.definition import WAIT_ACTION
+
+    if request.get("op") != "step" or host.wake is None:
+        return False
+    if host.routes.get(str(request.get("action"))) != ("", WAIT_ACTION):
+        return False
+    arguments = request.get("arguments")
+    with host.lock:
+        if not host.started or host.finished:
+            return False
+        planned = host.plan_wait(arguments if isinstance(arguments, dict) else {})
+    return "error" not in planned
+
+
 def _handle(
     host: AppHost, private: Path, request: dict[str, Any], control: _Control
 ) -> tuple[dict[str, Any], bool]:
@@ -686,6 +710,12 @@ def serve(root: Path, private: Path | None = None) -> None:
             elif stopping.is_set():
                 response = stopped
             else:
+                if _sleeps(host, request):
+                    # A real-time wait sleeps here, off the lock, so the runner's
+                    # controls and the Apps' background actions go on meanwhile.
+                    while not stopping.is_set() and not exited.is_set() and not host.woken():
+                        activity[0] = time.monotonic()
+                        time.sleep(WAKE_POLL_SECONDS)
                 pending = _Pending(request)
                 work.put(pending)
                 while not pending.done.wait(1.0) and not exited.is_set():

@@ -2122,6 +2122,51 @@ that breaks character puts a
 [`sim_leak`](https://pluralintel.com/docs/operations/integrity#flag-suspicious-trials) integrity flag on the
 Trial.
 
+## Real time
+
+A live world, such as a market, doesn't wait for the Agent. Give the Environment
+`wake` instead of a `clock`, and the Agent runs in real time for its whole session:
+
+```yaml
+# part of environments/market/environment.yaml
+autonomous: true         # a reply with no action sleeps instead of ending the episode
+wake:
+  every: 30m             # a regular check-in
+  at: ["09:35", "15:45"] # and these clock times each day
+  timezone: America/New_York
+```
+
+Plural adds three actions:
+
+- `wait(minutes=None, until=None)` sleeps until something needs the Agent, and
+  returns why it woke and what happened meanwhile. A reply with no action does the
+  same.
+- `wake_me(note, minutes=None, at=None)` sets the Agent's own reminder, such as
+  "recheck the SPY order at 11:00".
+- `need(what, why)` tells the run's owner what the Agent lacks, such as a data
+  source, and how it would change its decisions.
+
+The Agent wakes on its schedule, on a `wake_me`, at the end of its session, and on an
+App's events. An action with `every=` is one the App host also calls on its own while
+the Agent sleeps. Each `Event` it returns goes to the Agent's inbox and wakes it:
+
+```python
+from plural import App, Event, State, action
+
+class Book(State):
+    filled: list[str] = []
+
+class Broker(App[Book]):
+    @action(read_only=True, every="30s")
+    def fills(self) -> list[Event]:
+        """Your orders that filled since you last looked."""
+        return [Event(f"Filled {order}", key=order) for order in self.state.filled]
+```
+
+An event's `key` makes it one event however many times the action sees it. An event
+with `wakes=False` waits for the Agent's next wake. The Agent can call the action
+itself too, and reads the events as lines.
+
 ## Connect Tasks
 
 Each [Task](https://pluralintel.com/docs/project/tasks) reuses the Environment with its own instructions, case data,
@@ -12976,7 +13021,7 @@ from the state of several Apps.
 ```
 
 ```python
-plural.Environment(*, apps: 'Iterable[App[Any]]' = (), runtime: 'EnvironmentRuntime | Mapping[str, Any] | None' = None, name: 'str | None' = None, version: 'str | None' = None, description: 'str | None' = None, overview: 'str | None' = None, readme: 'str | None' = None, resources: 'Iterable[EnvironmentResource]' = (), guardrails: 'Iterable[Guardrail]' = (), harness_policy: 'HarnessPolicy | None' = None, limits: 'ExecutionLimits | None' = None, party: 'Party | int | Mapping[str, int] | None' = None, clock: 'Clock | Mapping[str, Any] | None' = None, horizon: 'Horizon | Mapping[str, Any] | None' = None, autonomous: 'bool | None' = None, allow_finish: 'bool | None' = None, checkpoint_every: 'Every | Mapping[str, Any] | None' = None, metadata: 'dict[str, Any] | None' = None, source: 'str | Path | None' = None) -> 'None'
+plural.Environment(*, apps: 'Iterable[App[Any]]' = (), runtime: 'EnvironmentRuntime | Mapping[str, Any] | None' = None, name: 'str | None' = None, version: 'str | None' = None, description: 'str | None' = None, overview: 'str | None' = None, readme: 'str | None' = None, resources: 'Iterable[EnvironmentResource]' = (), guardrails: 'Iterable[Guardrail]' = (), harness_policy: 'HarnessPolicy | None' = None, limits: 'ExecutionLimits | None' = None, party: 'Party | int | Mapping[str, int] | None' = None, clock: 'Clock | Mapping[str, Any] | None' = None, wake: 'Wake | Mapping[str, Any] | None' = None, horizon: 'Horizon | Mapping[str, Any] | None' = None, autonomous: 'bool | None' = None, allow_finish: 'bool | None' = None, checkpoint_every: 'Every | Mapping[str, Any] | None' = None, metadata: 'dict[str, Any] | None' = None, source: 'str | Path | None' = None) -> 'None'
 ```
 
 ### plural.Environment.on_step
@@ -13074,13 +13119,28 @@ Args:
     read_only: The action never changes state. Verifiers may call only
         read-only actions after the episode.
     timeout_seconds: How long one call may run.
+    every: In a real-time Environment (one with ``wake``), the App host also
+        calls the action itself this often, such as ``30s``, with no
+        arguments, while the Agent sleeps. Each :class:`~plural.Event` it
+        returns goes to the Agent's inbox and wakes it. Needs ``read_only``.
 
 Returns:
     The original method (decorator) or a decorator.
+
+Raises:
+    ValueError: When ``every`` is not a duration, or the action isn't read-only.
+
+Examples:
+    >>> @action(read_only=True, every="30s")
+    ... def fills() -> list:
+    ...     "Orders that filled since the last look."
+    ...     return []
+    >>> action_options(fills)["every_seconds"]
+    30.0
 ```
 
 ```python
-plural.action(fn: 'Callable[..., Any] | None' = None, *, name: 'str | None' = None, read_only: 'bool' = False, timeout_seconds: 'float' = 30) -> 'Any'
+plural.action(fn: 'Callable[..., Any] | None' = None, *, name: 'str | None' = None, read_only: 'bool' = False, timeout_seconds: 'float' = 30, every: 'str | None' = None) -> 'Any'
 ```
 
 ## plural.CodeVerifier
@@ -17463,6 +17523,7 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [ToolOverride](#tooloverride)
 - [VerifierRuntime](#verifierruntime)
 - [VolumeVersion](#volumeversion)
+- [Wake](#wake)
 
 ## Environment
 
@@ -17484,6 +17545,7 @@ Schema-v2 Environment: Apps composed with one Runtime and one set of limits.
 - **`clock`** — `Clock | null`; optional. Default: `null`. Simulated time. With a clock the Environment offers a wait action, its Apps' scheduled events happen as time passes, and each observation starts with the time.
 - **`horizon`** — `Horizon | null`; optional. Default: `null`. When the episode ends on its own: after sim_time clock units or max_steps steps, with stop reason horizon_reached.
 - **`autonomous`** — `boolean`; optional. Default: `false`. The Agent runs until the horizon: a reply with no tool call waits rather than ending the episode. Needs a clock.
+- **`wake`** — `Wake | null`; optional. Default: `null`. Run in real time: the built-in wait sleeps on the wall clock until an App's event, these scheduled times, the Agent's own wake_me, or the session's end wakes it. Adds wait, wake_me, and need.
 - **`allow_finish`** — `boolean | null`; optional. Default: `null`. Whether the Agent may end the episode itself. Unset, it may unless the Environment is autonomous.
 - **`checkpoint_every`** — `Every | null`; optional. Default: `null`. How often the Job saves a run checkpoint, every sim_time clock units or steps steps, so a Trial whose runner dies can be resumed.
 - **`metadata`** — `object`; optional.
@@ -18054,6 +18116,14 @@ One immutable version of one Volume, as a memory provider names it.
 - **`provider`** — `string`; required. Constraints: `{"minLength": 1}`. The memory provider, such as plural.
 - **`volume_id`** — `string`; required. Constraints: `{"minLength": 1}`. The Volume, as the provider names it.
 - **`version`** — `string`; required. Constraints: `{"minLength": 1}`. The version, as the provider names it.
+
+## Wake
+
+When an Agent in a real-time Environment is woken, besides its own reasons.
+
+- **`every`** — `string | null`; optional. Default: `null`. Wake the Agent this often, such as 30m or 1h.
+- **`at`** — `array of string`; optional. Clock times to wake the Agent each day, such as 09:35, in timezone.
+- **`timezone`** — `string`; optional. Default: `"UTC"`. The time zone of at, such as America/New_York.
 
 
 # Glossary

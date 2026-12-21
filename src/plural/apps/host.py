@@ -29,14 +29,14 @@ import traceback
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from plural.apps.base import App, observation_payload
 from plural.apps.workspace import BUNDLE_FILE, WorkspaceSnapshots
 from plural.common import described
-from plural.environments.definition import WAIT_ACTION
+from plural.environments.definition import NEED_ACTION, WAIT_ACTION, WAKE_ME_ACTION
 from plural.parts import reported_parts
 from plural.snapshots import Snapshotter
 from plural.verifiers import Step, StepTask
@@ -308,6 +308,19 @@ class AppHost:
         """What turn limits are timed by; tests swap in their own."""
         self._wall_stop = threading.Event()
         self._wall_thread: threading.Thread | None = None
+        self.wake = self.definition.wake
+        """Real time, when set: wait sleeps until an event, a scheduled time, or a wake_me."""
+        self.inbox: list[dict[str, Any]] = []
+        """Events the Apps' background actions found, waiting for the Agent's next wake."""
+        self.follow_ups: list[dict[str, Any]] = []
+        """The Agent's own wake_me reminders: when, and its note."""
+        self.needs: list[dict[str, Any]] = []
+        """What the Agent said it lacks, with need, for the run's owner."""
+        self._seen_events: set[str] = set()
+        self._wake_origin: float | None = None
+        self._wait_plan: dict[str, Any] | None = None
+        self._poll_stop = threading.Event()
+        self._poll_thread: threading.Thread | None = None
         self.live = False
         """Whether this host serves a live run's segment: it checkpoints after every
         step, measures as soon as a resumed segment starts, and never exits idle."""
@@ -596,6 +609,7 @@ class AppHost:
         """
         self.finished = True
         self._wall_stop.set()
+        self._poll_stop.set()
         report = self.report()
         if self.snapshots is not None and self.snapshots.available:
             # What the Harness left behind, for Verifiers that read the workspace.
@@ -668,6 +682,7 @@ class AppHost:
         if self._wall_hooks():
             self._measure_wall(self._wall_hooks())
             self._start_wall_clock()
+        self._start_real_time()
         if len(texts) == 1:
             observation, rendered = texts[0][1], texts[0][2]
         elif texts:
@@ -740,6 +755,8 @@ class AppHost:
             item.seat = seat
         try:
             route = None if unknown else self.routes.get(name)
+            if self.wake is not None and route is not None and route[0] == "":
+                return self._real_time_step(route[1], arguments)
             if self.clock is not None and route == ("", WAIT_ACTION):
                 return self._wait(arguments)
             envelope = self._run(name, arguments, unknown=unknown)
@@ -1183,6 +1200,296 @@ class AppHost:
             now=self.now,
         )
         self._measure_hook(hook, step, "", at=at)
+
+    # Real time: wait, wake_me, need, and the Apps' background actions.
+
+    def _zone(self) -> Any:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(self.wake.timezone if self.wake is not None else "UTC")
+
+    def _clock_label(self, at: float | None = None) -> str:
+        moment = datetime.fromtimestamp(self.wall_time() if at is None else at, self._zone())
+        return moment.strftime("%H:%M")
+
+    def _clock_time(self, text: str, after: float) -> float | None:
+        """The next moment after ``after`` that the clock reads ``text``, such as 14:30.
+
+        Returns:
+            Seconds since the epoch, or ``None`` when ``text`` isn't a clock time.
+        """
+        try:
+            hours, minutes = (int(part) for part in str(text).strip().split(":"))
+        except ValueError:
+            return None
+        if not (0 <= hours < 24 and 0 <= minutes < 60):
+            return None
+        zone = self._zone()
+        moment = datetime.fromtimestamp(after, zone).replace(
+            hour=hours, minute=minutes, second=0, microsecond=0
+        )
+        if moment.timestamp() <= after:
+            moment = (moment + timedelta(days=1)).replace(hour=hours, minute=minutes)
+        return moment.timestamp()
+
+    def next_scheduled(self, after: float) -> float | None:
+        """The Environment's next scheduled wake after ``after``: its ``every`` or ``at``.
+
+        Returns:
+            Seconds since the epoch, or ``None`` when nothing is scheduled.
+        """
+        if self.wake is None:
+            return None
+        found: list[float] = []
+        every = self.wake.every_seconds
+        if every:
+            origin = self._wake_origin if self._wake_origin is not None else after
+            found.append(origin + (math.floor((after - origin) / every) + 1) * every)
+        for text in self.wake.at:
+            moment = self._clock_time(text, after)
+            if moment is not None:
+                found.append(moment)
+        return min(found) if found else None
+
+    def _start_real_time(self) -> None:
+        """Start calling each App action with ``every`` on its period, once, in real time."""
+        if self.wake is None or self._poll_thread is not None or self.finished:
+            return
+        if self._wake_origin is None:
+            self._wake_origin = self.wall_time()
+        from plural.environments.action_registry import action_options, iter_env_actions
+
+        pollers: list[tuple[str, str, Callable[..., Any], float]] = []
+        for app_name, app in self.apps.items():
+            for name, func in iter_env_actions(type(app)):
+                every = action_options(func).get("every_seconds")
+                if every:
+                    pollers.append((app_name, name, func, float(every)))
+        if not pollers:
+            return
+        self._poll_stop.clear()
+        self._poll_thread = threading.Thread(
+            target=self._poll_loop, args=(pollers,), name="plural-events", daemon=True
+        )
+        self._poll_thread.start()
+
+    def _poll_loop(self, pollers: Sequence[tuple[str, str, Callable[..., Any], float]]) -> None:
+        """Call each background action on its period, holding the lock, until the episode ends."""
+        due = [self.wall_time() for _ in pollers]
+        while not self._poll_stop.is_set():
+            now = self.wall_time()
+            ready = [index for index, moment in enumerate(due) if moment <= now]
+            if not ready:
+                soonest = min(due) - now
+                real = soonest / self._wall_speed if self._wall_speed > 0 else _WALL_POLL_SECONDS
+                self._poll_stop.wait(min(max(real, 0.05), _WALL_POLL_SECONDS))
+                continue
+            for index in ready:
+                app_name, name, func, every = pollers[index]
+                with self.lock:
+                    if self._poll_stop.is_set() or self.finished or self.segment_over:
+                        return
+                    try:
+                        found = func(self.apps[app_name])
+                    except Exception as exc:  # noqa: BLE001 - one failed look never stops the rest
+                        print(
+                            f"plural: {app_name}.{name} failed: {described(exc)}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        found = None
+                    self.deliver(found, source=f"{app_name}.{name}")
+                while due[index] <= now:
+                    due[index] += every
+
+    def deliver(self, found: Any, *, source: str = "") -> int:
+        """Put what a background action returned in the Agent's inbox, each event once.
+
+        Returns:
+            How many new events arrived.
+        """
+        from plural.environments.events import Event
+
+        if found is None:
+            return 0
+        items = [found] if isinstance(found, Event | str) else list(found)
+        added = 0
+        at = self.wall_time()
+        for item in items:
+            event = item if isinstance(item, Event) else Event(str(item))
+            if not event.text:
+                continue
+            key = f"{source}:{event.key}" if event.key is not None else None
+            if key is not None:
+                if key in self._seen_events:
+                    continue
+                self._seen_events.add(key)
+            self.inbox.append({"at": at, "text": self._redact(event.text), "wakes": event.wakes})
+            added += 1
+        return added
+
+    def plan_wait(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Start a real-time wait: when it ends at the latest, or why it can't.
+
+        The App host's server sleeps outside the lock until :meth:`woken`
+        says so, then runs the wait step, which reports why.
+
+        Returns:
+            ``{"deadline": seconds or None}``, or ``{"error": why}``.
+        """
+        now = self.wall_time()
+        unknown = sorted(str(key) for key in arguments if key not in {"minutes", "until"})
+        if unknown:
+            return {"error": f"wait takes minutes or until, not {', '.join(unknown)}"}
+        asked: float | None = None
+        minutes = arguments.get("minutes")
+        until = arguments.get("until")
+        if minutes is not None:
+            try:
+                asked = now + float(minutes) * 60
+            except (TypeError, ValueError):
+                return {"error": f"minutes must be a number, not {minutes!r}"}
+            if not math.isfinite(asked) or float(minutes) <= 0:
+                return {"error": "minutes must be more than 0"}
+        if until is not None:
+            moment = self._clock_time(str(until), now)
+            if moment is None:
+                return {"error": f"until must be a clock time such as 14:30, not {until!r}"}
+            asked = moment if asked is None else min(asked, moment)
+        candidates = [item for item in (asked, self.next_scheduled(now)) if item is not None]
+        candidates += [float(item["at"]) for item in self.follow_ups]
+        deadline = min(candidates) if candidates else None
+        self._wait_plan = {"started": now, "asked": asked, "deadline": deadline}
+        return {"deadline": deadline}
+
+    def woken(self) -> bool:
+        """Whether a real-time wait should end now: an event, its time, or the session's end.
+
+        Returns:
+            True when the wait should end.
+        """
+        if self.finished or self.segment_over is not None:
+            return True
+        if any(item["wakes"] for item in self.inbox):
+            return True
+        plan = self._wait_plan
+        deadline = None if plan is None else plan.get("deadline")
+        return deadline is not None and self.wall_time() >= float(deadline) - 0.5
+
+    def _real_time_step(self, action: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """One of the built-in real-time actions: wait, wake_me, or need.
+
+        Returns:
+            The step's envelope.
+        """
+        problem: str | None = None
+        info: dict[str, Any] = {}
+        observation: Any = None
+        rendered = ""
+        now = self.wall_time()
+        zone = self.wake.timezone if self.wake is not None else "UTC"
+        if action == WAIT_ACTION:
+            plan = self._wait_plan
+            if plan is None:
+                # Called directly, not through the server's sleep: report what is due now.
+                checked = self.plan_wait(arguments)
+                problem = checked.get("error")
+                plan = self._wait_plan
+            self._wait_plan = None
+            if problem is None and plan is not None:
+                reasons, lines = self._woke(plan, now)
+                rendered = "\n".join(
+                    [
+                        f"It is {self._clock_label(now)} ({zone}). You woke: {'; '.join(reasons)}.",
+                        *lines,
+                    ]
+                )
+                observation = {"text": rendered, "woke": reasons, "now": now}
+                info["woke"] = reasons
+        elif action == WAKE_ME_ACTION:
+            note = str(arguments.get("note") or "").strip()
+            minutes = arguments.get("minutes")
+            at = arguments.get("at")
+            moment: float | None = None
+            if not note:
+                problem = "wake_me needs a note: what to do when you wake"
+            elif minutes is not None:
+                try:
+                    moment = now + float(minutes) * 60
+                except (TypeError, ValueError):
+                    problem = f"minutes must be a number, not {minutes!r}"
+                else:
+                    if not float(minutes) > 0:
+                        problem = "minutes must be more than 0"
+            elif at is not None:
+                moment = self._clock_time(str(at), now)
+                if moment is None:
+                    problem = f"at must be a clock time such as 15:45, not {at!r}"
+            else:
+                problem = "wake_me needs minutes or at"
+            if problem is None and moment is not None:
+                self.follow_ups.append({"at": moment, "note": note})
+                rendered = f"I'll wake you at {self._clock_label(moment)} ({zone}): {note}"
+                observation = {"text": rendered, "at": moment}
+        elif action == NEED_ACTION:
+            what = str(arguments.get("what") or "").strip()
+            why = str(arguments.get("why") or "").strip()
+            if not what or not why:
+                problem = "need takes what you need and why it would change what you do"
+            else:
+                entry = {"what": what, "why": why, "at": now, "step": self.steps + 1}
+                self.needs.append(entry)
+                info["need"] = entry
+                rendered = "Noted. The run's owner sees what you need."
+                observation = {"text": rendered}
+        else:
+            problem = f"Unknown action {action!r}"
+        self.steps += 1
+        self.turns += 1
+        self._record_states(self.steps, action=action, error=problem)
+        self._snapshot_workspace(self.steps)
+        envelope = self._logged(
+            self._envelope(
+                "step",
+                action=action,
+                observation=observation,
+                rendered=rendered,
+                info={"step": self.steps, **info, **({"error": problem} if problem else {})},
+                view=None if problem else self._view(None),
+            ),
+            arguments,
+        )
+        self._after_step()
+        return envelope
+
+    def _woke(self, plan: Mapping[str, Any], now: float) -> tuple[list[str], list[str]]:
+        """Why a wait ended, and what to tell the Agent: events and its own reminders.
+
+        Returns:
+            The reasons and the lines that follow them.
+        """
+        reasons: list[str] = []
+        lines: list[str] = []
+        if self.segment_over is not None:
+            reasons.append("the session is ending")
+        events, self.inbox = self.inbox, []
+        if events:
+            reasons.append(f"{len(events)} new event{'s' if len(events) != 1 else ''}")
+            lines += [f"[{self._clock_label(item['at'])}] {item['text']}" for item in events]
+        due = [item for item in self.follow_ups if float(item["at"]) <= now + 0.5]
+        if due:
+            self.follow_ups = [item for item in self.follow_ups if item not in due]
+            reasons.append("your reminder")
+            lines += [f"Your reminder: {item['note']}" for item in due]
+        scheduled = self.next_scheduled(float(plan["started"]))
+        if scheduled is not None and scheduled <= now + 0.5:
+            reasons.append("your scheduled check-in")
+        asked = plan.get("asked")
+        if asked is not None and float(asked) <= now + 0.5:
+            reasons.append("the time you asked for")
+        if not reasons:
+            reasons.append("nothing yet")
+        return reasons, lines
 
     # Wall-clock measurement.
 
@@ -1639,6 +1946,7 @@ class AppHost:
             # A resumed live segment measures as it opens, then once each period.
             self._measure_wall(self._wall_hooks())
         self._start_wall_clock()
+        self._start_real_time()
         return self.opening
 
     def _allowed(self) -> set[str] | None:
@@ -1862,9 +2170,10 @@ class AppHost:
     def close(self) -> None:
         """Stop the wall clock and close every App, ignoring failures so each gets the chance."""
         self._wall_stop.set()
-        thread = self._wall_thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=WALL_JOIN_SECONDS)
+        self._poll_stop.set()
+        for thread in (self._wall_thread, self._poll_thread):
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=WALL_JOIN_SECONDS)
         for app in self.apps.values():
             with contextlib.suppress(Exception):
                 app.close()

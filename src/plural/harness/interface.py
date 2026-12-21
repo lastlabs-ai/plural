@@ -285,6 +285,23 @@ ACTION_TIMEOUT_SECONDS = 600.0
 """How long one call to the App host (an action, a turn check) may take by default."""
 
 
+def _longest(default: float | None, declared: Any) -> float | None:
+    """The time limit for one action: the default, or longer when the action declares it.
+
+    A real-time ``wait`` declares a day, so it isn't cut off while it sleeps.
+
+    Returns:
+        Seconds, or ``None`` for no limit.
+    """
+    if default is None:
+        return None
+    try:
+        own = float(declared) + 30.0
+    except (TypeError, ValueError):
+        return default
+    return max(default, own)
+
+
 class HarnessEnvironment:
     """Environment controls supplied to ``Harness.run``.
 
@@ -319,19 +336,18 @@ class HarnessEnvironment:
         self.truncated = False
 
     def _call_host(
-        self, what: str, args: list[str], **options: Any
+        self, what: str, args: list[str], *, seconds: float | None = None, **options: Any
     ) -> subprocess.CompletedProcess[bytes]:
-        """Run one App host command within ``action_timeout_seconds``.
+        """Run one App host command within ``seconds``, or ``action_timeout_seconds``.
 
         Raises:
             TimeoutError: When the host didn't answer in time.
         """
+        limit = self.action_timeout_seconds if seconds is None else seconds
         try:
-            return subprocess.run(args, timeout=self.action_timeout_seconds, **options)
+            return subprocess.run(args, timeout=limit, **options)
         except subprocess.TimeoutExpired as exc:
-            raise TimeoutError(
-                f"The App host didn't answer {what} within {self.action_timeout_seconds:g} s"
-            ) from exc
+            raise TimeoutError(f"The App host didn't answer {what} within {limit:g} s") from exc
 
     @property
     def observation(self) -> Any:
@@ -504,6 +520,7 @@ class HarnessEnvironment:
             step, view, signals = self._exec(
                 tuple(str(item) for item in raw_command),
                 stdin=json.dumps(arguments).encode(),
+                seconds=_longest(self.action_timeout_seconds, declaration.get("timeout_seconds")),
             )
         except Exception as exc:
             if self._recorder and started:
@@ -593,7 +610,11 @@ class HarnessEnvironment:
             time.sleep(poll_seconds)
 
     def _exec(
-        self, command: tuple[str, ...], stdin: bytes | None = None
+        self,
+        command: tuple[str, ...],
+        stdin: bytes | None = None,
+        *,
+        seconds: float | None = None,
     ) -> tuple[HarnessStep, dict[str, Any] | None, list[dict[str, Any]]]:
         from plural.harness.native_runner import (
             STEP_PROTOCOL,
@@ -605,6 +626,7 @@ class HarnessEnvironment:
         completed = self._call_host(
             "the action",
             _local_command(list(command)),
+            seconds=seconds,
             cwd=_workspace_path(self.workspace),
             env=_action_environment(self.raw),
             input=stdin,

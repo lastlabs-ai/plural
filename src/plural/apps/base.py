@@ -688,6 +688,15 @@ def observation_payload(value: Any) -> tuple[Any, str]:
     """
     if value is None:
         return None, ""
+    from plural.environments.events import Event
+
+    if isinstance(value, Event) or (
+        isinstance(value, list | tuple) and value and all(isinstance(i, Event) for i in value)
+    ):
+        # What an every= action found reads as lines when the Agent calls it itself.
+        events = [value] if isinstance(value, Event) else list(value)
+        text = "\n".join(item.text for item in events)
+        return {"text": text, "events": [item.text for item in events]}, text
     if isinstance(value, Observation):
         payload = value.model_dump(mode="json", exclude={"parts"})
         if value.parts:

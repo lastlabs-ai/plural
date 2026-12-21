@@ -266,6 +266,54 @@ that breaks character puts a
 [`sim_leak`](../operations/integrity.md#flag-suspicious-trials) integrity flag on the
 Trial.
 
+## Real time
+
+A live world, such as a market, doesn't wait for the Agent. Give the Environment
+`wake` instead of a `clock`, and the Agent runs in real time for its whole session:
+
+<!-- example: not run, a fragment of a real-time Environment -->
+```yaml
+# part of environments/market/environment.yaml
+autonomous: true         # a reply with no action sleeps instead of ending the episode
+wake:
+  every: 30m             # a regular check-in
+  at: ["09:35", "15:45"] # and these clock times each day
+  timezone: America/New_York
+```
+
+Plural adds three actions:
+
+- `wait(minutes=None, until=None)` sleeps until something needs the Agent, and
+  returns why it woke and what happened meanwhile. A reply with no action does the
+  same.
+- `wake_me(note, minutes=None, at=None)` sets the Agent's own reminder, such as
+  "recheck the SPY order at 11:00".
+- `need(what, why)` tells the run's owner what the Agent lacks, such as a data
+  source, and how it would change its decisions.
+
+The Agent wakes on its schedule, on a `wake_me`, at the end of its session, and on an
+App's events. An action with `every=` is one the App host also calls on its own while
+the Agent sleeps. Each `Event` it returns goes to the Agent's inbox and wakes it:
+
+```python
+from plural import App, Event, State, action
+
+
+class Book(State):
+    filled: list[str] = []
+
+
+class Broker(App[Book]):
+    @action(read_only=True, every="30s")
+    def fills(self) -> list[Event]:
+        """Your orders that filled since you last looked."""
+        return [Event(f"Filled {order}", key=order) for order in self.state.filled]
+```
+
+An event's `key` makes it one event however many times the action sees it. An event
+with `wakes=False` waits for the Agent's next wake. The Agent can call the action
+itself too, and reads the events as lines.
+
 ## Connect Tasks
 
 Each [Task](tasks.md) reuses the Environment with its own instructions, case data,

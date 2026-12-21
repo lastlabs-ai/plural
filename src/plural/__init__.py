@@ -12,7 +12,7 @@ from importlib.metadata import PackageNotFoundError, version
 from plural._renamed import module_getattr
 from plural.agents import Agent
 from plural.apps import App
-from plural.environments import Environment, Runtime, State, action, initial
+from plural.environments import Environment, Event, Runtime, State, action, initial
 from plural.harness import (
     Harness,
     HarnessAgent,
@@ -163,6 +163,7 @@ __all__ = [
     "CodeVerifier",
     "Environment",
     "Episode",
+    "Event",
     "Harness",
     "HarnessAgent",
     "HarnessEnvironment",

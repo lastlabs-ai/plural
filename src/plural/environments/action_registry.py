@@ -28,6 +28,7 @@ def action(
     name: str | None = None,
     read_only: bool = False,
     timeout_seconds: float = 30,
+    every: str | None = None,
 ) -> Any:
     """Mark an :class:`~plural.apps.App` method as an action the Agent can take.
 
@@ -37,18 +38,45 @@ def action(
         read_only: The action never changes state. Verifiers may call only
             read-only actions after the episode.
         timeout_seconds: How long one call may run.
+        every: In a real-time Environment (one with ``wake``), the App host also
+            calls the action itself this often, such as ``30s``, with no
+            arguments, while the Agent sleeps. Each :class:`~plural.Event` it
+            returns goes to the Agent's inbox and wakes it. Needs ``read_only``.
 
     Returns:
         The original method (decorator) or a decorator.
+
+    Raises:
+        ValueError: When ``every`` is not a duration, or the action isn't read-only.
+
+    Examples:
+        >>> @action(read_only=True, every="30s")
+        ... def fills() -> list:
+        ...     "Orders that filled since the last look."
+        ...     return []
+        >>> action_options(fills)["every_seconds"]
+        30.0
     """
+    every_seconds: float | None = None
+    if every is not None:
+        from plural.environments.definition import wall_duration
+
+        every_seconds = wall_duration(every)
+        if not read_only:
+            raise ValueError(
+                "An action the App host calls on its own, with every=, must be read_only: "
+                "it reads the world for events and never changes it."
+            )
 
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         setattr(func, _ACTION_ATTR, name or func.__name__)
-        setattr(
-            func,
-            _ACTION_OPTIONS,
-            {"read_only": read_only, "timeout_seconds": float(timeout_seconds)},
-        )
+        options: dict[str, Any] = {
+            "read_only": read_only,
+            "timeout_seconds": float(timeout_seconds),
+        }
+        if every_seconds is not None:
+            options["every_seconds"] = every_seconds
+        setattr(func, _ACTION_OPTIONS, options)
         return func
 
     if fn is not None:

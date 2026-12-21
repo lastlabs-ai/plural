@@ -67,6 +67,7 @@ For Python-authored Environments, `runtime` is a required Environment parameter.
 - [ToolOverride](#tooloverride)
 - [VerifierRuntime](#verifierruntime)
 - [VolumeVersion](#volumeversion)
+- [Wake](#wake)
 
 ## Environment
 
@@ -88,6 +89,7 @@ Schema-v2 Environment: Apps composed with one Runtime and one set of limits.
 - **`clock`** — `Clock | null`; optional. Default: `null`. Simulated time. With a clock the Environment offers a wait action, its Apps' scheduled events happen as time passes, and each observation starts with the time.
 - **`horizon`** — `Horizon | null`; optional. Default: `null`. When the episode ends on its own: after sim_time clock units or max_steps steps, with stop reason horizon_reached.
 - **`autonomous`** — `boolean`; optional. Default: `false`. The Agent runs until the horizon: a reply with no tool call waits rather than ending the episode. Needs a clock.
+- **`wake`** — `Wake | null`; optional. Default: `null`. Run in real time: the built-in wait sleeps on the wall clock until an App's event, these scheduled times, the Agent's own wake_me, or the session's end wakes it. Adds wait, wake_me, and need.
 - **`allow_finish`** — `boolean | null`; optional. Default: `null`. Whether the Agent may end the episode itself. Unset, it may unless the Environment is autonomous.
 - **`checkpoint_every`** — `Every | null`; optional. Default: `null`. How often the Job saves a run checkpoint, every sim_time clock units or steps steps, so a Trial whose runner dies can be resumed.
 - **`metadata`** — `object`; optional.
@@ -662,3 +664,11 @@ One immutable version of one Volume, as a memory provider names it.
 - **`provider`** — `string`; required. Constraints: `{"minLength": 1}`. The memory provider, such as plural.
 - **`volume_id`** — `string`; required. Constraints: `{"minLength": 1}`. The Volume, as the provider names it.
 - **`version`** — `string`; required. Constraints: `{"minLength": 1}`. The version, as the provider names it.
+
+## Wake
+
+When an Agent in a real-time Environment is woken, besides its own reasons.
+
+- **`every`** — `string | null`; optional. Default: `null`. Wake the Agent this often, such as 30m or 1h.
+- **`at`** — `array of string`; optional. Clock times to wake the Agent each day, such as 09:35, in timezone.
+- **`timezone`** — `string`; optional. Default: `"UTC"`. The time zone of at, such as America/New_York.

@@ -1882,7 +1882,7 @@ from the state of several Apps.
 ```
 
 ```python
-plural.Environment(*, apps: 'Iterable[App[Any]]' = (), runtime: 'EnvironmentRuntime | Mapping[str, Any] | None' = None, name: 'str | None' = None, version: 'str | None' = None, description: 'str | None' = None, overview: 'str | None' = None, readme: 'str | None' = None, resources: 'Iterable[EnvironmentResource]' = (), guardrails: 'Iterable[Guardrail]' = (), harness_policy: 'HarnessPolicy | None' = None, limits: 'ExecutionLimits | None' = None, party: 'Party | int | Mapping[str, int] | None' = None, clock: 'Clock | Mapping[str, Any] | None' = None, horizon: 'Horizon | Mapping[str, Any] | None' = None, autonomous: 'bool | None' = None, allow_finish: 'bool | None' = None, checkpoint_every: 'Every | Mapping[str, Any] | None' = None, metadata: 'dict[str, Any] | None' = None, source: 'str | Path | None' = None) -> 'None'
+plural.Environment(*, apps: 'Iterable[App[Any]]' = (), runtime: 'EnvironmentRuntime | Mapping[str, Any] | None' = None, name: 'str | None' = None, version: 'str | None' = None, description: 'str | None' = None, overview: 'str | None' = None, readme: 'str | None' = None, resources: 'Iterable[EnvironmentResource]' = (), guardrails: 'Iterable[Guardrail]' = (), harness_policy: 'HarnessPolicy | None' = None, limits: 'ExecutionLimits | None' = None, party: 'Party | int | Mapping[str, int] | None' = None, clock: 'Clock | Mapping[str, Any] | None' = None, wake: 'Wake | Mapping[str, Any] | None' = None, horizon: 'Horizon | Mapping[str, Any] | None' = None, autonomous: 'bool | None' = None, allow_finish: 'bool | None' = None, checkpoint_every: 'Every | Mapping[str, Any] | None' = None, metadata: 'dict[str, Any] | None' = None, source: 'str | Path | None' = None) -> 'None'
 ```
 
 ### plural.Environment.on_step
@@ -1980,13 +1980,28 @@ Args:
     read_only: The action never changes state. Verifiers may call only
         read-only actions after the episode.
     timeout_seconds: How long one call may run.
+    every: In a real-time Environment (one with ``wake``), the App host also
+        calls the action itself this often, such as ``30s``, with no
+        arguments, while the Agent sleeps. Each :class:`~plural.Event` it
+        returns goes to the Agent's inbox and wakes it. Needs ``read_only``.
 
 Returns:
     The original method (decorator) or a decorator.
+
+Raises:
+    ValueError: When ``every`` is not a duration, or the action isn't read-only.
+
+Examples:
+    >>> @action(read_only=True, every="30s")
+    ... def fills() -> list:
+    ...     "Orders that filled since the last look."
+    ...     return []
+    >>> action_options(fills)["every_seconds"]
+    30.0
 ```
 
 ```python
-plural.action(fn: 'Callable[..., Any] | None' = None, *, name: 'str | None' = None, read_only: 'bool' = False, timeout_seconds: 'float' = 30) -> 'Any'
+plural.action(fn: 'Callable[..., Any] | None' = None, *, name: 'str | None' = None, read_only: 'bool' = False, timeout_seconds: 'float' = 30, every: 'str | None' = None) -> 'Any'
 ```
 
 ## plural.CodeVerifier
