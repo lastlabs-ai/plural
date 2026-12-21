@@ -8,6 +8,7 @@ crash. :func:`run_hosted_live` is what that sandbox runs.
 from __future__ import annotations
 
 import asyncio
+import sys
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -214,7 +215,10 @@ def start_live(
     )
     extra = {
         **detach.recording_files(
-            workspace.project.binding_path.read_bytes(), client_job.job_id, client_job.agents
+            workspace.project.binding_path.read_bytes(),
+            client_job.job_id,
+            client_job.agents,
+            spec.agents,
         ),
         SANDBOX_FILE: sandbox_json(sandbox),
     }
@@ -271,9 +275,6 @@ def run_hosted_live(
     from plural.volumes import MEMORY_MOUNT, HostedVolumeStore
 
     run = client.request("GET", f"/live-runs/{live_run_id}")
-    hosted_job_id, hosted_agents = detach.read_recording(workspace.project.root)
-    if str(run.get("job_id")) != hosted_job_id:
-        raise ProjectError(f"This project was packaged to record Job {hosted_job_id}.")
     sandbox = read_sandbox(workspace.project.root)
     if sandbox is None:
         raise ProjectError("This project was not packaged for a live run's sandbox.")
@@ -281,9 +282,18 @@ def run_hosted_live(
     install(sandbox, environ)
     plan = plan_live(workspace, str(run["benchmark"]), run_id=str(run["run_id"]))
     spec, _ = planned_record(workspace, plan)
+    hosted_job_id, hosted_agents = detach.read_recording(workspace.project.root, spec.agents)
+    if str(run.get("job_id")) != hosted_job_id:
+        raise ProjectError(f"This project was packaged to record Job {hosted_job_id}.")
     store = JobStore(workspace.project.jobs_dir)
     tracker = HostedTracker(
-        client, store, spec, spec.plan(workspace.catalog), hosted_job_id, agents=hosted_agents
+        client,
+        store,
+        spec,
+        spec.plan(workspace.catalog),
+        hosted_job_id,
+        agents=hosted_agents,
+        on_error=_log_reporting_error,
     )
     store.on_event = tracker.observe
     assert spec.live is not None
@@ -336,6 +346,15 @@ def run_hosted_live(
     finally:
         # Never cancelled: the hosted Job goes on in the next sandbox.
         tracker.close()
+
+
+def _log_reporting_error(message: str) -> None:
+    """Write a failure to send the run's record to the sandbox's log, where its owner looks."""
+    print(
+        f"plural: the run's record didn't reach the platform: {message}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 __all__ = [

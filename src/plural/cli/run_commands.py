@@ -422,7 +422,9 @@ def run(
         from plural.sandbox import detached as detached_sandbox
 
         client, _ = project_client(space, current)
-        hosted_job_id, hosted_agents = detaching.read_recording(root)
+        hosted_job_id, hosted_agents = detaching.read_recording(
+            root, planned_record(space, plan)[0].agents
+        )
         if hosted_job_id != recorded_as:
             raise ProjectError(f"This project was packaged to record Job {hosted_job_id}.")
         sandbox = detached_sandbox.read_sandbox(root)
@@ -529,7 +531,7 @@ def _detach(
     }
     expires_at = str(minted.get("expires_at") or "") or None
     extra = detach.recording_files(
-        space.project.binding_path.read_bytes(), client_job.job_id, client_job.agents
+        space.project.binding_path.read_bytes(), client_job.job_id, client_job.agents, spec.agents
     )
     assert request.run_id is not None
     args = [

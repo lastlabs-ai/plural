@@ -30,7 +30,7 @@ import shutil
 import threading
 import time
 from collections import deque
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
@@ -1164,6 +1164,9 @@ class HostedTracker:
         tail_seconds: How often running executions' records are streamed.
         events_per_second: At most how many streamed records one execution
             posts per second; the rest wait, and go when it finishes at the latest.
+        on_error: Called with each new reporting error as it happens, such as
+            a live run's sandbox writing it to its log. Errors are always kept
+            in ``errors`` too.
     """
 
     def __init__(
@@ -1178,6 +1181,7 @@ class HostedTracker:
         heartbeat_seconds: float = 15.0,
         tail_seconds: float = 1.0,
         events_per_second: float = LIVE_EVENTS_PER_SECOND,
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         if not events_per_second > 0 or not math.isfinite(events_per_second):
             raise ValueError("events_per_second must be a positive number")
@@ -1187,6 +1191,7 @@ class HostedTracker:
         self.hosted_job_id = hosted_job_id
         self.worker_id = f"plural-cli:{plan.job_id}"
         self.errors: list[str] = []
+        self._on_error = on_error
         self._agents = {
             binding.agent_id: agents[binding.content_hash]
             for binding in spec.agents
@@ -1549,6 +1554,10 @@ class HostedTracker:
         message = str(exc) or type(exc).__name__
         if message not in self.errors and len(self.errors) < 20:
             self.errors.append(message)
+            if self._on_error is not None:
+                # Reporting a failure never fails the run.
+                with contextlib.suppress(Exception):
+                    self._on_error(message)
 
 
 __all__ = [

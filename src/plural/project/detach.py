@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import plural
@@ -47,6 +47,9 @@ from plural.sandbox import ExecRequest, FileUpload, NetworkMode, SandboxHandle, 
 from plural.sandbox.conformance import load_report
 from plural.sandbox.detached import SANDBOX_FILE, DetachedSandbox, sandbox_json
 from plural.sandbox.models import SandboxRequirements
+
+if TYPE_CHECKING:
+    from plural.agents.models import AgentBinding
 
 DETACHED_FILE = "detached.json"
 RECORDING_FILE = ".plural/detached-recording.json"
@@ -250,25 +253,49 @@ def project_archive(root: Path, extra: Mapping[str, bytes] | None = None) -> byt
 
 
 def recording_files(
-    binding: bytes, hosted_job_id: str, agents: Mapping[str, Any]
+    binding: bytes,
+    hosted_job_id: str,
+    agents: Mapping[str, Any],
+    bindings: Sequence[AgentBinding] = (),
 ) -> dict[str, bytes]:
     """What a detached run needs to record its Job: the binding, and the hosted Job.
+
+    ``agents`` holds each hosted Agent by its local binding's content hash. That
+    hash includes where the project sits on disk, so the sandbox, which unpacks
+    it elsewhere, finds each one by its binding's Agent id, which ``bindings``
+    supplies.
 
     Returns:
         The files, by their path in the project.
     """
-    recording = {"hosted_job_id": hosted_job_id, "agents": {k: list(v) for k, v in agents.items()}}
+    recording: dict[str, Any] = {
+        "hosted_job_id": hosted_job_id,
+        "agents": {k: list(v) for k, v in agents.items()},
+        "agent_ids": {
+            item.agent_id: list(agents[item.content_hash])
+            for item in bindings
+            if item.content_hash in agents
+        },
+    }
     return {
         f".plural/{BINDING_FILE}": binding,
         RECORDING_FILE: (json.dumps(recording, sort_keys=True) + "\n").encode(),
     }
 
 
-def read_recording(root: Path) -> tuple[str, dict[str, tuple[str, str]]]:
+def read_recording(
+    root: Path, bindings: Sequence[AgentBinding] = ()
+) -> tuple[str, dict[str, tuple[str, str]]]:
     """The hosted Job a detached run records to, and the hosted Agent each binding ran as.
 
+    Args:
+        root: The unpacked project.
+        bindings: This run's Agent bindings. Each is matched by its Agent id and
+            returned under its own content hash, which differs from the packaging
+            machine's wherever the project sits elsewhere.
+
     Returns:
-        The hosted Job id and the Agents.
+        The hosted Job id and the Agents, by local binding content hash.
 
     Raises:
         ProjectError: When the run was not packaged to record.
@@ -278,6 +305,11 @@ def read_recording(root: Path) -> tuple[str, dict[str, tuple[str, str]]]:
         raise ProjectError(f"This project was not packaged to record a detached run: no {path}.")
     value = json.loads(path.read_text("utf-8"))
     agents = {str(k): (str(v[0]), str(v[1])) for k, v in dict(value.get("agents") or {}).items()}
+    by_id = dict(value.get("agent_ids") or {})
+    for item in bindings:
+        found = by_id.get(item.agent_id)
+        if found is not None:
+            agents[item.content_hash] = (str(found[0]), str(found[1]))
     return str(value["hosted_job_id"]), agents
 
 

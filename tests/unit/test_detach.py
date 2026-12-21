@@ -473,3 +473,40 @@ def test_a_detached_or_live_run_takes_environments_on_daytona_or_local() -> None
         ProjectError, match=r"one Daytona sandbox.*box \(docker\).*runtime: daytona"
     ):
         detach.refuse_runtimes(plan(("trading", "daytona"), ("box", "docker")))
+
+
+def test_a_sandbox_finds_each_hosted_agent_although_its_folder_changes_their_hashes(
+    tmp_path: Path,
+) -> None:
+    # A seed-harness Agent's binding hash includes the project's folder, so the
+    # sandbox, which unpacks the project elsewhere, finds each hosted Agent by
+    # its Agent id. Without it, the run's record never reached the platform.
+    import shutil
+
+    from plural.project import Project, Workspace
+    from plural.project.live import plan_live
+    from plural.project.runs import planned_record
+
+    def agents(folder: Path) -> Any:
+        shutil.copytree(
+            ROOT / "examples" / "live-trading", folder, ignore=shutil.ignore_patterns(".plural")
+        )
+        workspace = Workspace(Project.at(folder))
+        spec, _ = planned_record(workspace, plan_live(workspace, "arena", run_id="fixed"))
+        return spec.agents
+
+    laptop = agents(tmp_path / "laptop" / "live-trading")
+    sandbox_folder = tmp_path / "home" / "plural-project"
+    sandbox = agents(sandbox_folder)
+    assert {item.content_hash for item in laptop} != {item.content_hash for item in sandbox}
+    pins = {item.content_hash: (item.name, f"sha256:hosted-{item.name}") for item in laptop}
+    files = detach.recording_files(b"binding", "job-1", pins, laptop)
+    for path, data in files.items():
+        (sandbox_folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (sandbox_folder / path).write_bytes(data)
+
+    job, found = detach.read_recording(sandbox_folder, sandbox)
+
+    assert job == "job-1"
+    for item in sandbox:
+        assert found[item.content_hash] == (item.name, f"sha256:hosted-{item.name}")
