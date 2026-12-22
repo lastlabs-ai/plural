@@ -922,7 +922,8 @@ class _LiveTail:
     ingest keys, causal parents, and content: a step with Apps takes the host's
     account, as :func:`plural.execution.steps.merge_host_steps` does, and waits
     until the host has recorded it. A record it cannot place exactly is left to
-    the finished upload, and the tail stops.
+    the finished upload, and the tail stops reading records. It never stops
+    reading measurements, which the App host takes on its own.
     """
 
     def __init__(self, root: Path, *, stream_id: str, execution_id: str, seat: _Seat) -> None:
@@ -953,13 +954,19 @@ class _LiveTail:
         Returns:
             How many events it queued.
         """
-        if self.stopped:
-            return 0
         before = len(self.pending)
-        try:
-            self._read()
-        except (OSError, ValueError, KeyError, TypeError):
-            self.stopped = True
+        # Measurements come from the App host on its own, and keep flowing even
+        # once the episode's records stop, as they must for a live chart.
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            for row in self._lines(METRICS_FILE):
+                self._point(row)
+            for row in self._lines(METRIC_FAILURES_FILE):
+                self._failure(row)
+        if not self.stopped:
+            try:
+                self._read()
+            except (OSError, ValueError, KeyError, TypeError):
+                self.stopped = True
         while len(self.pending) > _LIVE_BACKLOG:
             self.pending.pop()
         return len(self.pending) - before
@@ -971,10 +978,6 @@ class _LiveTail:
             self._host_step(row)
             if self.stopped:
                 return
-        for row in self._lines(METRICS_FILE):
-            self._point(row)
-        for row in self._lines(METRIC_FAILURES_FILE):
-            self._failure(row)
         if not episode_exists:
             return
         if self._host is None:

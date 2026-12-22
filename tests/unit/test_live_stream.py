@@ -570,3 +570,33 @@ async def test_a_recorded_run_streams_each_record_within_seconds_and_records_it_
     # The tracker removed the live folder once it had read it.
     trial = spec.plan().trials[0]
     assert not live_folder(store.trial_path(trial.trial_id, spec.job_id), 0).exists()
+
+
+def test_measurements_keep_flowing_after_the_records_stop(tmp_path: Path) -> None:
+    # Seen on 22 Dec 2026: a restored segment's steps repeated a step number, the
+    # tail stopped, and with it every later portfolio reading: the chart went blank
+    # for hours while the App host measured every minute.
+    root = tmp_path / "live"
+    root.mkdir()
+    step = {"step": 71, "action": "wait", "info": {"step": 71}}
+    (root / STEPS_FILE).write_bytes(_jsonl([step, step]))
+    tail = _tail(root)
+    tail.read()
+    assert tail.stopped
+    for minute in range(3):
+        _append(
+            root / METRICS_FILE,
+            _jsonl(
+                [
+                    {
+                        "step": 71,
+                        "verifier": "portfolio",
+                        "values": {"portfolio_usd": 10_000.0 + minute},
+                        "at": 1_800_000_000.0 + 60 * minute,
+                    }
+                ]
+            ),
+        )
+        tail.read()
+    values = [event["payload"]["value"] for event in tail.take(10)]
+    assert values == [10_000.0, 10_001.0, 10_002.0]
