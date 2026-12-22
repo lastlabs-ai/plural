@@ -1206,6 +1206,7 @@ class HostedTracker:
             ProgressEvent | _KeyRequest | _UsageRequest | _Emit | _LiveEmit | None
         ] = queue.Queue()
         self._live_numbers: dict[tuple[str, str], int] = {}
+        self._waiting: dict[str, list[_LiveEmit]] = {}
         self._hosted: dict[_HostedKey, str] | None = None
         self._executions: dict[tuple[str, int], str] = {}
         self._active: set[str] = set()
@@ -1424,7 +1425,13 @@ class HostedTracker:
                 for (trial, number), hosted in self._executions.items()
                 if trial == event.trial_id and number <= event.execution_id
             ]
-            execution = known[-1] if known else f"{target}:{event.execution_id}"
+            if not known:
+                # No hosted execution to put it on yet: it waits for the first one.
+                waiting = self._waiting.setdefault(event.trial_id, [])
+                if len(waiting) < _LIVE_BACKLOG:
+                    waiting.append(event)
+                return
+            execution = known[-1]
             key = key or f"{execution}:{event.kind}:at:{event.timestamp}"
         if key is None:
             number = self._live_numbers.get((execution, event.kind), 0) + 1
@@ -1472,6 +1479,8 @@ class HostedTracker:
                 "provisioning",
             )
             self._executions[local] = execution_id
+            for waiting in self._waiting.pop(event.trial_id, []):
+                self._live(waiting)
             self._active.add(execution_id)
             trial = self._local[event.trial_id]
             pin = self._agents.get(trial.agent_id)
