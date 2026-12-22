@@ -30,11 +30,33 @@ JSON_ONLY_INSTRUCTION = (
 
 # Gemini's responseSchema is an OpenAPI 3.0 subset and 400s on JSON Schema
 # bookkeeping keys, so they are pruned rather than forwarded.
-_GEMINI_UNSUPPORTED = frozenset(
-    {"$schema", "$defs", "$id", "definitions", "additionalProperties", "strict"}
+_GEMINI_KEYS = frozenset(
+    {
+        "type",
+        "format",
+        "title",
+        "description",
+        "nullable",
+        "enum",
+        "default",
+        "example",
+        "items",
+        "minItems",
+        "maxItems",
+        "properties",
+        "required",
+        "minProperties",
+        "maxProperties",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "minimum",
+        "maximum",
+        "anyOf",
+        "propertyOrdering",
+    }
 )
-_GEMINI_RECURSE_INTO = ("items", "additionalItems", "not")
-_GEMINI_RECURSE_LISTS = ("anyOf", "oneOf", "allOf", "prefixItems")
+"""The JSON Schema keys Gemini's OpenAPI-subset Schema accepts; it refuses any other."""
 
 
 def structured_schema(request: ChatRequest) -> dict[str, Any] | None:
@@ -105,32 +127,61 @@ def schema_tool_name(request: ChatRequest) -> str | None:
     return STRUCTURED_TOOL_NAME
 
 
-def gemini_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Prune a JSON Schema down to what Gemini's ``responseSchema`` accepts.
+def gemini_schema(schema: dict[str, Any], defs: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Reduce a JSON Schema to the subset Gemini accepts, for tools and ``responseSchema``.
+
+    Gemini refuses a request with any key outside its OpenAPI subset, such as
+    ``additionalProperties`` or ``exclusiveMinimum``. References are inlined,
+    exclusive bounds become inclusive ones, ``const`` becomes a one-value
+    ``enum``, ``oneOf`` becomes ``anyOf``, and a lone ``allOf`` is merged in;
+    anything else Gemini doesn't know is dropped.
 
     Args:
         schema: A JSON Schema object.
+        defs: The root schema's ``$defs``, for resolving references.
 
     Returns:
-        A copy with unsupported bookkeeping keys removed, recursively.
+        A copy Gemini accepts.
 
     Examples:
         >>> gemini_schema({"type": "object", "additionalProperties": False})
         {'type': 'object'}
+        >>> gemini_schema({"type": "number", "exclusiveMinimum": 0})
+        {'type': 'number', 'minimum': 0}
     """
+    defs = {**(defs or {}), **dict(schema.get("$defs") or schema.get("definitions") or {})}
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.rsplit("/", 1)[-1] in defs:
+        target = defs[ref.rsplit("/", 1)[-1]]
+        merged = {**target, **{k: v for k, v in schema.items() if k != "$ref"}}
+        return gemini_schema(merged, defs)
+    source = dict(schema)
+    parts = source.pop("allOf", None)
+    if isinstance(parts, list) and len(parts) == 1 and isinstance(parts[0], dict):
+        source = {**parts[0], **source}
+    if "oneOf" in source and "anyOf" not in source:
+        source["anyOf"] = source.pop("oneOf")
+    if "const" in source and "enum" not in source:
+        source["enum"] = [source["const"]]
+    for exclusive, inclusive in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
+        bound = source.get(exclusive)
+        if isinstance(bound, int | float) and not isinstance(bound, bool):
+            source.setdefault(inclusive, bound)
     cleaned: dict[str, Any] = {}
-    for key, value in schema.items():
-        if key in _GEMINI_UNSUPPORTED:
+    for key, value in source.items():
+        if key not in _GEMINI_KEYS:
             continue
         if key == "properties" and isinstance(value, dict):
             cleaned[key] = {
-                name: gemini_schema(sub) if isinstance(sub, dict) else sub
+                name: gemini_schema(sub, defs) if isinstance(sub, dict) else sub
                 for name, sub in value.items()
             }
-        elif key in _GEMINI_RECURSE_INTO and isinstance(value, dict):
-            cleaned[key] = gemini_schema(value)
-        elif key in _GEMINI_RECURSE_LISTS and isinstance(value, list):
-            cleaned[key] = [gemini_schema(sub) if isinstance(sub, dict) else sub for sub in value]
+        elif key == "items" and isinstance(value, dict):
+            cleaned[key] = gemini_schema(value, defs)
+        elif key == "anyOf" and isinstance(value, list):
+            cleaned[key] = [
+                gemini_schema(sub, defs) if isinstance(sub, dict) else sub for sub in value
+            ]
         else:
             cleaned[key] = value
     return cleaned

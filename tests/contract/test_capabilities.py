@@ -906,3 +906,28 @@ def test_openai_still_uses_its_native_response_format() -> None:
     sent = _sent(route)
     assert sent["response_format"]["type"] == "json_schema"
     assert "tools" not in sent
+
+
+def test_gemini_schema_keeps_only_what_gemini_accepts() -> None:
+    # Gemini refuses a tool whose parameters carry any key outside its subset, such as
+    # the exclusiveMinimum pydantic writes for gt=0 on an optional number.
+    pruned = gemini_schema(
+        {
+            "type": "object",
+            "$defs": {"Side": {"type": "string", "enum": ["buy", "sell"]}},
+            "properties": {
+                "side": {"$ref": "#/$defs/Side"},
+                "limit_price": {
+                    "anyOf": [{"type": "number", "exclusiveMinimum": 0}, {"type": "null"}],
+                    "default": None,
+                },
+                "kind": {"const": "limit"},
+                "qty": {"oneOf": [{"type": "integer", "exclusiveMaximum": 100}]},
+            },
+        }
+    )
+    assert pruned["properties"]["side"] == {"type": "string", "enum": ["buy", "sell"]}
+    assert pruned["properties"]["limit_price"]["anyOf"][0] == {"type": "number", "minimum": 0}
+    assert pruned["properties"]["kind"] == {"enum": ["limit"]}
+    assert pruned["properties"]["qty"] == {"anyOf": [{"type": "integer", "maximum": 100}]}
+    assert "$defs" not in pruned
