@@ -69,3 +69,38 @@ def test_seed_reaches_the_hosts_that_take_one_and_no_other() -> None:
         assert '"seed"' not in json.dumps(payloads[host]), host
     # OpenAI's Responses endpoint has no seed, so a seeded request goes to chat completions.
     assert not OpenAIResponsesProvider.serves_exactly(_request("openai/gpt-5.6-luna"))
+
+
+def test_gemini_gets_tool_schemas_it_accepts() -> None:
+    # Seen on 22 Dec 2026: Gemini refused the real-time wait's parameters with
+    # 400 "Unknown name additionalProperties", so a gemini Agent never started.
+    from plural.types import Tool
+
+    google = GoogleProvider("key")
+    try:
+        request = ChatRequest(
+            model="google/gemini-3.7-flash",
+            messages=[Message(role="user", content="Wait.")],
+            tools=[
+                Tool.model_validate(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "wait",
+                            "description": "Sleep.",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {"minutes": {"type": "number"}},
+                                "additionalProperties": False,
+                            },
+                        },
+                    }
+                )
+            ],
+        )
+        payload = google._encode_request(request)
+    finally:
+        google.close()
+    parameters = payload["tools"][0]["functionDeclarations"][0]["parameters"]
+    assert "additionalProperties" not in json.dumps(parameters)
+    assert parameters["properties"] == {"minutes": {"type": "number"}}

@@ -207,7 +207,10 @@ class GoogleProvider:
                         {
                             "name": t.function.name,
                             "description": t.function.description or "",
-                            "parameters": t.function.parameters or {"type": "object"},
+                            # Gemini takes an OpenAPI subset: no additionalProperties.
+                            "parameters": gemini_schema(
+                                t.function.parameters or {"type": "object"}
+                            ),
                         }
                         for t in request.tools
                     ]
