@@ -1342,8 +1342,9 @@ class AppHost:
         if unknown:
             return {"error": f"wait takes minutes or until, not {', '.join(unknown)}"}
         asked: float | None = None
-        minutes = arguments.get("minutes")
-        until = arguments.get("until")
+        minutes, until = _given(arguments.get("minutes")), _given(arguments.get("until"))
+        if minutes is not None and until is not None and _zero(minutes):
+            minutes = None
         if minutes is not None:
             try:
                 asked = now + float(minutes) * 60
@@ -1408,8 +1409,9 @@ class AppHost:
                 info["woke"] = reasons
         elif action == WAKE_ME_ACTION:
             note = str(arguments.get("note") or "").strip()
-            minutes = arguments.get("minutes")
-            at = arguments.get("at")
+            minutes, at = _given(arguments.get("minutes")), _given(arguments.get("at"))
+            if minutes is not None and at is not None and _zero(minutes):
+                minutes = None
             moment: float | None = None
             if not note:
                 problem = "wake_me needs a note: what to do when you wake"
@@ -2637,6 +2639,36 @@ def _rng_state(payload: Any) -> tuple[Any, ...]:
 
 def _accepts_seed(app: App[Any]) -> bool:
     return "seed" in app._state_type().model_fields
+
+
+def _given(value: Any) -> Any:
+    """An optional action argument, or ``None`` when the model left it blank.
+
+    Strict tool calling (OpenAI's) makes a model fill every parameter, so an
+    argument it means to leave out often arrives as ``""`` or ``null``.
+
+    Returns:
+        ``value``, or ``None`` for a blank string or ``None``.
+
+    Examples:
+        >>> _given(""), _given("  "), _given(None), _given("14:30"), _given(5)
+        (None, None, None, '14:30', 5)
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return value
+
+
+def _zero(value: Any) -> bool:
+    """Whether a number argument is 0, a filler beside the one the model meant.
+
+    Returns:
+        True for a value that reads as the number 0.
+    """
+    try:
+        return float(value) == 0
+    except (TypeError, ValueError):
+        return False
 
 
 __all__ = [

@@ -130,6 +130,25 @@ def test_a_bad_wait_is_an_error_the_agent_sees() -> None:
     assert "clock time" in info["error"]
 
 
+def test_blank_arguments_a_strict_model_fills_in_are_left_out() -> None:
+    # Seen on 23 Dec 2026: GPT-5.6 Terra, whose tool calls fill every parameter, sent
+    # wait(minutes=30, until="") all day; each failed, and it spent its budget retrying.
+    environment = _environment()
+    environment.reset(seed=1)
+    host = environment._host
+    assert host is not None
+    start = host.wall_time()
+    planned = host.plan_wait({"minutes": 30, "until": ""})
+    assert planned["deadline"] == pytest.approx(start + 30 * 60, abs=1)
+    assert host.plan_wait({"minutes": 0, "until": "23:59"})["deadline"] is not None
+    observation, _, _, _, info = environment.step("wake_me", note="recheck SPY", minutes=10, at="")
+    assert "error" not in info
+    assert "I'll wake you" in observation["text"]
+    fresh = _environment()
+    fresh.reset(seed=1)
+    assert "clock time" in fresh.step("wait", minutes=0, until="25:00")[4]["error"]
+
+
 DESK = '''
 import os
 from pathlib import Path
