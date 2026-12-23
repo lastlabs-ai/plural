@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@action(read_only=True, every="30s")`: the App host also calls the action on its own while the Agent sleeps, and each `plural.Event` it returns goes to the Agent's inbox and wakes it, once per `key`.
 
 ### Fixed
+- Wall-clock measurements fall on whole periods (every minute on the minute), so every Agent of a live run is measured at the same moments.
+- `wait` and `wake_me` treat a blank optional argument (`until: ""`, or `minutes: 0` beside `until`) as left out. Strict tool calling fills every parameter, and each such call used to fail.
+- Gemini tool schemas keep only the keys Gemini accepts, so a constraint such as `exclusiveMinimum` no longer fails every request.
 
 - A live or detached sandbox finds each hosted Agent by its Agent id. A seed-harness Agent's binding hash includes the project's folder, so the sandbox never matched its Trials and the run's record never reached the platform: the Job stayed queued with no traces. Reporting errors now go to the sandbox's log instead of being kept silently.
 

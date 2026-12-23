@@ -104,7 +104,10 @@ def test_refresh_runs_before_each_wall_clock_measurement_while_the_agent_is_idle
     assert values == [100.0 + count for count in range(1, len(points) + 1)]
     times = [point["at"] for point in points]
     assert times == sorted(times)
-    assert all(later - earlier >= 0.9 for earlier, later in zip(times, times[1:], strict=False))
+    # The first point is taken at reset; the ticks after it fall on whole seconds,
+    # so the first tick may come sooner than a period later, and each after it is one.
+    ticks = times[1:]
+    assert all(later - earlier >= 0.9 for earlier, later in zip(ticks, ticks[1:], strict=False))
     assert all(point["source"] == "environment" for point in points)
     assert all(point["verifier"] == "books" for point in points)
 
@@ -381,3 +384,23 @@ def test_a_project_live_benchmark_is_refused(
     _edit(live_project, **fields)
     with pytest.raises(ProjectError, match=message):
         Workspace(Project.at(live_project)).get("benchmark", "quoting")
+
+
+def test_every_agent_of_a_run_is_measured_on_the_same_whole_periods() -> None:
+    # Seen on 23 Dec 2026: each Agent's portfolio was measured a minute after its own
+    # start, so the chart's five lines moved one at a time; ticks now fall on the minute.
+    Broker.reads = 0
+    first = Environment(apps=[Portfolio()], runtime=Runtime.local())
+    second = Environment(apps=[Portfolio()], runtime=Runtime.local())
+    first.reset(verifiers=[_wall_verifier({"wall": "1s"})])
+    time.sleep(0.37)
+    second.reset(verifiers=[_wall_verifier({"wall": "1s"})])
+    try:
+        points = [_points_after(item, 3, timeout=6.0) for item in (first, second)]
+    finally:
+        first.close()
+        second.close()
+    for item in points:
+        # The first point is each one's reading at reset; every tick after is on the second.
+        assert len(item) >= 3
+        assert all(point["at"] % 1.0 < 0.1 for point in item[1:])

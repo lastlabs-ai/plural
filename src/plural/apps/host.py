@@ -1519,13 +1519,17 @@ class AppHost:
         Each tick holds the host lock, so it never runs while an action does.
         It runs whether or not the Agent acts. A tick that falls behind skips
         the periods it missed rather than measuring them all at once. Periods
-        are wall time, on the run's clock, which :meth:`set_wall` may move.
+        are wall time, on the run's clock, which :meth:`set_wall` may move, and
+        ticks fall on whole multiples of the period: on the minute, for a minute.
         """
         periods = [
             self._wall_every or float(hook.every["wall_seconds"]) for hook in hooks if hook.every
         ]
+        # Ticks fall on whole periods of the clock (every minute on the minute), so
+        # every Agent of a run is measured at the same moments, not each on its own
+        # offset from when it happened to start.
         started = self.wall_time()
-        due = [started + period for period in periods]
+        due = [(math.floor(started / period) + 1) * period for period in periods]
         while not self._wall_stop.is_set():
             wait = min(due) - self.wall_time()
             if wait > 0:
